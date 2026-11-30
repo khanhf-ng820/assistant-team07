@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLedger } from '../../context/LedgerContext';
@@ -40,6 +40,16 @@ export function FinancialOnboardingScreen({
   const activeToday = useMemo(() => today ?? todayInVietnam(), [today]);
 
   const [step, setStep] = useState<OnboardingStep>(1);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const submitGuardRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // Step 1: Monthly allowance / current funds
   const [allowanceText, setAllowanceText] = useState<string>(
@@ -173,7 +183,11 @@ export function FinancialOnboardingScreen({
     setCommitments((prev) => prev.filter((item) => item.id !== id));
   };
 
-  const handleFinish = () => {
+  const handleFinish = async () => {
+    if (submitGuardRef.current) {
+      return;
+    }
+
     const validAllowance = parseVnd(allowanceText);
     if (validAllowance === null) {
       setStep(1);
@@ -193,15 +207,34 @@ export function FinancialOnboardingScreen({
       return;
     }
 
+    submitGuardRef.current = true;
+    setIsSubmitting(true);
     setGoalError(null);
+
     const profile: OnboardingProfile = {
       monthlyAllowanceVnd: validAllowance,
       commitments,
       goal: goalCheck.goal,
       completedAt: new Date().toISOString(),
     };
-    applyOnboardingProfile(profile, activeToday);
-    onComplete?.(profile);
+
+    try {
+      const result = await applyOnboardingProfile(profile, activeToday);
+      if (!result.ok) {
+        if (isMountedRef.current) {
+          setGoalError(result.error);
+          setIsSubmitting(false);
+        }
+        return;
+      }
+
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
+      onComplete?.(profile);
+    } finally {
+      submitGuardRef.current = false;
+    }
   };
 
   const progressWidthPercent = `${Math.round((step / 3) * 100)}%` as `${number}%`;
@@ -323,7 +356,11 @@ export function FinancialOnboardingScreen({
               title="Hoàn tất thiết lập"
               variant="primary"
               size="lg"
-              onPress={handleFinish}
+              disabled={isSubmitting}
+              loading={isSubmitting}
+              onPress={() => {
+                void handleFinish();
+              }}
               style={styles.footerButton}
             />
           )}
