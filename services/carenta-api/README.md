@@ -107,6 +107,11 @@ key to `transactions`), the `confirm_expense_with_media()`
 function that inserts the expense and links its media in one transaction, and
 the private bucket with a read policy limited to the student's own folder.
 
+Run `supabase/tests/capture_media_roles.sql` with `psql -v ON_ERROR_STOP=1 -f`
+against a disposable local Supabase database after applying the migrations.
+The test rolls back its fixtures after checking client write denial, linking
+backend-registered media, and retrying confirmations.
+
 ## Phone connection
 
 Binding to `0.0.0.0` allows another device on your **trusted development network**
