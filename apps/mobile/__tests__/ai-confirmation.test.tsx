@@ -367,6 +367,112 @@ describe('AiConfirmationModal & QuickEditModal (Issue #50)', () => {
     expect(createTransaction).toHaveBeenCalledTimes(2);
   });
 
+  it('shares the in-flight persistence promise across overlapping confirmations, surfaces rejection to both callers, and retries with the same idempotency key', async () => {
+    let rejectFirstSave!: (reason: Error) => void;
+    const firstSavePromise = new Promise<void>((_, reject) => {
+      rejectFirstSave = reject;
+    });
+    const observedKeys: string[] = [];
+    const persistMock = jest
+      .fn<Promise<void>, [AiExpenseDraft, string]>()
+      .mockImplementationOnce(async (_draft, key) => {
+        observedKeys.push(key);
+        return firstSavePromise;
+      })
+      .mockImplementationOnce(async (_draft, key) => {
+        observedKeys.push(key);
+      });
+
+    const probe: {
+      confirm?: ReturnType<typeof useLedger>['confirmAiDraft'];
+      open?: ReturnType<typeof useLedger>['openAiConfirmation'];
+      isOpen: boolean;
+      pendingDraftId: string | null;
+      balance: number;
+    } = { isOpen: false, pendingDraftId: null, balance: 0 };
+
+    function ConcurrencyProbe({
+      onLedgerChange,
+    }: {
+      onLedgerChange: (ledger: ReturnType<typeof useLedger>) => void;
+    }) {
+      const ledger = useLedger();
+      React.useEffect(() => {
+        onLedgerChange(ledger);
+      }, [ledger, onLedgerChange]);
+      return null;
+    }
+
+    await render(
+      <LedgerProvider>
+        <ConcurrencyProbe
+          onLedgerChange={(ledger) => {
+            probe.confirm = ledger.confirmAiDraft;
+            probe.open = ledger.openAiConfirmation;
+            probe.isOpen = ledger.isAiConfirmationOpen;
+            probe.pendingDraftId = ledger.pendingAiDraft?.draftId ?? null;
+            probe.balance = ledger.availableBalance;
+          }}
+        />
+      </LedgerProvider>
+    );
+
+    await act(async () => {
+      probe.open?.(sampleOcrDraft);
+    });
+    expect(probe.isOpen).toBe(true);
+    expect(probe.pendingDraftId).toBe(sampleOcrDraft.draftId);
+
+    let firstSettled = false;
+    let secondSettled = false;
+    let firstPromise!: ReturnType<ReturnType<typeof useLedger>['confirmAiDraft']>;
+    let secondPromise!: ReturnType<ReturnType<typeof useLedger>['confirmAiDraft']>;
+
+    await act(async () => {
+      firstPromise = probe.confirm!(sampleOcrDraft, { persist: persistMock }).then((res) => {
+        firstSettled = true;
+        return res;
+      });
+      secondPromise = probe.confirm!(sampleOcrDraft, { persist: persistMock }).then((res) => {
+        secondSettled = true;
+        return res;
+      });
+      await Promise.resolve();
+    });
+
+    // Neither caller resolves prematurely while persistence is pending, and persist only ran once
+    expect(persistMock).toHaveBeenCalledTimes(1);
+    expect(firstSettled).toBe(false);
+    expect(secondSettled).toBe(false);
+
+    // Reject first save: both overlapping callers observe failure and draft stays open/retained
+    let firstResult!: Awaited<typeof firstPromise>;
+    let secondResult!: Awaited<typeof secondPromise>;
+    await act(async () => {
+      rejectFirstSave(new Error('Mất kết nối mạng'));
+      [firstResult, secondResult] = await Promise.all([firstPromise, secondPromise]);
+    });
+
+    expect(firstResult).toEqual({ ok: false, error: 'Mất kết nối mạng' });
+    expect(secondResult).toEqual({ ok: false, error: 'Mất kết nối mạng' });
+    expect(probe.isOpen).toBe(true);
+    expect(probe.pendingDraftId).toBe(sampleOcrDraft.draftId);
+    expect(probe.balance).toBe(4500000);
+
+    // Subsequent retry succeeds using the exact same idempotency key
+    let retryResult!: Awaited<typeof firstPromise>;
+    await act(async () => {
+      retryResult = await probe.confirm!(sampleOcrDraft, { persist: persistMock });
+    });
+
+    expect(retryResult).toEqual({ ok: true, deduplicated: false });
+    expect(persistMock).toHaveBeenCalledTimes(2);
+    expect(observedKeys).toEqual(['ai-draft-draft-ocr-01', 'ai-draft-draft-ocr-01']);
+    expect(probe.isOpen).toBe(false);
+    expect(probe.pendingDraftId).toBeNull();
+    expect(probe.balance).toBe(4455000);
+  });
+
   it('meets >= 48dp touch targets and modal accessibility requirements', async () => {
     await render(
       <LedgerProvider>

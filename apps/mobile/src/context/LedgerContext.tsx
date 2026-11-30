@@ -89,7 +89,9 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const [isAiConfirmationOpen, setIsAiConfirmationOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const confirmedDraftIdsRef = useRef<Set<string>>(new Set());
-  const inFlightDraftIdsRef = useRef<Set<string>>(new Set());
+  const inFlightConfirmPromisesRef = useRef<Map<string, Promise<ConfirmAiDraftResult>>>(
+    new Map()
+  );
   const draftIdempotencyKeysRef = useRef<Map<string, string>>(new Map());
 
   const toggleBalanceVisibility = useCallback(() => {
@@ -179,8 +181,10 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         return { ok: true, deduplicated: true };
       }
 
-      if (inFlightDraftIdsRef.current.has(targetDraft.draftId)) {
-        return { ok: true, deduplicated: true };
+      const existingInFlight = inFlightConfirmPromisesRef.current.get(targetDraft.draftId);
+      if (existingInFlight) {
+        const settled = await existingInFlight;
+        return settled.ok ? { ok: true, deduplicated: true } : settled;
       }
 
       let idempotencyKey = draftIdempotencyKeysRef.current.get(targetDraft.draftId);
@@ -189,52 +193,59 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         draftIdempotencyKeysRef.current.set(targetDraft.draftId, idempotencyKey);
       }
 
-      inFlightDraftIdsRef.current.add(targetDraft.draftId);
+      const validatedAmount = targetDraft.amount;
+      const validatedCategoryId = targetDraft.categoryId;
       const resolvedNote = resolveDraftNote(targetDraft);
+      const activeKey = idempotencyKey;
 
-      try {
-        if (options?.persist) {
-          await options.persist(targetDraft, idempotencyKey);
-        } else if (auth?.isApiConfigured) {
-          await auth.apiClient.createTransaction({
-            amount: targetDraft.amount,
-            kind: 'expense',
-            category: targetDraft.categoryId,
-            date: targetDraft.date,
+      const confirmPromise: Promise<ConfirmAiDraftResult> = (async () => {
+        try {
+          if (options?.persist) {
+            await options.persist(targetDraft, activeKey);
+          } else if (auth?.isApiConfigured) {
+            await auth.apiClient.createTransaction({
+              amount: validatedAmount,
+              kind: 'expense',
+              category: validatedCategoryId,
+              date: targetDraft.date,
+              note: resolvedNote,
+              idempotency_key: activeKey,
+            });
+          }
+
+          confirmedDraftIdsRef.current.add(targetDraft.draftId);
+          const txTime =
+            targetDraft.time ??
+            formatVietnamTimeFromTimestamp(new Date().toISOString()) ??
+            '00:00';
+
+          addTransaction({
+            amount: validatedAmount,
+            categoryId: validatedCategoryId,
             note: resolvedNote,
-            idempotency_key: idempotencyKey,
+            date: targetDraft.date,
+            time: txTime,
           });
+
+          setIsAiConfirmationOpen(false);
+          setPendingAiDraft(null);
+          setToastMessage(`Đã lưu khoản chi ${formatVND(validatedAmount)} vào sổ chi tiêu`);
+          return { ok: true, deduplicated: false };
+        } catch (error) {
+          // Retain pending draft & stable idempotency key so the user can retry safely
+          const message = isApiError(error)
+            ? error.userMessage
+            : error instanceof Error && error.message
+              ? error.message
+              : 'Không thể lưu giao dịch. Vui lòng thử lại.';
+          return { ok: false, error: message };
+        } finally {
+          inFlightConfirmPromisesRef.current.delete(targetDraft.draftId);
         }
+      })();
 
-        confirmedDraftIdsRef.current.add(targetDraft.draftId);
-        const txTime =
-          targetDraft.time ??
-          formatVietnamTimeFromTimestamp(new Date().toISOString()) ??
-          '00:00';
-
-        addTransaction({
-          amount: targetDraft.amount,
-          categoryId: targetDraft.categoryId,
-          note: resolvedNote,
-          date: targetDraft.date,
-          time: txTime,
-        });
-
-        setIsAiConfirmationOpen(false);
-        setPendingAiDraft(null);
-        setToastMessage(`Đã lưu khoản chi ${formatVND(targetDraft.amount)} vào sổ chi tiêu`);
-        return { ok: true, deduplicated: false };
-      } catch (error) {
-        // Retain pending draft & stable idempotency key so the user can retry safely
-        const message = isApiError(error)
-          ? error.userMessage
-          : error instanceof Error && error.message
-            ? error.message
-            : 'Không thể lưu giao dịch. Vui lòng thử lại.';
-        return { ok: false, error: message };
-      } finally {
-        inFlightDraftIdsRef.current.delete(targetDraft.draftId);
-      }
+      inFlightConfirmPromisesRef.current.set(targetDraft.draftId, confirmPromise);
+      return await confirmPromise;
     },
     [pendingAiDraft, addTransaction, auth]
   );
