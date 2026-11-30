@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCapture } from '../../context/CaptureContext';
-import { colors, type } from '../../theme';
+import { colors, radius, spacing, typography } from '../../theme';
 
 interface ReceiptCameraShellModalProps {
   renderViewfinder?: () => React.ReactNode;
@@ -43,7 +43,12 @@ export function ReceiptCameraShellModal({ renderViewfinder }: ReceiptCameraShell
       animationType="slide"
       onRequestClose={cancelCapture}
     >
-      <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
+      <SafeAreaView
+        accessibilityViewIsModal
+        testID="receipt-camera-overlay"
+        edges={['top', 'bottom']}
+        style={styles.safeArea}
+      >
         <View style={styles.header}>
           <Pressable
             accessibilityRole="button"
@@ -108,21 +113,21 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.text,
-    paddingHorizontal: 20,
+    paddingHorizontal: spacing.lg,
     justifyContent: 'space-between',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 12,
+    paddingVertical: spacing.md,
   },
   backButton: {
     minWidth: 48,
     minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 14,
+    borderRadius: radius.md + 2,
     backgroundColor: colors.muted,
   },
   backText: {
@@ -131,7 +136,7 @@ const styles = StyleSheet.create({
     color: colors.surface,
   },
   headerTitle: {
-    ...type.heading,
+    ...typography.heading,
     color: colors.surface,
     fontWeight: '700',
   },
@@ -140,58 +145,58 @@ const styles = StyleSheet.create({
   },
   viewfinderFrame: {
     flex: 1,
-    marginVertical: 20,
-    borderRadius: 24,
+    marginVertical: spacing.lg,
+    borderRadius: radius.xl,
     borderWidth: 2,
     borderColor: colors.primary,
     borderStyle: 'dashed',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 24,
-    gap: 12,
+    padding: spacing.xl,
+    gap: spacing.md,
   },
   cameraIcon: {
     fontSize: 40,
   },
   viewfinderTitle: {
-    ...type.heading,
+    ...typography.heading,
     color: colors.surface,
     textAlign: 'center',
   },
   viewfinderSubtitle: {
-    ...type.body,
+    ...typography.body,
     color: colors.borderStrong,
     textAlign: 'center',
   },
   galleryStatusText: {
-    ...type.captionBold,
+    ...typography.captionBold,
     color: colors.primaryLight,
     textAlign: 'center',
   },
   footerActions: {
-    gap: 12,
-    paddingBottom: 16,
+    gap: spacing.md,
+    paddingBottom: spacing.lg,
   },
   primaryButton: {
     minHeight: 48,
-    borderRadius: 14,
+    borderRadius: radius.md + 2,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
   primaryButtonText: {
-    ...type.bodyBold,
+    ...typography.bodyBold,
     color: colors.surface,
   },
   secondaryButton: {
     minHeight: 48,
-    borderRadius: 14,
+    borderRadius: radius.md + 2,
     backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
   secondaryButtonText: {
-    ...type.bodyBold,
+    ...typography.bodyBold,
     color: colors.text,
   },
   pressed: {

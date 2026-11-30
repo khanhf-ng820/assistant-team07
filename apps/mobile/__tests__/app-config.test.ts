@@ -15,9 +15,16 @@ it('enables iOS development, Android export, and required capture plugins', () =
     expect.arrayContaining([
       'expo-router',
       'expo-secure-store',
+      './plugins/withCaptureShortcuts',
       'expo-camera',
       'expo-image-picker',
       'expo-audio',
     ])
   );
+});
+
+it('registers the carenta:// deep-link scheme used by capture shortcuts', () => {
+  const { exp } = getConfig(process.cwd(), { isPublicConfig: true });
+
+  expect(exp.scheme).toBe('carenta');
 });

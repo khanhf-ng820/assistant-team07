@@ -1,4 +1,4 @@
-import { Slot } from 'expo-router';
+import { Slot, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -6,8 +6,6 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../src/auth/AuthContext';
 import { DayTransactionsSheet } from '../src/components/calendar/DayTransactionsSheet';
 import { PermissionPromptModal } from '../src/components/capture/PermissionPromptModal';
-import { ReceiptCameraShellModal } from '../src/components/capture/ReceiptCameraShellModal';
-import { VoiceRecorderShellModal } from '../src/components/capture/VoiceRecorderShellModal';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
 import { CaptureProvider } from '../src/context/CaptureContext';
 import { SignInGate } from '../src/components/SignInGate';
@@ -16,6 +14,7 @@ import { colors, type } from '../src/theme';
 
 function AuthGate() {
   const { status } = useAuth();
+  const router = useRouter();
   if (status === 'restoring') {
     return (
       <View style={styles.center}>
@@ -30,14 +29,15 @@ function AuthGate() {
   }
   return (
     <LedgerProvider>
-      <CaptureProvider>
+      <CaptureProvider
+        onOcrGranted={() => router.push('/capture/ocr')}
+        onVoiceGranted={() => router.push('/capture/voice')}
+      >
         <Slot />
         {/* Mount shared modal sheets at root layout so they are accessible from all tabs and routes */}
         <DayTransactionsSheet />
         <ManualEntryModal />
         <PermissionPromptModal />
-        <ReceiptCameraShellModal />
-        <VoiceRecorderShellModal />
       </CaptureProvider>
     </LedgerProvider>
   );

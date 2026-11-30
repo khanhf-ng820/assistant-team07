@@ -3,7 +3,7 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CapturePermissionKind } from '../../capture/permissions';
 import { useCapture } from '../../context/CaptureContext';
-import { colors, type } from '../../theme';
+import { colors, radius, shadows, spacing, typography } from '../../theme';
 
 const PERMISSION_COPY: Record<
   CapturePermissionKind,
@@ -74,7 +74,7 @@ export function PermissionPromptModal() {
           style={StyleSheet.absoluteFill}
         />
 
-        <View accessibilityViewIsModal style={styles.card}>
+        <View accessibilityViewIsModal testID="permission-prompt-card" style={[styles.card, shadows.lg]}>
           <View style={styles.headerRow}>
             <View style={styles.iconCircle}>
               <Text style={styles.iconText}>{copy.icon}</Text>
@@ -148,18 +148,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.overlayBackdropDark,
     justifyContent: 'center',
-    padding: 24,
+    padding: spacing.xl,
   },
   card: {
     backgroundColor: colors.surface,
-    borderRadius: 24,
-    padding: 24,
-    gap: 12,
-    shadowColor: colors.shadow,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.15,
-    shadowRadius: 20,
-    elevation: 8,
+    borderRadius: radius.xl,
+    padding: spacing.xl,
+    gap: spacing.md,
   },
   headerRow: {
     flexDirection: 'row',
@@ -181,70 +176,70 @@ const styles = StyleSheet.create({
   },
   statusPill: {
     backgroundColor: colors.dangerSoft,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.full,
   },
   statusPillText: {
-    ...type.captionBold,
-    color: colors.dangerText,
+    ...typography.captionBold,
+    color: colors.text,
   },
   title: {
-    ...type.heading,
+    ...typography.heading,
     color: colors.text,
     fontWeight: '700',
   },
   reason: {
-    ...type.body,
+    ...typography.body,
     color: colors.text,
   },
   guidance: {
-    ...type.caption,
+    ...typography.caption,
     color: colors.muted,
     backgroundColor: colors.surfaceSubtle,
-    padding: 12,
-    borderRadius: 12,
+    padding: spacing.md,
+    borderRadius: radius.md,
   },
   actions: {
-    gap: 10,
-    marginTop: 4,
+    gap: spacing.sm + 2,
+    marginTop: spacing.xs,
   },
   primaryButton: {
     minHeight: 48,
-    borderRadius: 14,
+    borderRadius: radius.md + 2,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: spacing.lg,
   },
   primaryButtonText: {
-    ...type.bodyBold,
+    ...typography.bodyBold,
     color: colors.surface,
   },
   secondaryButton: {
     minHeight: 48,
-    borderRadius: 14,
+    borderRadius: radius.md + 2,
     backgroundColor: colors.primaryTint,
     borderWidth: 1,
     borderColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: spacing.lg,
   },
   secondaryButtonText: {
-    ...type.bodyBold,
+    ...typography.bodyBold,
     color: colors.primary,
   },
   ghostButton: {
     minHeight: 48,
-    borderRadius: 14,
+    borderRadius: radius.md + 2,
     backgroundColor: colors.surfaceSubtle,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: spacing.lg,
   },
   ghostButtonText: {
-    ...type.bodyBold,
+    ...typography.bodyBold,
     color: colors.muted,
   },
   pressed: {

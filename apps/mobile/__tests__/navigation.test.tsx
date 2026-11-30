@@ -1,4 +1,4 @@
-import { fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
 import StatsScreen from '../app/(tabs)/index';
@@ -33,7 +33,9 @@ it.each(['Thống kê', 'Tiết kiệm'])('opens and closes the same 3-option ch
   }
 
   await fireEvent.press(screen.getByRole('button', { name: 'Đóng lựa chọn' }));
-  expect(screen.queryByText('Chọn cách ghi giao dịch')).toBeNull();
+  await waitFor(() => {
+    expect(screen.queryByText('Chọn cách ghi giao dịch')).toBeNull();
+  });
   expect(screen.getByRole('tab', { name: tab })).toBeSelected();
 });
 

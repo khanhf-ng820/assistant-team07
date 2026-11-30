@@ -25,7 +25,8 @@ export type CaptureFlowState =
   | 'requesting_permission'
   | 'permission_prompt'
   | 'camera_preview'
-  | 'recording';
+  | 'recording'
+  | 'manual_entry';
 
 export interface CaptureContextType {
   captureFlow: CaptureFlowState;
@@ -58,7 +59,7 @@ export function CaptureProvider({
   onOcrGranted,
   onVoiceGranted,
 }: CaptureProviderProps) {
-  const { isManualEntryOpen, openManualEntry } = useLedger();
+  const { isManualEntryOpen, openManualEntry, closeManualEntry } = useLedger();
 
   const [captureFlow, setCaptureFlow] = useState<CaptureFlowState>('idle');
   const [activeMethod, setActiveMethod] = useState<CaptureMethod | null>(null);
@@ -70,6 +71,7 @@ export function CaptureProvider({
   const busyRef = useRef<boolean>(false);
   const requestingRef = useRef<boolean>(false);
   const awaitingSettingsReturnRef = useRef<boolean>(false);
+  const prevManualOpenRef = useRef<boolean>(isManualEntryOpen);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -91,15 +93,24 @@ export function CaptureProvider({
     setPermissionResult(null);
   }, []);
 
+  // Return captureFlow from manual_entry back to idle once ManualEntryModal closes
+  useEffect(() => {
+    const wasOpen = prevManualOpenRef.current;
+    prevManualOpenRef.current = isManualEntryOpen;
+    if (wasOpen && !isManualEntryOpen && captureFlow === 'manual_entry') {
+      resetToIdle();
+    }
+  }, [captureFlow, isManualEntryOpen, resetToIdle]);
+
   const applyPermissionOutcome = useCallback(
     (method: 'ocr' | 'voice', result: PermissionCheckResult) => {
       if (result.outcome === 'granted') {
-        if (method === 'ocr' && onOcrGranted) {
+        if (method === 'ocr' && result.kind === 'camera' && onOcrGranted) {
           resetToIdle();
           onOcrGranted();
           return;
         }
-        if (method === 'voice' && onVoiceGranted) {
+        if (method === 'voice' && result.kind === 'microphone' && onVoiceGranted) {
           resetToIdle();
           onVoiceGranted();
           return;
@@ -175,6 +186,13 @@ export function CaptureProvider({
       }
 
       if (method === 'manual') {
+        flowTokenRef.current += 1;
+        busyRef.current = true;
+        requestingRef.current = false;
+        awaitingSettingsReturnRef.current = false;
+        setActiveMethod('manual');
+        setPermissionResult(null);
+        setCaptureFlow('manual_entry');
         openManualEntry();
         return;
       }
@@ -231,7 +249,10 @@ export function CaptureProvider({
 
   const dismissPermissionPrompt = useCallback(() => {
     // Keep the camera viewfinder open if the user only dismissed the optional gallery permission prompt
+    // and invalidate any in-flight AppState recheck token so stale results cannot reopen the prompt
     if (activeMethod === 'ocr' && permissionResult?.kind === 'media_library') {
+      flowTokenRef.current += 1;
+      requestingRef.current = false;
       awaitingSettingsReturnRef.current = false;
       setPermissionResult(null);
       setCaptureFlow('camera_preview');
@@ -241,13 +262,22 @@ export function CaptureProvider({
   }, [activeMethod, permissionResult, resetToIdle]);
 
   const fallbackToManualEntry = useCallback(() => {
-    resetToIdle();
+    flowTokenRef.current += 1;
+    busyRef.current = true;
+    requestingRef.current = false;
+    awaitingSettingsReturnRef.current = false;
+    setActiveMethod('manual');
+    setPermissionResult(null);
+    setCaptureFlow('manual_entry');
     openManualEntry();
-  }, [openManualEntry, resetToIdle]);
+  }, [openManualEntry]);
 
   const cancelCapture = useCallback(() => {
+    if (captureFlow === 'manual_entry' || isManualEntryOpen) {
+      closeManualEntry();
+    }
     resetToIdle();
-  }, [resetToIdle]);
+  }, [captureFlow, closeManualEntry, isManualEntryOpen, resetToIdle]);
 
   const value = useMemo<CaptureContextType>(
     () => ({

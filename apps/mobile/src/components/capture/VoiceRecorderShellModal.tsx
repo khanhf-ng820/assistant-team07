@@ -2,7 +2,7 @@ import React from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCapture } from '../../context/CaptureContext';
-import { colors, type } from '../../theme';
+import { colors, radius, spacing, typography } from '../../theme';
 
 interface VoiceRecorderShellModalProps {
   renderRecorder?: () => React.ReactNode;
@@ -25,7 +25,7 @@ export function VoiceRecorderShellModal({ renderRecorder }: VoiceRecorderShellMo
       animationType="slide"
       onRequestClose={cancelCapture}
     >
-      <View style={styles.overlay}>
+      <View accessibilityViewIsModal testID="voice-recorder-overlay" style={styles.overlay}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Đóng ghi âm"
@@ -97,10 +97,10 @@ const styles = StyleSheet.create({
   },
   sheet: {
     backgroundColor: colors.surface,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    padding: 20,
-    gap: 16,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    padding: spacing.lg,
+    gap: spacing.lg,
   },
   headerRow: {
     flexDirection: 'row',
@@ -108,20 +108,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   title: {
-    ...type.heading,
+    ...typography.heading,
     color: colors.text,
     fontWeight: '700',
   },
   closeButton: {
     minWidth: 48,
     minHeight: 48,
-    borderRadius: 14,
+    borderRadius: radius.md + 2,
     backgroundColor: colors.surfaceSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
   closeIcon: {
-    fontSize: 16,
+    ...typography.subheading,
     fontWeight: '700',
     color: colors.muted,
   },
@@ -129,50 +129,49 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primaryTint,
     borderWidth: 1,
     borderColor: colors.primaryLight,
-    borderRadius: 20,
-    padding: 20,
+    borderRadius: radius.xl,
+    padding: spacing.lg,
     alignItems: 'center',
-    gap: 8,
+    gap: spacing.sm,
   },
   micIcon: {
     fontSize: 32,
   },
   statusTitle: {
-    ...type.bodyBold,
+    ...typography.subheading,
     color: colors.primary,
-    fontSize: 16,
   },
   statusBody: {
-    ...type.caption,
+    ...typography.caption,
     color: colors.muted,
     textAlign: 'center',
   },
   actionsRow: {
     flexDirection: 'row',
-    gap: 12,
+    gap: spacing.md,
   },
   cancelButton: {
     flex: 1,
     minHeight: 48,
-    borderRadius: 14,
+    borderRadius: radius.md + 2,
     backgroundColor: colors.dangerSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
   cancelButtonText: {
-    ...type.bodyBold,
-    color: colors.dangerText,
+    ...typography.bodyBold,
+    color: colors.text,
   },
   manualButton: {
     flex: 2,
     minHeight: 48,
-    borderRadius: 14,
+    borderRadius: radius.md + 2,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
   manualButtonText: {
-    ...type.bodyBold,
+    ...typography.bodyBold,
     color: colors.surface,
   },
   pressed: {
