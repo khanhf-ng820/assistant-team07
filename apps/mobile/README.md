@@ -21,10 +21,16 @@ budget application or a pixel-perfect implementation of its exported designs.
 ## Receipt OCR (issue #48)
 
 In Expo Go, open **+ → Quét hóa đơn**, then open the camera or pick one JPEG or
-PNG (up to 5 MB). Check the preview and tap **Đọc ảnh bằng AI** to send the
-image to Gemini via the CARENTA API. Check the amount, category and date in the
+PNG. Check the preview and tap **Đọc ảnh bằng AI** to send the image to Gemini
+via the CARENTA API. If the original exceeds 5 MB, the app makes a temporary
+JPEG and caps its longest edge at 2400 pixels before uploading. The upload still
+has a 5 MB limit. Check the amount, category and date in the
 returned draft. The results screen only displays the draft, and the common
 confirmation flow is tracked in #50.
+
+Issue #48 also covers a transfer screenshot that the student selects manually.
+The implementation plan lists transfer screenshots as deferred, so the team
+should confirm that scope before counting it in the release.
 
 Set `GEMINI_API_KEY` in the [backend environment](../../services/carenta-api/README.md#receipt-ocr-issue-48).
 The mobile app uses `EXPO_PUBLIC_API_URL` and the existing authentication setup.

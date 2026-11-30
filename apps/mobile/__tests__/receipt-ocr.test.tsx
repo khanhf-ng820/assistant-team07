@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { launchImageLibraryAsync } from 'expo-image-picker';
+import { Image } from 'react-native';
 import ReceiptCaptureScreen from '../app/capture/ocr';
 import { parseReceiptOcrDraft } from '../src/api/contracts';
 import { ApiError } from '../src/api/errors';
@@ -8,6 +9,8 @@ const mockExtractReceipt = jest.fn();
 const mockDelete = jest.fn();
 const mockRequestCamera = jest.fn();
 const mockTakePicture = jest.fn();
+const mockResize = jest.fn();
+const mockSave = jest.fn(async () => ({ uri: 'file:///cache/resized.jpg' }));
 let mockCameraGranted = false;
 
 jest.mock('expo-camera', () => {
@@ -24,7 +27,17 @@ jest.mock('expo-camera', () => {
 
 jest.mock('expo-file-system', () => ({
   Paths: { cache: { uri: 'file:///cache/' } },
-  File: jest.fn(() => ({ exists: true, size: 16, base64: async () => 'fixture-image', delete: mockDelete })),
+  File: jest.fn((uri: string) => ({
+    exists: true,
+    size: uri.endsWith('large.jpg') ? 6 * 1024 * 1024 : 16,
+    base64: async () => uri.endsWith('resized.jpg') ? 'resized-image' : 'fixture-image',
+    delete: mockDelete,
+  })),
+}));
+
+jest.mock('expo-image-manipulator', () => ({
+  ImageManipulator: { manipulate: () => ({ resize: mockResize, renderAsync: async () => ({ saveAsync: mockSave }) }) },
+  SaveFormat: { JPEG: 'jpeg' },
 }));
 
 jest.mock('expo-image-picker', () => ({
@@ -103,6 +116,25 @@ it('keeps the preview available after a transient OCR failure and accepts a retr
   expect(screen.getByLabelText('Ảnh đã chọn')).toBeVisible();
   await fireEvent.press(screen.getByRole('button', { name: 'Đọc ảnh bằng AI' }));
   expect(screen.getByRole('header', { name: 'Bản nháp từ ảnh' })).toBeVisible();
+});
+
+it('resizes an oversized portrait image before upload and removes both cached copies', async () => {
+  const size = jest.spyOn(Image, 'getSize').mockImplementation(async () => ({ width: 3000, height: 4000 }));
+  jest.mocked(launchImageLibraryAsync).mockResolvedValueOnce({
+    canceled: false, assets: [{ uri: 'file:///cache/large.jpg', width: 3000, height: 4000 }],
+  });
+  try {
+    await render(<ReceiptCaptureScreen />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Chọn ảnh từ thư viện' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Đọc ảnh bằng AI' }));
+
+    expect(mockResize).toHaveBeenCalledWith({ width: null, height: 2400 });
+    expect(mockSave).toHaveBeenCalledWith({ compress: 0.8, format: 'jpeg' });
+    expect(mockExtractReceipt).toHaveBeenCalledWith('resized-image', { signal: expect.any(AbortSignal) });
+    expect(mockDelete).toHaveBeenCalledTimes(2);
+  } finally {
+    size.mockRestore();
+  }
 });
 
 it('keeps gallery selection available when camera permission is denied', async () => {

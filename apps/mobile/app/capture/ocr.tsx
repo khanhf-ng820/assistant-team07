@@ -1,5 +1,6 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { File, Paths } from 'expo-file-system';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { launchImageLibraryAsync, UIImagePickerPreferredAssetRepresentationMode } from 'expo-image-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -16,6 +17,7 @@ import { CATEGORIES, formatVietnameseDate } from '../../src/types/transaction';
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_BASE64_CHARS = 4 * Math.ceil(MAX_IMAGE_BYTES / 3);
+const MAX_RESIZED_EDGE = 2400;
 
 function removeTemporaryImage(uri: string | null) {
   if (!uri || !uri.startsWith(`${Paths.cache.uri.replace(/\/$/, '')}/`)) return;
@@ -156,16 +158,38 @@ export default function ReceiptCaptureScreen() {
   function readPhoto() {
     if (!photo) return;
     void perform('ocr', async (signal) => {
-      const file = new File(photo);
+      let file = new File(photo);
       if (!file.exists || !file.size) {
         setMessage('Không thể mở ảnh này. Hãy thử ảnh khác.');
         return;
       }
-      if (file.size > MAX_IMAGE_BYTES) {
-        setMessage('Ảnh phải có dung lượng tối đa 5 MB.');
-        return;
+      let resizedUri: string | null = null;
+      let encoded: string;
+      try {
+        if (file.size > MAX_IMAGE_BYTES) {
+          const { width, height } = await Image.getSize(photo);
+          if (signal.aborted) return;
+          const context = ImageManipulator.manipulate(photo);
+          if (Math.max(width, height) > MAX_RESIZED_EDGE) {
+            context.resize(width >= height
+              ? { width: MAX_RESIZED_EDGE, height: null }
+              : { width: null, height: MAX_RESIZED_EDGE });
+          }
+          const resized = await context.renderAsync();
+          if (signal.aborted) return;
+          const result = await resized.saveAsync({ compress: 0.8, format: SaveFormat.JPEG });
+          resizedUri = result.uri;
+          file = new File(resizedUri);
+        }
+        if (signal.aborted) return;
+        if (!file.exists || !file.size || file.size > MAX_IMAGE_BYTES) {
+          setMessage('Không thể chuẩn bị ảnh dưới 5 MB. Hãy thử ảnh khác.');
+          return;
+        }
+        encoded = await file.base64();
+      } finally {
+        removeTemporaryImage(resizedUri);
       }
-      const encoded = await file.base64();
       if (signal.aborted) return;
       if (encoded.length > MAX_BASE64_CHARS) {
         setMessage('Ảnh phải có dung lượng tối đa 5 MB.');
