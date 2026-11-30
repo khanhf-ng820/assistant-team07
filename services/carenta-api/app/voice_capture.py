@@ -549,7 +549,12 @@ def normalize_voice_draft(
     parsed_amount: int | None = None
     if not (is_silence or is_negated or multiple_purchases):
         parsed_amount = parse_vietnamese_amount(data.get("amount"))
-        if parsed_amount is None and data.get("amount") is None and len(text_mentions) == 1:
+        if (
+            parsed_amount is None
+            and data.get("amount") is None
+            and "amount" not in uncertain_fields
+            and len(text_mentions) == 1
+        ):
             parsed_amount = parse_vietnamese_amount(text_mentions[0])
 
     if parsed_amount is None:

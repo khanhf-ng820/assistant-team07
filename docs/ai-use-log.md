@@ -57,6 +57,8 @@ Undisclosed AI code generation is considered an academic integrity violation. Di
 
 ---
 
+| **30/11/2026** | OpenAI Codex (PR #116 review follow-up; human inspection & teammate approval pending) | OpenAI Codex | Preserve unresolved parser amounts in Voice Capture when `amount` is explicitly uncertain | Updated `services/carenta-api/app/voice_capture.py` to skip transcript amount inference for explicitly uncertain amounts and added the reported endpoint regression case in `tests/test_voice_capture.py`. | Focused regression test passed (8 cases); API suite passed (179 tests); Ruff passed; `scripts/check_openapi_contracts.py` passed (13 schemas). Human inspection and teammate approval pending. |
+
 ## 3. Human Inspection Protocol
 Every AI-assisted contribution in this repository undergoes the following 3-step verification before committing:
 1. **Inspect (`git diff`):** Verify every line of code generated to ensure no hallucinated packages, invalid API calls, or hidden security vulnerabilities exist.

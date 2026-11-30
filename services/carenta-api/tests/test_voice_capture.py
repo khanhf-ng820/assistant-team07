@@ -594,6 +594,12 @@ def test_normalize_voice_draft_resolves_hcm_relative_dates_and_timestamps():
         },
         {"recognized_text": "mua cà phê sáng", "amount": None, "category": "food"},
         {"recognized_text": "Cà phê 0 đồng", "amount": 0, "category": "food"},
+        {
+            "recognized_text": "Mình chỉ hỏi giá cơm sườn 35k thôi",
+            "amount": None,
+            "currency": None,
+            "uncertain_fields": ["amount"],
+        },
     ],
 )
 def test_voice_capture_http_forces_unresolved_draft_on_negation_silence_multi_or_missing_amount(
