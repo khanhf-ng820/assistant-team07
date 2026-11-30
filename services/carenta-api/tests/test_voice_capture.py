@@ -600,6 +600,12 @@ def test_normalize_voice_draft_resolves_hcm_relative_dates_and_timestamps():
             "currency": None,
             "uncertain_fields": ["amount"],
         },
+        {
+            "recognized_text": "Cơm sườn khoảng 35k",
+            "amount": 35000,
+            "currency": "VND",
+            "uncertain_fields": ["amount"],
+        },
     ],
 )
 def test_voice_capture_http_forces_unresolved_draft_on_negation_silence_multi_or_missing_amount(
