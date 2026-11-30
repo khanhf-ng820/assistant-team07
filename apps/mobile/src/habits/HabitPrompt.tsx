@@ -23,7 +23,9 @@ function HabitCard({ owner }: { owner: string }) {
   const pathname = usePathname();
   const { addConfirmedExpense, openManualEntry, transactions } = useLedger();
   const [suggestion, setSuggestion] = useState<HabitSuggestion | null>(null);
-  const [reminders, setReminders] = useState(false);
+  const [reminders, setReminders] = useState<boolean | null>(null);
+  const [reminderReadFailed, setReminderReadFailed] = useState(false);
+  const [reminderReadVersion, setReminderReadVersion] = useState(0);
   const [changingReminders, setChangingReminders] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -49,11 +51,6 @@ function HabitCard({ owner }: { owner: string }) {
       }
     };
     void refresh();
-    void readHabitReminders(owner)
-      .then((enabled) => {
-        if (request && !request.signal.aborted) setReminders(enabled);
-      })
-      .catch(() => {});
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') void refresh();
     });
@@ -64,8 +61,31 @@ function HabitCard({ owner }: { owner: string }) {
   }, [apiClient, owner, pathname, transactions]);
 
   useEffect(() => {
+    let active = true;
+    void readHabitReminders(owner).then((enabled) => {
+      if (active) setReminders(enabled);
+    }).catch(() => {
+      if (active) {
+        setReminders(null);
+        setReminderReadFailed(true);
+      }
+    });
+    return () => { active = false; };
+  }, [owner, reminderReadVersion]);
+
+  useEffect(() => {
     if (suggestion && reminders && !acting.current) {
-      void scheduleHabitReminder(owner, suggestion.date).catch(() => {});
+      let active = true;
+      void scheduleHabitReminder(owner, suggestion.date).catch((error) => {
+        if (!active) return;
+        if (isApiError(error) && error.code === 'STORAGE_READ_FAILED') {
+          setReminders(null);
+          setReminderReadFailed(true);
+        } else {
+          setReminderMessage('Không thể lên lịch nhắc nhở.');
+        }
+      });
+      return () => { active = false; };
     }
   }, [owner, reminders, suggestion]);
 
@@ -98,6 +118,7 @@ function HabitCard({ owner }: { owner: string }) {
   }
 
   async function toggleReminders(enabled: boolean) {
+    if (reminders === null) return;
     setChangingReminders(true);
     setReminderMessage('');
     try {
@@ -167,13 +188,25 @@ function HabitCard({ owner }: { owner: string }) {
       {message ? <Text accessibilityLiveRegion="polite" style={styles.body}>{message}</Text> : null}
       <View style={styles.preference}>
         <Text style={styles.body}>Nhắc gợi ý thói quen</Text>
-        <Switch
-          accessibilityLabel="Nhắc gợi ý thói quen"
-          disabled={changingReminders}
-          value={reminders}
-          onValueChange={(enabled) => void toggleReminders(enabled)}
-        />
+        {reminders !== null ? (
+          <Switch
+            accessibilityLabel="Nhắc gợi ý thói quen"
+            disabled={changingReminders}
+            value={reminders}
+            onValueChange={(enabled) => void toggleReminders(enabled)}
+          />
+        ) : reminderReadFailed ? (
+          <Pressable accessibilityRole="button" style={styles.button} onPress={() => {
+            setReminderReadFailed(false);
+            setReminderReadVersion((version) => version + 1);
+          }}>
+            <Text style={styles.secondaryText}>Thử đọc lại</Text>
+          </Pressable>
+        ) : null}
       </View>
+      {reminderReadFailed ? (
+        <Text accessibilityRole="alert" style={styles.detail}>Không thể đọc cài đặt nhắc nhở.</Text>
+      ) : null}
       {reminderMessage ? (
         <Text accessibilityLiveRegion="polite" style={styles.detail}>{reminderMessage}</Text>
       ) : null}

@@ -18,6 +18,7 @@ from app.auth import (
 )
 from app.errors import ApiHttpError, register_error_handlers
 from app.habits import HabitSuggestionResponse
+from app.validation import MAX_AMOUNT_VND, FinancialInputError
 from app.repository import (
     ActiveGoalExistsError,
     IdempotencyConflictError,
@@ -44,13 +45,15 @@ HabitId = Annotated[str, Path(pattern=r"^[a-f0-9]{64}$")]
 
 
 class BudgetConfigRequest(BaseModel):
-    opening_balance: Optional[int] = Field(default=None, ge=0)
-    unpaid_commitments: Optional[int] = Field(default=None, ge=0)
-    savings_reserved: Optional[int] = Field(default=None, ge=0)
+    opening_balance: Optional[int] = Field(default=None, ge=0, le=MAX_AMOUNT_VND, strict=True)
+    unpaid_commitments: Optional[int] = Field(default=None, ge=0, le=MAX_AMOUNT_VND, strict=True)
+    savings_reserved: Optional[int] = Field(default=None, ge=0, le=MAX_AMOUNT_VND, strict=True)
 
 
 class GoalAllocationRequest(BaseModel):
-    amount: int = Field(gt=0, description="Amount in integer VND to allocate into savings")
+    amount: int = Field(
+        gt=0, le=MAX_AMOUNT_VND, strict=True, description="Amount in integer VND to allocate into savings"
+    )
 
 
 def create_router(
@@ -87,6 +90,9 @@ def create_router(
             return repo.create_transaction(identity.user_id, payload)
         except IdempotencyConflictError as exc:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+        except FinancialInputError as exc:
+            # #56: future dates, ledger overflow, and MU01 large-amount confirmation.
+            raise ApiHttpError(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.code, exc.message) from exc
 
     @router.get("/transactions/{transaction_id}", response_model=TransactionResponse)
     def get_transaction(
@@ -113,6 +119,8 @@ def create_router(
             transaction = repo.confirm_habit(identity.user_id, suggestion_id)
         except IdempotencyConflictError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
+        except FinancialInputError as error:
+            raise ApiHttpError(status.HTTP_422_UNPROCESSABLE_CONTENT, error.code, error.message) from error
         if transaction is None:
             raise ApiHttpError(409, "HABIT_STALE", "This suggestion is no longer available.")
         return transaction

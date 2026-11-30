@@ -8,6 +8,7 @@ import {
   setNotificationChannelAsync,
 } from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
+import { createStorageError } from '../api/errors';
 import { todayInVietnam } from '../savings/goal';
 
 export const HABIT_NOTIFICATION = 'carenta-habit';
@@ -30,10 +31,11 @@ function lastScheduledDateKey(owner: string) {
 }
 
 export async function readHabitReminders(owner: string): Promise<boolean> {
-  return (
-    await SecureStore.getItemAsync(prefKey(owner)) === 'true' &&
-    (await getPermissionsAsync()).granted
-  );
+  try {
+    return await SecureStore.getItemAsync(prefKey(owner)) === 'true' && (await getPermissionsAsync()).granted;
+  } catch (error) {
+    throw createStorageError('STORAGE_READ_FAILED', error);
+  }
 }
 
 export function setHabitReminders(owner: string, enabled: boolean): Promise<boolean> {

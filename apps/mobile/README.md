@@ -80,6 +80,10 @@ and standalone APK/IPA/native-build configuration are deliberately deferred.
 
 Leave the draft pending to test the reminder before approving or dismissing. The app schedules reminders from a live draft it has loaded. Confirming, dismissing or turning off reminders cancels the pending OS notification. Notification delivery and tap behavior require a physical device check.
 
+The device keeps one pending CARENTA habit reminder for the current account. A tap opens **Thống kê**, where the student can review or edit the draft and use **Duyệt 1 chạm** to save. Opening the notification never writes an expense, in line with the implementation plan. If secure storage cannot read the reminder preference, the app shows a retry control before it allows a preference change.
+
+When a manual expense needs large-amount confirmation, review the amount and tap **Xác nhận lưu khoản chi lớn**. The second request keeps the original idempotency key.
+
 ## Run in the iOS Simulator on this Mac
 
 ### Manual prerequisites

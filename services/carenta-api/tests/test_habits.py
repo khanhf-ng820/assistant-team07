@@ -17,14 +17,15 @@ def log_expense(
     repo, days_ago, amount=30_000, *, today=TODAY, owner="student-a",
     note="Trà sữa", category="food", kind="expense",
 ):
+    transaction_date = today - timedelta(days=days_ago)
     return repo.create_transaction(owner, TransactionCreate(
         amount=amount,
         kind=kind,
-        date=today - timedelta(days=days_ago),
+        date=transaction_date,
         category=category,
         note=note,
         idempotency_key=uuid4().hex,
-    ))
+    ), today=max(today, transaction_date))
 
 
 @pytest.mark.parametrize(("observations", "expected"), [

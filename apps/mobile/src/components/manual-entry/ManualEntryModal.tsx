@@ -57,6 +57,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
   const [isCategoryPickerOpen, setIsCategoryPickerOpen] = useState<boolean>(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [largeConfirmation, setLargeConfirmation] = useState<string | null>(null);
   const saving = useRef(false);
   const editingSuggestion = useRef(false);
   const pending = useRef<{ fingerprint: string; key: string } | null>(null);
@@ -65,6 +66,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
     if (isModalVisible) {
       setEntryDate(manualEntryDraft?.date ?? defaultDate);
       setValidationError(null);
+      setLargeConfirmation(null);
     }
   }, [isModalVisible, defaultDate, manualEntryDraft]);
 
@@ -84,6 +86,16 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
 
   const selectedCategory: Category = CATEGORIES[selectedCategoryId] || CATEGORIES.food;
   const numericAmount = parseInt(amountStr || '0', 10);
+  const payload = {
+    kind: 'expense' as const,
+    amount: numericAmount,
+    category: selectedCategoryId,
+    note: note.trim() || null,
+    date: entryDate,
+  };
+  const fingerprint = JSON.stringify(payload);
+  const needsLargeConfirmation = largeConfirmation === fingerprint;
+  const saveLabel = needsLargeConfirmation ? 'Xác nhận lưu khoản chi lớn' : 'Lưu khoản chi';
 
   // Virtual numpad handlers
   const handleDigitPress = (digit: string) => {
@@ -131,14 +143,6 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
     const description = note.trim() || selectedCategory.name;
     try {
       if (isApiConfigured && auth) {
-        const payload = {
-          kind: 'expense' as const,
-          amount: numericAmount,
-          category: selectedCategoryId,
-          note: note.trim() || null,
-          date: entryDate,
-        };
-        const fingerprint = JSON.stringify(payload);
         if (pending.current?.fingerprint !== fingerprint) {
           pending.current = {
             fingerprint,
@@ -147,6 +151,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
         }
         const tx = await auth.apiClient.createTransaction({
           ...payload, idempotency_key: pending.current.key,
+          ...(needsLargeConfirmation ? { confirm_large_amount: true } : {}),
         });
         addConfirmedExpense(tx);
         pending.current = null;
@@ -166,6 +171,9 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
       setNote('');
       handleClose();
     } catch (error) {
+      if (isApiError(error) && error.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED') {
+        setLargeConfirmation(fingerprint);
+      }
       setValidationError(isApiError(error) ? error.userMessage : 'Không thể lưu khoản chi. Vui lòng thử lại.');
     } finally {
       saving.current = false;
@@ -349,7 +357,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
           {/* Submit Action Button */}
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={isSaving ? 'Đang lưu khoản chi' : 'Lưu khoản chi'}
+            accessibilityLabel={isSaving ? 'Đang lưu khoản chi' : saveLabel}
             accessibilityState={{ disabled: isSaving }}
             disabled={isSaving}
             onPress={handleSave}
@@ -362,7 +370,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
           >
             <Text style={styles.saveCheckIcon}>✓</Text>
             <Text style={styles.saveButtonText}>
-              {isSaving ? 'Đang lưu...' : 'Lưu khoản chi'}
+              {isSaving ? 'Đang lưu...' : saveLabel}
             </Text>
           </Pressable>
         </ScrollView>

@@ -42,6 +42,44 @@ const transaction = {
 const permission = (granted: boolean) =>
   ({ granted, canAskAgain: true }) as Notifications.NotificationPermissionsStatus;
 
+it('shows an unreadable reminder preference as unavailable and lets the student retry', async () => {
+  const runtime = createCarentaRuntime({
+    apiBaseUrl: 'http://example.test', authMode: { kind: 'local_dev' },
+    httpTransport: { send: async () => ({ status: 200, ok: true, body: { ok: true, data: { suggestion: null } } }) },
+  });
+  jest.mocked(SecureStore.getItemAsync).mockRejectedValueOnce(new Error('store locked'));
+  await render(<AuthProvider runtime={runtime}><LedgerProvider><HabitPrompt /></LedgerProvider></AuthProvider>);
+
+  expect(await screen.findByText('Không thể đọc cài đặt nhắc nhở.')).toBeVisible();
+  expect(screen.queryByRole('switch', { name: 'Nhắc gợi ý thói quen' })).toBeNull();
+  expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Thử đọc lại' }));
+  expect(await screen.findByRole('switch', { name: 'Nhắc gợi ý thói quen' })).toBeVisible();
+});
+
+it('resubmits a large manual expense only after confirmation and keeps the original key', async () => {
+  const send = jest.fn<ReturnType<HttpTransport['send']>, Parameters<HttpTransport['send']>>()
+    .mockResolvedValueOnce({ status: 422, ok: false, body: { ok: true, data: { error: { code: 'LARGE_AMOUNT_CONFIRMATION_REQUIRED', message: 'Confirm.' } } } })
+    .mockResolvedValueOnce({ status: 201, ok: true, body: { ok: true, data: { ...transaction, amount: 5_000_000 } } });
+  const runtime = createCarentaRuntime({
+    apiBaseUrl: 'http://example.test', authMode: { kind: 'local_dev' }, httpTransport: { send },
+  });
+  const onClose = jest.fn();
+  await render(<AuthProvider runtime={runtime}><LedgerProvider><ManualEntryModal visible onClose={onClose} /></LedgerProvider></AuthProvider>);
+  for (const digit of ['5', '000', '000']) {
+    await fireEvent.press(screen.getByTestId(`numpad-key-${digit}`));
+  }
+  await fireEvent.press(screen.getByTestId('submit-expense-button'));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(onClose).not.toHaveBeenCalled();
+  await fireEvent.press(await screen.findByRole('button', { name: 'Xác nhận lưu khoản chi lớn' }));
+
+  const [first, second] = send.mock.calls.map(([request]) => request.body);
+  expect(first).not.toHaveProperty('confirm_large_amount');
+  expect(second).toEqual({ ...(first as object), confirm_large_amount: true });
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
 it('previews the purchase and writes only after explicit approval', async () => {
   let confirmed = false;
   const send = jest.fn<ReturnType<HttpTransport['send']>, Parameters<HttpTransport['send']>>(async ({ url }) => {
