@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
-import { AppState, AppStateStatus, Pressable, Text } from 'react-native';
+import { AppState, AppStateStatus, Pressable, StyleSheet, Text } from 'react-native';
 import { DayTransactionsSheet } from '../src/components/calendar/DayTransactionsSheet';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
 import { BudgetRecoveryModal } from '../src/components/notifications/BudgetRecoveryModal';
@@ -19,7 +19,9 @@ import {
   NotificationAdapter,
   NotificationResponseEvent,
   ReminderPreferencesStorage,
+  ReminderStorageError,
 } from '../src/notifications/localNotifications';
+import { colors } from '../src/theme';
 
 function createMemoryStorage(
   initial: ReminderPreferences | null = null
@@ -117,7 +119,7 @@ function HarnessControls() {
   );
 }
 
-const DEFAULT_TEST_NOW = () => new Date(2024, 6, 10, 20, 15);
+const DEFAULT_TEST_NOW = () => new Date('2024-07-10T20:15:00+07:00');
 
 function TestApp({
   adapter,
@@ -377,7 +379,7 @@ describe('Phase 3 proactive push notifications & overspending alert UI', () => {
         return { remove: jest.fn() };
       });
 
-    let currentMockTime = new Date(2024, 6, 16, 19, 55);
+    let currentMockTime = new Date('2024-07-16T19:55:00+07:00');
     const { adapter } = createMockAdapter();
 
     await render(<TestApp adapter={adapter} nowProvider={() => currentMockTime} />);
@@ -386,7 +388,7 @@ describe('Phase 3 proactive push notifications & overspending alert UI', () => {
     expect(screen.queryByTestId('alert-banner-evening_checkin')).toBeNull();
 
     // Advance wall-clock past 20:00 and resume app to foreground
-    currentMockTime = new Date(2024, 6, 16, 20, 5);
+    currentMockTime = new Date('2024-07-16T20:05:00+07:00');
     await act(async () => {
       appStateHandler?.('active');
     });
@@ -510,5 +512,206 @@ describe('Phase 3 proactive push notifications & overspending alert UI', () => {
     expect(screen.getByTestId('recovery-source-label')).toHaveTextContent(
       'Nguồn tính toán: /budget/summary'
     );
+  });
+
+  it('reconciles and cancels persisted daily reminder IDs across app restarts and opt-out', async () => {
+    const activeNativeSchedules = new Set<string>();
+    let seq = 0;
+
+    const makeSessionAdapter = () =>
+      createMockAdapter({
+        scheduleDailyCheckInReminder: jest.fn(async () => {
+          seq += 1;
+          const id = `daily-${seq}`;
+          activeNativeSchedules.add(id);
+          return id;
+        }),
+        cancelScheduledNotification: jest.fn(async (id: string) => {
+          activeNativeSchedules.delete(id);
+        }),
+      });
+
+    const storage = createMemoryStorage();
+
+    // Session 1: User opts into daily reminders -> schedules daily-1
+    const session1 = makeSessionAdapter();
+    const firstRender = await render(<TestApp adapter={session1.adapter} storage={storage} />);
+    await fireEvent.press(screen.getByTestId('open-notification-settings-button'));
+    await fireEvent.press(screen.getByTestId('toggle-notifications-button'));
+
+    await waitFor(() => {
+      expect(activeNativeSchedules.has('daily-1')).toBe(true);
+    });
+    expect(storage.save).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        scheduledDailyNotificationId: 'daily-1',
+      })
+    );
+
+    await firstRender.unmount();
+
+    // Session 2: App restarts with saved preferences -> cancels daily-1 and schedules daily-2
+    const session2 = makeSessionAdapter();
+    await render(<TestApp adapter={session2.adapter} storage={storage} />);
+
+    await waitFor(() => {
+      expect(session2.adapter.cancelScheduledNotification).toHaveBeenCalledWith('daily-1');
+    });
+    await waitFor(() => {
+      expect(Array.from(activeNativeSchedules)).toEqual(['daily-2']);
+    });
+
+    // User disables reminders -> daily-2 is cancelled and 0 active schedules remain
+    await fireEvent.press(screen.getByTestId('open-notification-settings-button'));
+    await fireEvent.press(screen.getByTestId('toggle-notifications-button'));
+
+    await waitFor(() => {
+      expect(session2.adapter.cancelScheduledNotification).toHaveBeenCalledWith('daily-2');
+    });
+    expect(Array.from(activeNativeSchedules)).toEqual([]);
+  });
+
+  it('fails closed on SecureStore read error without overwriting storage and recovers on retry', async () => {
+    const { adapter } = createMockAdapter();
+    const load = jest
+      .fn<Promise<ReminderPreferences | null>, []>()
+      .mockRejectedValueOnce(
+        new ReminderStorageError(
+          'STORAGE_READ_FAILED',
+          'Corrupt JSON',
+          'Cài đặt nhắc nhở bị lỗi định dạng.'
+        )
+      )
+      .mockResolvedValueOnce({
+        enabled: true,
+        eveningHour: 21,
+        eveningMinute: 30,
+        overspendingAlertsEnabled: true,
+        hideAmountOnPush: true,
+      });
+    const save = jest.fn(async () => {});
+    const storage: ReminderPreferencesStorage = { load, save };
+
+    await render(<TestApp adapter={adapter} storage={storage} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('notification-settings-summary')).toHaveTextContent(
+        /Lỗi đọc cài đặt/
+      );
+    });
+
+    await fireEvent.press(screen.getByTestId('open-notification-settings-button'));
+    expect(screen.getByTestId('notification-settings-error')).toHaveTextContent(
+      /Cài đặt nhắc nhở bị lỗi định dạng\./
+    );
+    expect(screen.getByTestId('retry-load-preferences-button')).toBeVisible();
+
+    // Attempting to toggle while in fail-closed error state must not overwrite storage
+    await fireEvent.press(screen.getByTestId('toggle-notifications-button'));
+    expect(save).not.toHaveBeenCalled();
+
+    // Retry reload recovers saved preferences cleanly
+    await fireEvent.press(screen.getByTestId('retry-load-preferences-button'));
+    await waitFor(() => {
+      expect(screen.getByTestId('evening-time-value')).toHaveTextContent('21:30');
+    });
+    expect(screen.queryByTestId('notification-settings-error')).toBeNull();
+  });
+
+  it('routes notification taps using payload date and falls back to selectedDate for invalid dates', async () => {
+    const { adapter, emitResponse } = createMockAdapter();
+
+    await render(<TestApp adapter={adapter} />);
+
+    // Add overspending on Day 9 (325k total -> 45k over) while viewing Day 10
+    await fireEvent.press(screen.getByTestId('log-overspending-on-day-9'));
+
+    await act(async () => {
+      emitResponse({
+        actionTarget: 'open_budget_recovery',
+        alertId: 'overspending:2024-07-09:45000',
+        date: '2024-07-09',
+      });
+    });
+
+    expect(screen.getByTestId('budget-recovery-modal')).toBeVisible();
+    expect(screen.getByTestId('recovery-overspent-amount')).toHaveTextContent('45.000 ₫');
+
+    await fireEvent.press(screen.getByTestId('recovery-modal-close'));
+
+    await act(async () => {
+      emitResponse({
+        actionTarget: 'open_budget_recovery',
+        alertId: 'overspending:invalid',
+        date: '2024-02-31',
+      });
+    });
+
+    expect(screen.getByTestId('budget-recovery-modal')).toBeVisible();
+    expect(screen.getByTestId('recovery-overspent-amount')).toHaveTextContent('10.000 ₫');
+  });
+
+  it('evaluates evening check-in explicitly in Asia/Ho_Chi_Minh regardless of host timezone', async () => {
+    const { adapter } = createMockAdapter();
+    // 13:05 UTC === 20:05 Asia/Ho_Chi_Minh
+    const utcEveningInstant = () => new Date('2024-07-16T13:05:00Z');
+
+    await render(<TestApp adapter={adapter} nowProvider={utcEveningInstant} />);
+    await fireEvent.press(screen.getByTestId('select-empty-day-16'));
+
+    expect(await screen.findByTestId('alert-banner-evening_checkin')).toBeVisible();
+  });
+
+  it('sets accessibilityViewIsModal and meets WCAG 2.1 AA contrast on alert & modal text', async () => {
+    const hexToRgb = (hex: string): [number, number, number] => {
+      const clean = hex.replace('#', '');
+      return [
+        parseInt(clean.slice(0, 2), 16),
+        parseInt(clean.slice(2, 4), 16),
+        parseInt(clean.slice(4, 6), 16),
+      ];
+    };
+    const getLuminance = (r: number, g: number, b: number): number => {
+      const [rs, gs, bs] = [r, g, b].map((v) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      });
+      return 0.2126 * rs + 0.7152 * gs + 0.0722 * bs;
+    };
+    const contrast = (fg: string, bg: string): number => {
+      const l1 = getLuminance(...hexToRgb(fg));
+      const l2 = getLuminance(...hexToRgb(bg));
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
+    const { adapter } = createMockAdapter();
+    const storage = createMemoryStorage();
+    (storage.load as jest.Mock).mockRejectedValueOnce(
+      new ReminderStorageError('STORAGE_READ_FAILED', 'fail', 'Lỗi bộ nhớ')
+    );
+
+    await render(<TestApp adapter={adapter} storage={storage} />);
+
+    // Open BudgetRecoveryModal and verify accessibilityViewIsModal + sourceText contrast
+    await fireEvent.press(await screen.findByTestId('alert-primary-action-overspending'));
+    expect(screen.getByTestId('budget-recovery-modal')).toBeVisible();
+    expect(screen.getByTestId('budget-recovery-overlay').props.accessibilityViewIsModal).toBe(true);
+
+    const sourceStyle = StyleSheet.flatten(screen.getByTestId('recovery-source-label').props.style);
+    expect(contrast(sourceStyle.color, colors.surfaceSubtle)).toBeGreaterThanOrEqual(4.5);
+
+    await fireEvent.press(screen.getByTestId('recovery-modal-close'));
+
+    // Open NotificationSettingsModal and verify accessibilityViewIsModal + errorBanner contrast
+    await fireEvent.press(screen.getByTestId('open-notification-settings-button'));
+    expect(screen.getByTestId('notification-settings-modal')).toBeVisible();
+    expect(
+      screen.getByTestId('notification-settings-overlay').props.accessibilityViewIsModal
+    ).toBe(true);
+
+    const errorBannerText = screen.getByText('Lỗi bộ nhớ');
+    const errorTextStyle = StyleSheet.flatten(errorBannerText.props.style);
+    expect(contrast(errorTextStyle.color, colors.dangerLight)).toBeGreaterThanOrEqual(4.5);
   });
 });

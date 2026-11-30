@@ -53,6 +53,7 @@ export interface ReminderPreferences {
   eveningMinute: number;
   overspendingAlertsEnabled: boolean;
   hideAmountOnPush: boolean;
+  scheduledDailyNotificationId?: string | null;
 }
 
 export const DEFAULT_EVENING_CHECKIN_HOUR = 20;
@@ -314,6 +315,58 @@ export function parseNotificationActionTarget(
   return ALLOWED_NOTIFICATION_TARGETS.has(rawTarget as NotificationActionTarget)
     ? (rawTarget as NotificationActionTarget)
     : null;
+}
+
+/** Validates an ISO calendar date string (YYYY-MM-DD) carried inside a notification payload. */
+export function parseNotificationDate(rawDate: unknown): string | undefined {
+  if (typeof rawDate !== 'string') {
+    return undefined;
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rawDate);
+  if (!match) {
+    return undefined;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() + 1 !== month ||
+    parsed.getUTCDate() !== day
+  ) {
+    return undefined;
+  }
+  return rawDate;
+}
+
+/** Extracts the current hour and minute explicitly in Asia/Ho_Chi_Minh (UTC+7). */
+export function getVietnamClockHourMinute(date: Date): { hour: number; minute: number } {
+  try {
+    const formatter = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    const parts = formatter.formatToParts(date);
+    const hourRaw = Number(parts.find((part) => part.type === 'hour')?.value);
+    const minuteRaw = Number(parts.find((part) => part.type === 'minute')?.value);
+    if (Number.isFinite(hourRaw) && Number.isFinite(minuteRaw)) {
+      return {
+        hour: hourRaw === 24 ? 0 : hourRaw,
+        minute: minuteRaw,
+      };
+    }
+  } catch {
+    // Fall back to deterministic UTC+7 offset if Intl timeZone support is unavailable
+  }
+
+  const utcPlus7 = new Date(date.getTime() + 7 * 60 * 60 * 1000);
+  return {
+    hour: utcPlus7.getUTCHours(),
+    minute: utcPlus7.getUTCMinutes(),
+  };
 }
 
 /** Clamps hour/minute values to valid 24-hour clock integers. */

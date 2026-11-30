@@ -6,6 +6,7 @@ import {
   GENERIC_SCHEDULED_REMINDER_TITLE,
   NotificationActionTarget,
   parseNotificationActionTarget,
+  parseNotificationDate,
   ProactiveAlertKind,
   ReminderPreferences,
 } from './alertEngine';
@@ -41,6 +42,7 @@ export interface LocalNotificationPayload {
 export interface NotificationResponseEvent {
   actionTarget: NotificationActionTarget | null;
   alertId?: string;
+  date?: string;
 }
 
 export interface NotificationAdapter {
@@ -49,6 +51,7 @@ export interface NotificationAdapter {
   configureAndroidChannel: () => Promise<void>;
   presentLocalNotification: (payload: LocalNotificationPayload) => Promise<string | null>;
   scheduleDailyCheckInReminder: (hour: number, minute: number) => Promise<string | null>;
+  getScheduledDailyNotificationIds?: () => Promise<string[]>;
   cancelScheduledNotification: (identifier: string) => Promise<void>;
   subscribeNotificationResponse: (
     listener: (event: NotificationResponseEvent) => void
@@ -76,6 +79,7 @@ export interface ReminderPreferencesStorage {
 }
 
 export const CARENTA_ALERT_CHANNEL_ID = 'carenta-alerts';
+export const DAILY_CHECKIN_NOTIFICATION_ID = 'carenta-daily-checkin-reminder';
 export const REMINDER_PREFS_STORAGE_KEY = 'carenta.notifications.preferences.v1';
 
 /** Normalizes raw Expo notification permission responses into deterministic states. */
@@ -100,7 +104,9 @@ export function normalizeNotificationPermission(
   };
 }
 
-async function loadExpoNotificationsModule(): Promise<typeof import('expo-notifications') | null> {
+type ExpoNotificationsModule = typeof import('expo-notifications');
+
+async function loadExpoNotificationsModule(): Promise<ExpoNotificationsModule | null> {
   try {
     return await import('expo-notifications');
   } catch {
@@ -111,7 +117,7 @@ async function loadExpoNotificationsModule(): Promise<typeof import('expo-notifi
 let foregroundHandlerConfigured = false;
 
 function ensureForegroundNotificationHandler(
-  notificationsModule: typeof import('expo-notifications')
+  notificationsModule: Partial<ExpoNotificationsModule>
 ): void {
   if (foregroundHandlerConfigured || typeof notificationsModule.setNotificationHandler !== 'function') {
     return;
@@ -131,10 +137,12 @@ function ensureForegroundNotificationHandler(
  * Creates the production Expo Notifications adapter with graceful degradation
  * when running in environments without native notification modules.
  */
-export function createExpoNotificationAdapter(): NotificationAdapter {
+export function createExpoNotificationAdapter(
+  loadModule: () => Promise<Partial<ExpoNotificationsModule> | null> = loadExpoNotificationsModule
+): NotificationAdapter {
   return {
     async getPermissions() {
-      const mod = await loadExpoNotificationsModule();
+      const mod = await loadModule();
       if (!mod?.getPermissionsAsync) {
         return { outcome: 'unavailable', canAskAgain: false };
       }
@@ -147,7 +155,7 @@ export function createExpoNotificationAdapter(): NotificationAdapter {
     },
 
     async requestPermissions() {
-      const mod = await loadExpoNotificationsModule();
+      const mod = await loadModule();
       if (!mod?.requestPermissionsAsync) {
         return { outcome: 'unavailable', canAskAgain: false };
       }
@@ -169,8 +177,8 @@ export function createExpoNotificationAdapter(): NotificationAdapter {
       if (Platform.OS !== 'android') {
         return;
       }
-      const mod = await loadExpoNotificationsModule();
-      if (!mod?.setNotificationChannelAsync) {
+      const mod = await loadModule();
+      if (!mod?.setNotificationChannelAsync || !mod.AndroidImportance) {
         return;
       }
       try {
@@ -187,7 +195,7 @@ export function createExpoNotificationAdapter(): NotificationAdapter {
     },
 
     async presentLocalNotification(payload) {
-      const mod = await loadExpoNotificationsModule();
+      const mod = await loadModule();
       if (!mod?.scheduleNotificationAsync) {
         return null;
       }
@@ -208,7 +216,7 @@ export function createExpoNotificationAdapter(): NotificationAdapter {
     },
 
     async scheduleDailyCheckInReminder(hour, minute) {
-      const mod = await loadExpoNotificationsModule();
+      const mod = await loadModule();
       if (!mod?.scheduleNotificationAsync || !mod?.SchedulableTriggerInputTypes) {
         return null;
       }
@@ -216,6 +224,7 @@ export function createExpoNotificationAdapter(): NotificationAdapter {
       try {
         ensureForegroundNotificationHandler(mod);
         return await mod.scheduleNotificationAsync({
+          identifier: DAILY_CHECKIN_NOTIFICATION_ID,
           content: {
             title: GENERIC_SCHEDULED_REMINDER_TITLE,
             body: GENERIC_SCHEDULED_REMINDER_BODY,
@@ -238,11 +247,36 @@ export function createExpoNotificationAdapter(): NotificationAdapter {
       }
     },
 
+    async getScheduledDailyNotificationIds() {
+      const mod = await loadModule();
+      if (!mod?.getAllScheduledNotificationsAsync) {
+        return [];
+      }
+      try {
+        const scheduled = await mod.getAllScheduledNotificationsAsync();
+        if (!Array.isArray(scheduled)) {
+          return [];
+        }
+        return scheduled
+          .filter((req) => {
+            const data = req?.content?.data as Record<string, unknown> | undefined;
+            return (
+              req?.identifier === DAILY_CHECKIN_NOTIFICATION_ID ||
+              data?.kind === 'scheduled_daily_checkin'
+            );
+          })
+          .map((req) => req.identifier)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0);
+      } catch {
+        return [];
+      }
+    },
+
     async cancelScheduledNotification(identifier) {
       if (!identifier) {
         return;
       }
-      const mod = await loadExpoNotificationsModule();
+      const mod = await loadModule();
       if (!mod?.cancelScheduledNotificationAsync) {
         return;
       }
@@ -257,7 +291,7 @@ export function createExpoNotificationAdapter(): NotificationAdapter {
       let disposed = false;
       let subscription: { remove?: () => void } | null = null;
 
-      void loadExpoNotificationsModule().then((mod) => {
+      void loadModule().then((mod) => {
         if (disposed || !mod?.addNotificationResponseReceivedListener) {
           return;
         }
@@ -267,7 +301,8 @@ export function createExpoNotificationAdapter(): NotificationAdapter {
             | undefined;
           const actionTarget = parseNotificationActionTarget(rawData?.actionTarget);
           const alertId = typeof rawData?.alertId === 'string' ? rawData.alertId : undefined;
-          listener({ actionTarget, alertId });
+          const date = parseNotificationDate(rawData?.date);
+          listener({ actionTarget, alertId, date });
         });
       });
 
@@ -306,7 +341,10 @@ function validateStoredPreferences(raw: unknown): ReminderPreferences {
     typeof obj.eveningHour !== 'number' ||
     typeof obj.eveningMinute !== 'number' ||
     typeof obj.overspendingAlertsEnabled !== 'boolean' ||
-    (obj.hideAmountOnPush !== undefined && typeof obj.hideAmountOnPush !== 'boolean')
+    (obj.hideAmountOnPush !== undefined && typeof obj.hideAmountOnPush !== 'boolean') ||
+    (obj.scheduledDailyNotificationId !== undefined &&
+      obj.scheduledDailyNotificationId !== null &&
+      typeof obj.scheduledDailyNotificationId !== 'string')
   ) {
     throw new ReminderStorageError(
       'STORAGE_READ_FAILED',
@@ -321,6 +359,10 @@ function validateStoredPreferences(raw: unknown): ReminderPreferences {
     eveningMinute: clamped.eveningMinute,
     overspendingAlertsEnabled: obj.overspendingAlertsEnabled,
     hideAmountOnPush: obj.hideAmountOnPush ?? false,
+    scheduledDailyNotificationId:
+      typeof obj.scheduledDailyNotificationId === 'string'
+        ? obj.scheduledDailyNotificationId
+        : null,
   };
 }
 
@@ -370,6 +412,7 @@ export function createSecureReminderPreferencesStorage(
         eveningMinute: clamped.eveningMinute,
         overspendingAlertsEnabled: Boolean(prefs.overspendingAlertsEnabled),
         hideAmountOnPush: Boolean(prefs.hideAmountOnPush),
+        scheduledDailyNotificationId: prefs.scheduledDailyNotificationId ?? null,
       });
       try {
         await SecureStore.setItemAsync(key, serialized);

@@ -134,6 +134,7 @@ export function ProactiveAlertBannerList() {
   const {
     activeAlerts,
     preferences,
+    preferencesLoadStatus,
     permissionStatus,
     handleAlertPrimaryAction,
     dismissAlert,
@@ -141,11 +142,13 @@ export function ProactiveAlertBannerList() {
   } = notifications;
 
   const reminderSummary =
-    preferences.enabled && permissionStatus === 'granted'
-      ? `Đang bật • Nhắc ${formatReminderTime(preferences.eveningHour, preferences.eveningMinute)}`
-      : preferences.enabled
-        ? 'Cần cấp quyền thông báo'
-        : 'Chưa bật — Nhấn để cài đặt';
+    preferencesLoadStatus === 'error'
+      ? 'Lỗi đọc cài đặt — Nhấn để kiểm tra'
+      : preferences.enabled && permissionStatus === 'granted'
+        ? `Đang bật • Nhắc ${formatReminderTime(preferences.eveningHour, preferences.eveningMinute)}`
+        : preferences.enabled
+          ? 'Cần cấp quyền thông báo'
+          : 'Chưa bật — Nhấn để cài đặt';
 
   return (
     <View style={styles.container} testID="proactive-alert-banner-list">
@@ -231,7 +234,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
   dangerTitle: {
-    color: colors.dangerText,
+    color: colors.text,
   },
   warningTitle: {
     color: colors.warningText,
@@ -316,7 +319,7 @@ const styles = StyleSheet.create({
   settingsChevron: {
     fontSize: 20,
     fontWeight: '700',
-    color: colors.subtle,
+    color: colors.muted,
   },
   pressed: {
     opacity: 0.8,

@@ -18,9 +18,11 @@ const PRESET_TIMES: ReadonlyArray<{ hour: number; minute: number; label: string 
 export function NotificationSettingsModal() {
   const {
     preferences,
+    preferencesLoadStatus,
     permissionStatus,
     isSettingsModalOpen,
     settingsError,
+    reloadPreferences,
     closeSettingsModal,
     toggleNotifications,
     toggleOverspendingAlerts,
@@ -57,7 +59,11 @@ export function NotificationSettingsModal() {
       animationType="slide"
       onRequestClose={closeSettingsModal}
     >
-      <View style={styles.overlay}>
+      <View
+        accessibilityViewIsModal
+        style={styles.overlay}
+        testID="notification-settings-overlay"
+      >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Đóng cài đặt thông báo"
@@ -94,6 +100,17 @@ export function NotificationSettingsModal() {
             {settingsError ? (
               <View style={styles.errorBanner} testID="notification-settings-error">
                 <Text style={styles.errorBannerText}>{settingsError}</Text>
+                {preferencesLoadStatus === 'error' ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Thử đọc lại cài đặt"
+                    onPress={() => void reloadPreferences()}
+                    style={({ pressed }) => [styles.retryLoadButton, pressed && styles.pressed]}
+                    testID="retry-load-preferences-button"
+                  >
+                    <Text style={styles.retryLoadButtonText}>Thử đọc lại cài đặt</Text>
+                  </Pressable>
+                ) : null}
               </View>
             ) : null}
 
@@ -280,7 +297,7 @@ export function NotificationSettingsModal() {
               </View>
 
               <Text style={styles.genericCopyNote}>
-                Thông báo nền định kỳ sử dụng nội dung an toàn: &quot;{GENERIC_SCHEDULED_REMINDER_BODY}&quot;.
+                Thông báo nền định kỳ sử dụng nội dung an toàn (&quot;{GENERIC_SCHEDULED_REMINDER_BODY}&quot;) do hệ điều hành không đọc dữ liệu sổ chi khi ứng dụng đóng; cảnh báo &quot;chưa nhập khoản chi nào hôm nay&quot; kiểm tra dữ liệu thật khi mở ứng dụng.
               </Text>
             </View>
 
@@ -384,10 +401,25 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 12,
     padding: 12,
+    gap: 8,
   },
   errorBannerText: {
     ...type.captionBold,
-    color: colors.dangerText,
+    color: colors.text,
+  },
+  retryLoadButton: {
+    minHeight: 48,
+    borderRadius: 12,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  retryLoadButtonText: {
+    ...type.bodyBold,
+    color: colors.text,
   },
   toggleRow: {
     minHeight: 64,

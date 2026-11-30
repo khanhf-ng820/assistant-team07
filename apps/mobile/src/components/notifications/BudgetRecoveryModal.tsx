@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLedger } from '../../context/LedgerContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { formatVnd } from '../../format';
-import { colors, type } from '../../theme';
+import { colors, radius, spacing, typography } from '../../theme';
 import { formatVietnameseDate } from '../../types/transaction';
 
 export function BudgetRecoveryModal() {
@@ -27,7 +27,11 @@ export function BudgetRecoveryModal() {
       animationType="slide"
       onRequestClose={closeRecoveryPreview}
     >
-      <View style={styles.overlay}>
+      <View
+        accessibilityViewIsModal
+        style={styles.overlay}
+        testID="budget-recovery-overlay"
+      >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Đóng kế hoạch điều chỉnh"
@@ -159,164 +163,160 @@ const styles = StyleSheet.create({
   },
   sheet: {
     backgroundColor: colors.surface,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    padding: 20,
-    gap: 16,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    padding: spacing.lg,
+    gap: spacing.lg,
     maxHeight: '85%',
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: 12,
+    gap: spacing.md,
   },
   headerCopy: {
     flex: 1,
-    gap: 4,
+    gap: spacing.xs,
   },
   title: {
-    ...type.heading,
+    ...typography.heading,
     color: colors.text,
     fontWeight: '700',
   },
   subtitle: {
-    ...type.caption,
+    ...typography.caption,
     color: colors.muted,
   },
   closeButton: {
     minWidth: 48,
     minHeight: 48,
-    borderRadius: 14,
+    borderRadius: radius.md,
     backgroundColor: colors.surfaceSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
   closeIcon: {
-    fontSize: 16,
+    ...typography.subheading,
     fontWeight: '700',
     color: colors.muted,
   },
   content: {
-    gap: 14,
+    gap: spacing.md,
   },
   metricsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    gap: spacing.sm,
   },
   metricCard: {
     width: '48%',
     backgroundColor: colors.background,
-    borderRadius: 16,
+    borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: 12,
-    gap: 4,
+    padding: spacing.md,
+    gap: spacing.xs,
   },
   metricDangerCard: {
     backgroundColor: colors.dangerLight,
     borderColor: colors.dangerSoft,
   },
   metricLabel: {
-    ...type.caption,
+    ...typography.caption,
     color: colors.muted,
   },
   metricValue: {
-    ...type.bodyBold,
+    ...typography.bodyBold,
     color: colors.text,
-    fontSize: 15,
   },
   metricDangerLabel: {
-    ...type.caption,
-    color: colors.dangerText,
+    ...typography.caption,
+    color: colors.text,
   },
   metricDangerValue: {
-    ...type.bodyBold,
-    color: colors.dangerText,
-    fontSize: 15,
+    ...typography.bodyBold,
+    color: colors.text,
   },
   suggestionCard: {
     backgroundColor: colors.primaryTint,
-    borderRadius: 18,
+    borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.primaryLight,
-    padding: 16,
-    gap: 8,
+    padding: spacing.lg,
+    gap: spacing.sm,
   },
   suggestionHeading: {
-    ...type.captionBold,
+    ...typography.captionBold,
     color: colors.primaryDark,
     textTransform: 'uppercase',
   },
   suggestionSummary: {
-    ...type.body,
+    ...typography.body,
     color: colors.text,
   },
   suggestionHighlightRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingTop: 8,
+    paddingTop: spacing.sm,
     borderTopWidth: 1,
     borderTopColor: colors.primaryLight,
   },
   suggestionHighlightLabel: {
-    ...type.captionBold,
+    ...typography.captionBold,
     color: colors.primaryDark,
   },
   suggestionHighlightValue: {
-    ...type.bodyBold,
+    ...typography.subheading,
     color: colors.primary,
-    fontSize: 16,
+    fontWeight: '700',
   },
   noticeBox: {
     backgroundColor: colors.surfaceSubtle,
-    borderRadius: 12,
-    padding: 12,
-    gap: 4,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    gap: spacing.xs,
   },
   noticeText: {
-    ...type.caption,
+    ...typography.caption,
     color: colors.muted,
   },
   sourceText: {
-    ...type.captionBold,
-    color: colors.subtle,
-    fontSize: 11,
+    ...typography.captionBold,
+    color: colors.muted,
   },
   actionsRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: spacing.sm,
   },
   secondaryButton: {
     flex: 1,
     minHeight: 48,
-    borderRadius: 14,
+    borderRadius: radius.md,
     backgroundColor: colors.primaryTint,
     borderWidth: 1,
     borderColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 10,
+    paddingHorizontal: spacing.sm,
   },
   secondaryButtonText: {
-    ...type.captionBold,
+    ...typography.captionBold,
     color: colors.primary,
-    fontSize: 13,
     textAlign: 'center',
   },
   primaryButton: {
     flex: 1,
     minHeight: 48,
-    borderRadius: 14,
+    borderRadius: radius.md,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 10,
+    paddingHorizontal: spacing.sm,
   },
   primaryButtonText: {
-    ...type.bodyBold,
+    ...typography.bodyBold,
     color: colors.surface,
   },
   pressed: {

@@ -12,6 +12,17 @@ it('enables iOS development, exports without disabling Android, and configures n
     Array.isArray(entry) ? entry[0] : entry
   );
   expect(pluginNames).toEqual(
-    expect.arrayContaining(['expo-router', 'expo-secure-store', 'expo-notifications'])
+    expect.arrayContaining([
+      'expo-router',
+      'expo-secure-store',
+      './plugins/withCaptureShortcuts',
+      'expo-notifications',
+    ])
   );
+});
+
+it('registers the carenta:// deep-link scheme used by capture shortcuts', () => {
+  const { exp } = getConfig(process.cwd(), { isPublicConfig: true });
+
+  expect(exp.scheme).toBe('carenta');
 });

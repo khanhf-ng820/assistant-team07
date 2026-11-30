@@ -19,7 +19,9 @@ import {
   EVENING_CHECKIN_MESSAGE,
   EVENING_CHECKIN_TITLE,
   formatOverspendingPushBody,
+  getVietnamClockHourMinute,
   OVERSPENDING_ALERT_TITLE,
+  parseNotificationDate,
   ProactiveAlert,
   ProactiveAlertKind,
   ReminderPreferences,
@@ -42,8 +44,11 @@ export interface PushDispatchRecord {
   dispatchedAtIso: string;
 }
 
+export type ReminderPreferencesLoadStatus = 'loading' | 'loaded' | 'empty' | 'error';
+
 export interface NotificationContextType {
   preferences: ReminderPreferences;
+  preferencesLoadStatus: ReminderPreferencesLoadStatus;
   permissionStatus: NotificationPermissionOutcome;
   activeAlerts: ProactiveAlert[];
   isRecoveryModalOpen: boolean;
@@ -51,6 +56,7 @@ export interface NotificationContextType {
   isSettingsModalOpen: boolean;
   lastPushDispatch: PushDispatchRecord | null;
   settingsError: string | null;
+  reloadPreferences: () => Promise<void>;
   toggleNotifications: (nextEnabled: boolean) => Promise<boolean>;
   toggleOverspendingAlerts: (nextEnabled: boolean) => Promise<void>;
   toggleHideAmountOnPush: (nextHidden: boolean) => Promise<void>;
@@ -105,6 +111,8 @@ export function NotificationProvider({
   const [preferences, setPreferences] = useState<ReminderPreferences>(
     DEFAULT_REMINDER_PREFERENCES
   );
+  const [preferencesLoadStatus, setPreferencesLoadStatus] =
+    useState<ReminderPreferencesLoadStatus>('loading');
   const [permissionStatus, setPermissionStatus] =
     useState<NotificationPermissionOutcome>('denied');
   const [dismissedAlertIds, setDismissedAlertIds] = useState<Record<string, true>>({});
@@ -113,8 +121,9 @@ export function NotificationProvider({
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState<boolean>(false);
   const [lastPushDispatch, setLastPushDispatch] = useState<PushDispatchRecord | null>(null);
   const [settingsError, setSettingsError] = useState<string | null>(null);
-  const [fetchedServerBudgetSummary, setFetchedServerBudgetSummary] =
-    useState<ServerBudgetRecoveryInput | null>(null);
+  const [fetchedServerBudgetByDate, setFetchedServerBudgetByDate] = useState<
+    Record<string, ServerBudgetRecoveryInput>
+  >({});
   const [, setClockTick] = useState<number>(0);
 
   const isMountedRef = useRef<boolean>(true);
@@ -133,12 +142,54 @@ export function NotificationProvider({
     };
   }, []);
 
-  const syncDailySchedule = useCallback(
-    async (nextPrefs: ReminderPreferences, permOutcome: NotificationPermissionOutcome) => {
-      if (scheduledDailyIdRef.current) {
-        await adapter.cancelScheduledNotification(scheduledDailyIdRef.current);
-        scheduledDailyIdRef.current = null;
+  const persistPreferences = useCallback(
+    async (nextPrefs: ReminderPreferences): Promise<boolean> => {
+      try {
+        await storage.save(nextPrefs);
+        if (isMountedRef.current) {
+          setSettingsError(null);
+          setPreferencesLoadStatus('loaded');
+        }
+        return true;
+      } catch (err) {
+        if (isMountedRef.current) {
+          setSettingsError(
+            err instanceof ReminderStorageError
+              ? err.userMessage
+              : 'Không thể lưu cài đặt nhắc nhở.'
+          );
+        }
+        return false;
       }
+    },
+    [storage]
+  );
+
+  const syncDailySchedule = useCallback(
+    async (
+      nextPrefs: ReminderPreferences,
+      permOutcome: NotificationPermissionOutcome
+    ): Promise<string | null> => {
+      const idsToCancel = new Set<string>();
+      if (scheduledDailyIdRef.current) {
+        idsToCancel.add(scheduledDailyIdRef.current);
+      }
+      if (nextPrefs.scheduledDailyNotificationId) {
+        idsToCancel.add(nextPrefs.scheduledDailyNotificationId);
+      }
+      if (adapter.getScheduledDailyNotificationIds) {
+        const existingIds = await adapter.getScheduledDailyNotificationIds().catch(() => []);
+        for (const id of existingIds) {
+          if (id) {
+            idsToCancel.add(id);
+          }
+        }
+      }
+
+      for (const id of idsToCancel) {
+        await adapter.cancelScheduledNotification(id);
+      }
+      scheduledDailyIdRef.current = null;
 
       if (nextPrefs.enabled && permOutcome === 'granted') {
         await adapter.configureAndroidChannel();
@@ -149,47 +200,91 @@ export function NotificationProvider({
         if (isMountedRef.current) {
           scheduledDailyIdRef.current = identifier;
         }
+        return identifier;
       }
+
+      return null;
     },
     [adapter]
   );
 
-  // Hydrate persisted opt-in preferences and current OS permission on mount
-  useEffect(() => {
-    let cancelled = false;
+  const loadAndReconcilePreferences = useCallback(
+    async (isCancelled?: () => boolean) => {
+      type LoadResult =
+        | { ok: true; prefs: ReminderPreferences | null }
+        | { ok: false; errorMessage: string };
 
-    const bootstrap = async () => {
-      const [perm, loadedPrefs] = await Promise.all([
+      const [perm, loadResult] = await Promise.all([
         adapter.getPermissions(),
-        storage.load().catch((err) => {
-          if (!cancelled && isMountedRef.current) {
-            setSettingsError(
+        storage
+          .load()
+          .then((prefs): LoadResult => ({ ok: true, prefs }))
+          .catch((err): LoadResult => ({
+            ok: false,
+            errorMessage:
               err instanceof ReminderStorageError
                 ? err.userMessage
-                : 'Không thể đọc cài đặt nhắc nhở đã lưu.'
-            );
-          }
-          return null;
-        }),
+                : 'Không thể đọc cài đặt nhắc nhở đã lưu.',
+          })),
       ]);
 
-      if (cancelled || !isMountedRef.current) {
+      if (isCancelled?.() || !isMountedRef.current) {
         return;
       }
 
       setPermissionStatus(perm.outcome);
-      if (loadedPrefs) {
-        setPreferences(loadedPrefs);
-        await syncDailySchedule(loadedPrefs, perm.outcome);
+
+      if (!loadResult.ok) {
+        // Fail closed: preserve error state and never overwrite unreadable storage with defaults
+        setPreferencesLoadStatus('error');
+        setSettingsError(loadResult.errorMessage);
+        return;
       }
-    };
 
-    void bootstrap();
+      setSettingsError(null);
 
+      if (!loadResult.prefs) {
+        setPreferencesLoadStatus('empty');
+        setPreferences(DEFAULT_REMINDER_PREFERENCES);
+        return;
+      }
+
+      setPreferencesLoadStatus('loaded');
+      const loadedPrefs = loadResult.prefs;
+      if (loadedPrefs.scheduledDailyNotificationId) {
+        scheduledDailyIdRef.current = loadedPrefs.scheduledDailyNotificationId;
+      }
+      setPreferences(loadedPrefs);
+
+      const activeScheduleId = await syncDailySchedule(loadedPrefs, perm.outcome);
+      if (isCancelled?.() || !isMountedRef.current) {
+        return;
+      }
+      if (activeScheduleId !== (loadedPrefs.scheduledDailyNotificationId ?? null)) {
+        const reconciledPrefs: ReminderPreferences = {
+          ...loadedPrefs,
+          scheduledDailyNotificationId: activeScheduleId,
+        };
+        setPreferences(reconciledPrefs);
+        await persistPreferences(reconciledPrefs);
+      }
+    },
+    [adapter, persistPreferences, storage, syncDailySchedule]
+  );
+
+  const reloadPreferences = useCallback(async () => {
+    setPreferencesLoadStatus('loading');
+    await loadAndReconcilePreferences();
+  }, [loadAndReconcilePreferences]);
+
+  // Hydrate persisted opt-in preferences and current OS permission on mount
+  useEffect(() => {
+    let cancelled = false;
+    void loadAndReconcilePreferences(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [adapter, storage, syncDailySchedule]);
+  }, [loadAndReconcilePreferences]);
 
   // Refresh time evaluation and re-check OS permission when returning to foreground
   useEffect(() => {
@@ -211,9 +306,20 @@ export function NotificationProvider({
         }
         setPermissionStatus(perm.outcome);
         if (perm.outcome === 'granted') {
+          if (preferencesLoadStatus === 'error') {
+            return;
+          }
           setSettingsError(null);
           if (preferences.enabled) {
-            await syncDailySchedule(preferences, perm.outcome);
+            const activeScheduleId = await syncDailySchedule(preferences, perm.outcome);
+            if (isMountedRef.current && activeScheduleId !== (preferences.scheduledDailyNotificationId ?? null)) {
+              const updatedPrefs: ReminderPreferences = {
+                ...preferences,
+                scheduledDailyNotificationId: activeScheduleId,
+              };
+              setPreferences(updatedPrefs);
+              await persistPreferences(updatedPrefs);
+            }
           }
         }
       });
@@ -222,7 +328,7 @@ export function NotificationProvider({
     return () => {
       subscription?.remove?.();
     };
-  }, [adapter, preferences, syncDailySchedule]);
+  }, [adapter, persistPreferences, preferences, preferencesLoadStatus, syncDailySchedule]);
 
   const activeSummary = useMemo(
     () => getSummaryForDate(selectedDate),
@@ -230,8 +336,7 @@ export function NotificationProvider({
   );
 
   const currentClock = nowProvider();
-  const currentHour = currentClock.getHours();
-  const currentMinute = currentClock.getMinutes();
+  const { hour: currentHour, minute: currentMinute } = getVietnamClockHourMinute(currentClock);
 
   const overspendingAlert = useMemo(() => {
     if (!preferences.overspendingAlertsEnabled) {
@@ -297,7 +402,10 @@ export function NotificationProvider({
       .getBudgetSummary({ today: selectedDate })
       .then((res) => {
         if (!cancelled && isMountedRef.current) {
-          setFetchedServerBudgetSummary(res.data);
+          setFetchedServerBudgetByDate((prev) => ({
+            ...prev,
+            [selectedDate]: res.data,
+          }));
         }
       })
       .catch(() => {
@@ -462,36 +570,18 @@ export function NotificationProvider({
       if (!event.actionTarget) {
         return;
       }
-      routeNotificationTarget(event.actionTarget, selectedDate);
+      const targetDate = parseNotificationDate(event.date) ?? selectedDate;
+      routeNotificationTarget(event.actionTarget, targetDate);
     });
     return unsubscribe;
   }, [adapter, routeNotificationTarget, selectedDate]);
 
-  const persistPreferences = useCallback(
-    async (nextPrefs: ReminderPreferences): Promise<boolean> => {
-      try {
-        await storage.save(nextPrefs);
-        if (isMountedRef.current) {
-          setSettingsError(null);
-        }
-        return true;
-      } catch (err) {
-        if (isMountedRef.current) {
-          setSettingsError(
-            err instanceof ReminderStorageError
-              ? err.userMessage
-              : 'Không thể lưu cài đặt nhắc nhở.'
-          );
-        }
-        return false;
-      }
-    },
-    [storage]
-  );
-
   const toggleNotifications = useCallback(
     async (nextEnabled: boolean): Promise<boolean> => {
       if (togglingRef.current) {
+        return preferences.enabled;
+      }
+      if (preferencesLoadStatus === 'error') {
         return preferences.enabled;
       }
       togglingRef.current = true;
@@ -499,9 +589,16 @@ export function NotificationProvider({
 
       try {
         if (!nextEnabled) {
-          const nextPrefs: ReminderPreferences = { ...preferences, enabled: false };
+          const disabledDraft: ReminderPreferences = {
+            ...preferences,
+            enabled: false,
+          };
+          const activeScheduleId = await syncDailySchedule(disabledDraft, permissionStatus);
+          const nextPrefs: ReminderPreferences = {
+            ...disabledDraft,
+            scheduledDailyNotificationId: activeScheduleId,
+          };
           setPreferences(nextPrefs);
-          await syncDailySchedule(nextPrefs, permissionStatus);
           await persistPreferences(nextPrefs);
           return false;
         }
@@ -513,7 +610,15 @@ export function NotificationProvider({
         setPermissionStatus(perm.outcome);
 
         if (perm.outcome !== 'granted') {
-          const disabledPrefs: ReminderPreferences = { ...preferences, enabled: false };
+          const disabledDraft: ReminderPreferences = {
+            ...preferences,
+            enabled: false,
+          };
+          const activeScheduleId = await syncDailySchedule(disabledDraft, perm.outcome);
+          const disabledPrefs: ReminderPreferences = {
+            ...disabledDraft,
+            scheduledDailyNotificationId: activeScheduleId,
+          };
           setPreferences(disabledPrefs);
           await persistPreferences(disabledPrefs);
           setSettingsError(
@@ -526,20 +631,37 @@ export function NotificationProvider({
           return false;
         }
 
-        const enabledPrefs: ReminderPreferences = { ...preferences, enabled: true };
+        const enabledDraft: ReminderPreferences = {
+          ...preferences,
+          enabled: true,
+        };
+        const activeScheduleId = await syncDailySchedule(enabledDraft, perm.outcome);
+        const enabledPrefs: ReminderPreferences = {
+          ...enabledDraft,
+          scheduledDailyNotificationId: activeScheduleId,
+        };
         setPreferences(enabledPrefs);
-        await syncDailySchedule(enabledPrefs, perm.outcome);
         await persistPreferences(enabledPrefs);
         return true;
       } finally {
         togglingRef.current = false;
       }
     },
-    [adapter, permissionStatus, persistPreferences, preferences, syncDailySchedule]
+    [
+      adapter,
+      permissionStatus,
+      persistPreferences,
+      preferences,
+      preferencesLoadStatus,
+      syncDailySchedule,
+    ]
   );
 
   const toggleOverspendingAlerts = useCallback(
     async (nextEnabled: boolean) => {
+      if (preferencesLoadStatus === 'error') {
+        return;
+      }
       const nextPrefs: ReminderPreferences = {
         ...preferences,
         overspendingAlertsEnabled: nextEnabled,
@@ -547,11 +669,14 @@ export function NotificationProvider({
       setPreferences(nextPrefs);
       await persistPreferences(nextPrefs);
     },
-    [persistPreferences, preferences]
+    [persistPreferences, preferences, preferencesLoadStatus]
   );
 
   const toggleHideAmountOnPush = useCallback(
     async (nextHidden: boolean) => {
+      if (preferencesLoadStatus === 'error') {
+        return;
+      }
       const nextPrefs: ReminderPreferences = {
         ...preferences,
         hideAmountOnPush: nextHidden,
@@ -559,22 +684,29 @@ export function NotificationProvider({
       setPreferences(nextPrefs);
       await persistPreferences(nextPrefs);
     },
-    [persistPreferences, preferences]
+    [persistPreferences, preferences, preferencesLoadStatus]
   );
 
   const updateEveningTime = useCallback(
     async (hour: number, minute: number) => {
+      if (preferencesLoadStatus === 'error') {
+        return;
+      }
       const clamped = clampReminderTime(hour, minute);
-      const nextPrefs: ReminderPreferences = {
+      const nextDraft: ReminderPreferences = {
         ...preferences,
         eveningHour: clamped.eveningHour,
         eveningMinute: clamped.eveningMinute,
       };
+      const activeScheduleId = await syncDailySchedule(nextDraft, permissionStatus);
+      const nextPrefs: ReminderPreferences = {
+        ...nextDraft,
+        scheduledDailyNotificationId: activeScheduleId,
+      };
       setPreferences(nextPrefs);
-      await syncDailySchedule(nextPrefs, permissionStatus);
       await persistPreferences(nextPrefs);
     },
-    [permissionStatus, persistPreferences, preferences, syncDailySchedule]
+    [permissionStatus, persistPreferences, preferences, preferencesLoadStatus, syncDailySchedule]
   );
 
   const dismissAlert = useCallback((alertId: string) => {
@@ -651,7 +783,11 @@ export function NotificationProvider({
   );
 
   const resolvedServerSummary =
-    serverBudgetSummary !== undefined ? serverBudgetSummary : fetchedServerBudgetSummary;
+    serverBudgetSummary !== undefined
+      ? recoveryDate === selectedDate
+        ? serverBudgetSummary
+        : null
+      : fetchedServerBudgetByDate[recoveryDate] ?? null;
 
   const recoveryPlan = useMemo(() => {
     if (!isRecoveryModalOpen) {
@@ -660,9 +796,7 @@ export function NotificationProvider({
     return buildBudgetRecoveryPlan(
       getSummaryForDate(recoveryDate),
       dailyBudgetLimit,
-      recoveryDate === selectedDate && resolvedServerSummary
-        ? resolvedServerSummary
-        : undefined
+      resolvedServerSummary ?? undefined
     );
   }, [
     dailyBudgetLimit,
@@ -670,12 +804,12 @@ export function NotificationProvider({
     isRecoveryModalOpen,
     recoveryDate,
     resolvedServerSummary,
-    selectedDate,
   ]);
 
   const value = useMemo<NotificationContextType>(
     () => ({
       preferences,
+      preferencesLoadStatus,
       permissionStatus,
       activeAlerts,
       isRecoveryModalOpen,
@@ -683,6 +817,7 @@ export function NotificationProvider({
       isSettingsModalOpen,
       lastPushDispatch,
       settingsError,
+      reloadPreferences,
       toggleNotifications,
       toggleOverspendingAlerts,
       toggleHideAmountOnPush,
@@ -710,7 +845,9 @@ export function NotificationProvider({
       openSettingsModal,
       permissionStatus,
       preferences,
+      preferencesLoadStatus,
       recoveryPlan,
+      reloadPreferences,
       settingsError,
       toggleHideAmountOnPush,
       toggleNotifications,
