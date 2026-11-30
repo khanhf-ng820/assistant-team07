@@ -21,6 +21,14 @@ from app.budget import (
     calculate_safe_to_spend,
 )
 from app.media import MediaKind
+from app.validation import (
+    FinancialInputError,
+    LargeAmount,
+    check_ledger_totals,
+    check_transaction_date,
+    format_vnd,
+    large_amount,
+)
 from app.schemas import (
     BudgetSummaryResponse,
     GoalCreate,
@@ -68,6 +76,19 @@ class MediaLinkError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+class LargeAmountConfirmationRequired(FinancialInputError):
+    """MU01: an abnormally large entry needs ``confirm_large_amount: true``."""
+
+    def __init__(self, hit: LargeAmount) -> None:
+        label = "expense" if hit.kind == "expense" else "income"
+        super().__init__(
+            "LARGE_AMOUNT_CONFIRMATION_REQUIRED",
+            f"This {label} of {format_vnd(hit.amount)} is at or above the "
+            f"{format_vnd(hit.threshold)} check. Confirm it to record it.",
+        )
+        self.hit = hit
 
 
 @dataclass(frozen=True)
@@ -154,11 +175,32 @@ class InMemoryRepository:
 
     # --- Transactions ---
 
-    def create_transaction(self, user_id: str, data: TransactionCreate) -> TransactionResponse:
+    @staticmethod
+    def _check_new_transaction(ledger: _OwnerLedger, data: TransactionCreate, today: dt.date) -> None:
+        """#56 boundary guards; run only for new entries, after the idempotency lookup.
+
+        Hard rejections come first, so a student is never asked to confirm an
+        entry (MU01) that would then be refused anyway.
+        """
+        check_transaction_date(data.date, today)
+        total_income = sum(t["amount"] for t in ledger.transactions.values() if t["kind"] == "income")
+        total_expense = sum(t["amount"] for t in ledger.transactions.values() if t["kind"] == "expense")
+        if data.kind == "income":
+            total_income += data.amount
+        else:
+            total_expense += data.amount
+        check_ledger_totals(total_income, total_expense)
+        hit = large_amount(data.kind, data.amount)
+        if hit is not None and not data.confirm_large_amount:
+            raise LargeAmountConfirmationRequired(hit)
+
+    def create_transaction(
+        self, user_id: str, data: TransactionCreate, today: Optional[dt.date] = None
+    ) -> TransactionResponse:
         owner_id = _require_owner_id(user_id)
         with self._lock:
             ledger = self._get_or_create_ledger(owner_id)
-            snapshot, _ = self._create_transaction_locked(ledger, data)
+            snapshot, _ = self._create_transaction_locked(ledger, data, today or get_current_date())
         return TransactionResponse(**snapshot)
 
     @staticmethod
@@ -182,12 +224,16 @@ class InMemoryRepository:
         return record
 
     def _create_transaction_locked(
-        self, ledger: _OwnerLedger, data: TransactionCreate
+        self, ledger: _OwnerLedger, data: TransactionCreate, today: dt.date
     ) -> tuple[dict, bool]:
         """Insert under the caller's lock; returns (snapshot, created)."""
         existing = self._existing_for_key(ledger, data)
         if existing is not None:
             return dict(existing), False
+
+        # #56 guards run only for new entries, after the idempotency lookup, so a
+        # retry of an already recorded transaction is still idempotent.
+        self._check_new_transaction(ledger, data, today)
 
         tx_id = str(uuid.uuid4())
         now = dt.datetime.now(dt.timezone.utc)
@@ -240,6 +286,7 @@ class InMemoryRepository:
         """
         owner_id = _require_owner_id(user_id)
         current = now or dt.datetime.now(dt.timezone.utc)
+        today = current.astimezone(LOCAL_TZ).date() if current.tzinfo else current.date()
         wanted = list(dict.fromkeys(media_ids))
         if data.kind != "expense":
             raise MediaLinkError("MEDIA_NOT_EXPENSE", "Media can only be attached to an expense.")
@@ -271,7 +318,7 @@ class InMemoryRepository:
                 ):
                     raise MediaLinkError("MEDIA_EXPIRED", "Capture media has expired; capture it again.")
 
-            snapshot, _ = self._create_transaction_locked(ledger, data)
+            snapshot, _ = self._create_transaction_locked(ledger, data, today)
             for item in items:
                 ledger.media[item.id] = replace(
                     item,
