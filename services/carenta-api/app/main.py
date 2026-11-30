@@ -17,6 +17,7 @@ from app.auth import (
     make_current_identity_dependency,
 )
 from app.errors import ApiHttpError, register_error_handlers
+from app.reports import build_spending_report
 from app.validation import MAX_AMOUNT_VND, FinancialInputError
 from app.repository import (
     ActiveGoalExistsError,
@@ -29,6 +30,8 @@ from app.schemas import (
     GoalCreate,
     GoalResponse,
     GoalUpdate,
+    ReportPeriod,
+    SpendingReportResponse,
     TransactionCreate,
     TransactionListResponse,
     TransactionResponse,
@@ -109,6 +112,15 @@ def create_router(
         identity: AuthIdentity = Depends(get_current_identity),
     ) -> BudgetSummaryResponse:
         return repo.get_budget_summary(identity.user_id, today=today, days_remaining=days_remaining)
+
+    @router.get("/reports", response_model=SpendingReportResponse)
+    def get_spending_report(
+        period: ReportPeriod = Query("week", description="Aggregation window: week, month, or year"),
+        today: Optional[dt.date] = Query(None, description="Reference date (defaults to UTC+7 today)"),
+        identity: AuthIdentity = Depends(get_current_identity),
+    ) -> SpendingReportResponse:
+        items = repo.list_transactions(identity.user_id)
+        return build_spending_report(items, period=period, today=today)
 
     @router.post("/budget/config", status_code=status.HTTP_200_OK)
     def configure_budget(
