@@ -57,6 +57,8 @@ Undisclosed AI code generation is considered an academic integrity violation. Di
 
 ---
 
+| **30/11/2026** | OpenAI Codex (PR #122 review follow-up; human inspection & teammate approval pending) | OpenAI Codex | Fix daily insight cache rollover, stale dismissed overspending warnings, and resolved habit prompts | Updated `services/carenta-api/app/orchestrator.py` and `app/scheduler.py`; added snapshot and transaction endpoint regressions in `tests/test_assistant_orchestration.py`. | Focused regressions passed (3 cases); API suite passed (140 tests); Ruff passed; `scripts/check_openapi_contracts.py` passed (21 schemas). Human inspection and teammate approval pending. |
+
 ## 3. Human Inspection Protocol
 Every AI-assisted contribution in this repository undergoes the following 3-step verification before committing:
 1. **Inspect (`git diff`):** Verify every line of code generated to ensure no hallucinated packages, invalid API calls, or hidden security vulnerabilities exist.

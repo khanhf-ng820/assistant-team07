@@ -101,7 +101,7 @@ class AssistantOrchestrator:
         self._provider = insight_provider
         self._fallback = DeterministicInsightProvider()
         self._cache_lock = threading.Lock()
-        self._insight_cache: dict[str, tuple[int, AssistantInsight]] = {}
+        self._insight_cache: dict[str, tuple[int, dt.date, AssistantInsight]] = {}
 
     def invalidate_insights(self, user_id: str) -> None:
         with self._cache_lock:
@@ -117,6 +117,7 @@ class AssistantOrchestrator:
             self._state.remove_triggers_of_kind(
                 user_id, "evening_reminder", local_date=local_today
             )
+            self._state.remove_matching_habit_suggestion(user_id, tx)
 
         self._reconcile_overspending_warning(user_id, local_now, local_today)
 
@@ -246,10 +247,12 @@ class AssistantOrchestrator:
             trig.id == trigger_id
             for trig in self._state.list_triggers(user_id, local_date=local_today)
         )
-        if existing_same or self._state.is_trigger_dismissed(user_id, trigger_id):
+        if existing_same:
             return
 
         self._state.remove_triggers_of_kind(user_id, "overspending_warning")
+        if self._state.is_trigger_dismissed(user_id, trigger_id):
+            return
         trigger = ProactiveTrigger(
             id=trigger_id,
             kind="overspending_warning",
@@ -277,8 +280,8 @@ class AssistantOrchestrator:
     ) -> AssistantInsight:
         with self._cache_lock:
             cached = self._insight_cache.get(user_id)
-            if cached is not None and cached[0] == ledger_revision:
-                return cached[1]
+            if cached is not None and cached[0] == ledger_revision and cached[1] == local_today:
+                return cached[2]
 
         source: Literal["provider", "deterministic_fallback"] = "deterministic_fallback"
         summary_text: str | None = None
@@ -314,5 +317,5 @@ class AssistantOrchestrator:
             generated_at=local_now,
         )
         with self._cache_lock:
-            self._insight_cache[user_id] = (ledger_revision, insight)
+            self._insight_cache[user_id] = (ledger_revision, local_today, insight)
         return insight

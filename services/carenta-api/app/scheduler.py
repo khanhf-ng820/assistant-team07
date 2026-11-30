@@ -37,6 +37,10 @@ HABIT_DISMISSAL_DAYS = 7
 HabitKey = tuple[str, str]
 
 
+def _normalize_habit_note(note: str | None) -> str:
+    return " ".join(unicodedata.normalize("NFKC", note or "").split()).casefold()
+
+
 def default_utc_clock() -> dt.datetime:
     """Return the current UTC instant."""
     return dt.datetime.now(dt.timezone.utc)
@@ -103,7 +107,7 @@ class ConservativeHabitAnalyzer:
         for tx in expenses:
             if tx.kind != "expense" or not (first_day <= tx.date <= today):
                 continue
-            note = " ".join(unicodedata.normalize("NFKC", tx.note or "").split()).casefold()
+            note = _normalize_habit_note(tx.note)
             if len(note) < 2:
                 continue
             key = (tx.category, note)
@@ -261,6 +265,27 @@ class AssistantStateStore:
                 state.active_habit_candidate = None
                 state.active_habit_key = None
             return len(to_delete)
+
+    def remove_matching_habit_suggestion(
+        self, owner_id: str, tx: TransactionResponse
+    ) -> bool:
+        """Clear today's habit suggestion when the matching expense was recorded."""
+        key = (tx.category, _normalize_habit_note(tx.note))
+        with self._lock:
+            state = self._owners.get(owner_id)
+            if state is None or state.active_habit_key != key:
+                return False
+            to_delete = [
+                trigger_id
+                for trigger_id, trigger in state.active_triggers.items()
+                if trigger.kind == "habit_suggestion" and trigger.local_date == tx.date
+            ]
+            for trigger_id in to_delete:
+                state.active_triggers.pop(trigger_id, None)
+                state.trigger_habit_keys.pop(trigger_id, None)
+            state.active_habit_candidate = None
+            state.active_habit_key = None
+            return True
 
     def is_trigger_dismissed(self, owner_id: str, trigger_id: str) -> bool:
         with self._lock:

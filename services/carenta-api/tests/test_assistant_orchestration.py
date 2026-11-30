@@ -179,6 +179,113 @@ def test_snapshot_caches_insights_per_revision_and_falls_back_on_provider_error(
     assert snap4.json()["insight"]["summary"]
 
 
+def test_snapshot_rebuilds_daily_insight_after_vietnamese_midnight():
+    clock = _MutableClock(dt.datetime(2026, 11, 29, 13, 0, tzinfo=dt.timezone.utc))  # 20:00 VN
+    app = create_app(auth_config=_auth_config(), repository=InMemoryRepository(), clock=clock)
+    headers = {"Authorization": f"Bearer {_make_token('student-midnight')}"}
+    configured = _request(
+        app,
+        "POST",
+        "/api/v1/budget/config",
+        headers=headers,
+        json={"opening_balance": 310000},
+    )
+    assert configured.status_code == 200
+
+    before = _request(app, "GET", "/api/v1/assistant/snapshot", headers=headers).json()
+    clock.current_utc = dt.datetime(2026, 11, 29, 18, 0, tzinfo=dt.timezone.utc)  # 01:00 VN
+    after = _request(app, "GET", "/api/v1/assistant/snapshot", headers=headers).json()
+
+    assert before["ledger_revision"] == after["ledger_revision"]
+    assert before["insight"]["generated_at"] != after["insight"]["generated_at"]
+    assert before["budget_summary"]["daily_budget"] != after["budget_summary"]["daily_budget"]
+    assert after["insight"]["summary"] != before["insight"]["summary"]
+
+
+def test_snapshot_replaces_stale_dismissed_overspending_warning():
+    clock = _MutableClock(dt.datetime(2026, 11, 28, 13, 5, tzinfo=dt.timezone.utc))
+    app = create_app(auth_config=_auth_config(), repository=InMemoryRepository(), clock=clock)
+    headers = {"Authorization": f"Bearer {_make_token('student-warning')}"}
+    _request(
+        app,
+        "POST",
+        "/api/v1/budget/config",
+        headers=headers,
+        json={"opening_balance": 300000},
+    )
+    _request(
+        app,
+        "POST",
+        "/api/v1/transactions",
+        headers=headers,
+        json={"amount": 200000, "kind": "expense", "category": "food", "date": "2026-11-28", "note": "Ăn", "idempotency_key": "warning-1"},
+    )
+    warning100 = _request(app, "GET", "/api/v1/assistant/snapshot", headers=headers).json()
+    trigger100 = next(t for t in warning100["active_triggers"] if t["kind"] == "overspending_warning")
+    dismissed = _request(
+        app,
+        "POST",
+        f"/api/v1/assistant/triggers/{trigger100['id']}/dismiss",
+        headers=headers,
+    )
+    assert dismissed.status_code == 200
+    _request(
+        app,
+        "POST",
+        "/api/v1/transactions",
+        headers=headers,
+        json={"amount": 50000, "kind": "expense", "category": "food", "date": "2026-11-28", "note": "Ăn thêm", "idempotency_key": "warning-2"},
+    )
+    warning150 = _request(app, "GET", "/api/v1/assistant/snapshot", headers=headers).json()
+    assert next(t for t in warning150["active_triggers"] if t["kind"] == "overspending_warning")["amount_vnd"] == 150000
+
+    _request(
+        app,
+        "POST",
+        "/api/v1/budget/config",
+        headers=headers,
+        json={"opening_balance": 450000},
+    )
+    reconciled = _request(app, "GET", "/api/v1/assistant/snapshot", headers=headers).json()
+    warnings = [t for t in reconciled["active_triggers"] if t["kind"] == "overspending_warning"]
+    assert warnings == []
+
+
+def test_recording_matching_habit_expense_clears_active_candidate_and_trigger():
+    clock = _MutableClock(dt.datetime(2026, 11, 28, 1, 0, tzinfo=dt.timezone.utc))
+    app = create_app(auth_config=_auth_config(), repository=InMemoryRepository(), clock=clock)
+    headers = {"Authorization": f"Bearer {_make_token('student-habit')}"}
+    for day_offset in range(1, 6):
+        _request(
+            app,
+            "POST",
+            "/api/v1/transactions",
+            headers=headers,
+            json={
+                "amount": 30000,
+                "kind": "expense",
+                "category": "food",
+                "date": (dt.date(2026, 11, 28) - dt.timedelta(days=day_offset)).isoformat(),
+                "note": "Trà sữa",
+                "idempotency_key": f"habit-seed-{day_offset}",
+            },
+        )
+    _request(app, "POST", "/api/v1/jobs/habit_analysis/run", headers=headers)
+    assert _request(app, "GET", "/api/v1/assistant/snapshot", headers=headers).json()["habit_candidate"]
+
+    created = _request(
+        app,
+        "POST",
+        "/api/v1/transactions",
+        headers=headers,
+        json={"amount": 30000, "kind": "expense", "category": "food", "date": "2026-11-28", "note": "  TRÀ   SỮA ", "idempotency_key": "habit-today"},
+    )
+    assert created.status_code == 201
+    snapshot = _request(app, "GET", "/api/v1/assistant/snapshot", headers=headers).json()
+    assert snapshot["habit_candidate"] is None
+    assert not any(t["kind"] == "habit_suggestion" for t in snapshot["active_triggers"])
+
+
 def test_dismiss_trigger_enforces_tenant_isolation_and_7_day_habit_cooldown():
     clock = _MutableClock(dt.datetime(2026, 11, 28, 1, 0, tzinfo=dt.timezone.utc))  # 08:00 VN
     repo = InMemoryRepository()
