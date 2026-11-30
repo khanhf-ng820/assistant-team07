@@ -61,6 +61,7 @@ Undisclosed AI code generation is considered an academic integrity violation. Di
 ---
 
 | **30/11/2026** | OpenAI Codex (PR #122 review follow-up; human inspection & teammate approval pending) | OpenAI Codex | Fix daily insight cache rollover, stale dismissed overspending warnings, and resolved habit prompts | Updated `services/carenta-api/app/orchestrator.py` and `app/scheduler.py`; added snapshot and transaction endpoint regressions in `tests/test_assistant_orchestration.py`. | Focused regressions passed (3 cases); API suite passed (140 tests); Ruff passed; `scripts/check_openapi_contracts.py` passed (21 schemas). Human inspection and teammate approval pending. |
+| **30/11/2026** | OpenAI Codex (PR #122 concurrency review follow-up; human inspection & teammate approval pending) | OpenAI Codex | Fix the blocking race where an Assistant Snapshot could pair a budget summary with a newer ledger revision | Added `InMemoryRepository.get_budget_summary_with_revision()` to capture both values from one locked ledger state, updated `AssistantOrchestrator.get_snapshot()` to use it, and added an ASGI regression simulating a write immediately after snapshot capture. | Regression failed before the fix and passed after it; API suite passed (148 tests); Ruff passed; `scripts/check_openapi_contracts.py` passed (21 schemas). Human inspection and teammate approval pending. |
 
 ## 3. Human Inspection Protocol
 Every AI-assisted contribution in this repository undergoes the following 3-step verification before committing:

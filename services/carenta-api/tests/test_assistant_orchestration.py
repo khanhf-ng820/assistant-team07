@@ -179,6 +179,39 @@ def test_snapshot_caches_insights_per_revision_and_falls_back_on_provider_error(
     assert snap4.json()["insight"]["summary"]
 
 
+def test_snapshot_keeps_budget_and_revision_from_one_repository_snapshot():
+    class InterleavingRepository(InMemoryRepository):
+        should_interleave = True
+
+        def get_budget_summary_with_revision(self, user_id: str, **kwargs):
+            snapshot = super().get_budget_summary_with_revision(user_id, **kwargs)
+            if self.should_interleave:
+                self.should_interleave = False
+                # Simulate a writer immediately after the repository captured both values.
+                self.configure_budget(user_id, opening_balance=600000)
+            return snapshot
+
+    repo = InterleavingRepository()
+    repo.configure_budget("student-race", opening_balance=300000)
+    provider = _RecordingInsightProvider()
+    app = create_app(
+        auth_config=_auth_config(),
+        repository=repo,
+        clock=_MutableClock(dt.datetime(2026, 11, 28, 1, 0, tzinfo=dt.timezone.utc)),
+        insight_provider=provider,
+    )
+    headers = {"Authorization": f"Bearer {_make_token('student-race')}"}
+
+    first = _request(app, "GET", "/api/v1/assistant/snapshot", headers=headers).json()
+    second = _request(app, "GET", "/api/v1/assistant/snapshot", headers=headers).json()
+
+    assert first["budget_summary"]["daily_budget"] == 100000
+    assert second["budget_summary"]["daily_budget"] == 200000
+    assert second["ledger_revision"] == first["ledger_revision"] + 1
+    assert "còn 600.000đ" in second["insight"]["summary"]
+    assert len(provider.calls) == 2
+
+
 def test_snapshot_rebuilds_daily_insight_after_vietnamese_midnight():
     clock = _MutableClock(dt.datetime(2026, 11, 29, 13, 0, tzinfo=dt.timezone.utc))  # 20:00 VN
     app = create_app(auth_config=_auth_config(), repository=InMemoryRepository(), clock=clock)

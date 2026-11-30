@@ -347,6 +347,18 @@ class InMemoryRepository:
         today: Optional[dt.date] = None,
         days_remaining: Optional[int] = None,
     ) -> BudgetSummaryResponse:
+        summary, _ = self.get_budget_summary_with_revision(
+            user_id, today=today, days_remaining=days_remaining
+        )
+        return summary
+
+    def get_budget_summary_with_revision(
+        self,
+        user_id: str,
+        today: Optional[dt.date] = None,
+        days_remaining: Optional[int] = None,
+    ) -> tuple[BudgetSummaryResponse, int]:
+        """Return a budget summary and its ledger revision from one locked snapshot."""
         owner_id = _require_owner_id(user_id)
         current_date = today or get_current_date()
 
@@ -358,12 +370,14 @@ class InMemoryRepository:
                 commitments = 0
                 reserved = 0
                 savings_allocated = 0
+                revision = 0
             else:
                 all_tx = [dict(t) for t in ledger.transactions.values()]
                 opening = ledger.opening_balance
                 commitments = ledger.unpaid_commitments
                 reserved = ledger.savings_reserved
                 savings_allocated = active_goal["allocated_amount"] if active_goal else 0
+                revision = ledger.revision
 
             # Derive effective remaining days to month-end inclusively
             if days_remaining is not None:
@@ -401,7 +415,7 @@ class InMemoryRepository:
             spent_today=spent_today,
         )
 
-        return BudgetSummaryResponse(
+        summary = BudgetSummaryResponse(
             cash=cash,
             total_income=total_income,
             total_expense=total_expense,
@@ -421,6 +435,7 @@ class InMemoryRepository:
             is_period_exhausted=recovery.is_period_exhausted,
             engine="deterministic_zero_llm_math",
         )
+        return summary, revision
 
 
 # Global default repository instance

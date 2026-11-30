@@ -131,8 +131,9 @@ class AssistantOrchestrator:
         """Assemble a read-only Assistant Snapshot for one Student Identity."""
         local_now = to_local_datetime(self._clock)
         local_today = local_now.date()
-        budget_summary = self._repo.get_budget_summary(user_id, today=local_today)
-        revision = self._repo.get_ledger_revision(user_id)
+        budget_summary, revision = self._repo.get_budget_summary_with_revision(
+            user_id, today=local_today
+        )
 
         self._reconcile_overspending_warning(
             user_id, local_now, local_today, budget_summary=budget_summary
