@@ -409,4 +409,165 @@ describe('FinancialOnboardingScreen Flow (Slice 4 #54)', () => {
     expect(screen.getByTestId('ledger-balance')).toHaveTextContent('3000000');
     expect(screen.getByTestId('ledger-daily-limit')).toHaveTextContent('128000');
   });
+
+  it('blocks API onboarding writes when session is signed_out or restoring', async () => {
+    const configureBudget = jest.fn();
+    const createGoal = jest.fn();
+    const mockApiClient = {
+      configureBudget,
+      createGoal,
+      updateActiveGoal: jest.fn(),
+      allocateToActiveGoal: jest.fn(),
+      getBudgetSummary: jest.fn(),
+      getActiveGoal: jest.fn(),
+    } as unknown as CarentaApiClient;
+
+    const signedOutSnapshot = {
+      status: 'signed_out' as const,
+      student: null,
+      error: null,
+      isApiConfigured: true,
+      canRetryRestore: false,
+    };
+
+    const mockRuntime: CarentaRuntime = {
+      getSnapshot: () => signedOutSnapshot,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient: mockApiClient,
+    };
+
+    const onComplete = jest.fn();
+    await render(
+      <AuthProvider runtime={mockRuntime}>
+        <LedgerProvider>
+          <OnboardingHarness today="2026-07-12" onComplete={onComplete} />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await fireEvent.press(screen.getByTestId('allowance-preset-3000000'));
+    await fireEvent.press(screen.getByTestId('onboarding-next-step-button'));
+    await fireEvent.press(screen.getByTestId('onboarding-next-step-button'));
+    await fireEvent.press(screen.getByTestId('onboarding-finish-button'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('onboarding-goal-error')).toHaveTextContent(
+        /Phiên đăng nhập chưa sẵn sàng/
+      );
+    });
+    expect(configureBudget).not.toHaveBeenCalled();
+    expect(createGoal).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it('re-hydrates server budget summary when configureBudget succeeds but createGoal fails', async () => {
+    const configureBudget = jest.fn().mockResolvedValue({ status: 'ok', message: 'updated' });
+    const createGoal = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('Lỗi tạo mục tiêu'))
+      .mockResolvedValueOnce({
+        id: 'goal-partial-1',
+        title: 'Quỹ dự phòng sinh viên',
+        target_amount: 2_000_000,
+        deadline: '2026-10-12',
+        allocated_amount: 0,
+        remaining_target: 2_000_000,
+        saving_days: 92,
+        suggested_daily_saving: 22_000,
+        status: 'on_track',
+        is_completed: false,
+        created_at: '2026-07-12T00:00:00Z',
+      });
+
+    const serverSummary: BudgetSummaryResponse = {
+      cash: 3_000_000,
+      total_income: 0,
+      total_expense: 0,
+      unpaid_commitments: 0,
+      savings_allocated: 0,
+      savings_reserved: 440_000,
+      protected: 440_000,
+      safe_to_spend: 2_560_000,
+      funding_shortfall: 0,
+      days_remaining: 20,
+      daily_budget: 128_000,
+      spent_today: 0,
+      remaining_today: 128_000,
+      is_overspent_today: false,
+      overspent_amount_today: 0,
+      subsequent_daily_budget: 128_000,
+      is_period_exhausted: false,
+      engine: 'deterministic-v1',
+    };
+
+    const getBudgetSummary = jest
+      .fn()
+      .mockResolvedValueOnce({
+        data: { ...serverSummary, cash: 0, savings_reserved: 0, protected: 0, safe_to_spend: 0, daily_budget: 0 },
+        fromCache: false as const,
+      })
+      .mockResolvedValue({
+        data: serverSummary,
+        fromCache: false as const,
+      });
+
+    const mockApiClient = {
+      configureBudget,
+      createGoal,
+      updateActiveGoal: jest.fn(),
+      allocateToActiveGoal: jest.fn(),
+      getBudgetSummary,
+      getActiveGoal: jest.fn().mockRejectedValue(new Error('NOT_FOUND')),
+    } as unknown as CarentaApiClient;
+
+    const stableSnapshot = {
+      status: 'authenticated' as const,
+      student: { id: 'stu-3', email: 'an@student.edu.vn', role: 'authenticated' },
+      error: null,
+      isApiConfigured: true,
+      canRetryRestore: false,
+    };
+
+    const mockRuntime: CarentaRuntime = {
+      getSnapshot: () => stableSnapshot,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient: mockApiClient,
+    };
+
+    const onComplete = jest.fn();
+    await render(
+      <AuthProvider runtime={mockRuntime}>
+        <LedgerProvider>
+          <OnboardingHarness today="2026-07-12" onComplete={onComplete} />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await fireEvent.press(screen.getByTestId('allowance-preset-3000000'));
+    await fireEvent.press(screen.getByTestId('onboarding-next-step-button'));
+    await fireEvent.press(screen.getByTestId('onboarding-next-step-button'));
+    await fireEvent.press(screen.getByTestId('onboarding-finish-button'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('onboarding-goal-error')).toHaveTextContent(
+        'Đã lưu ngân sách nhưng chưa lưu được mục tiêu: Lỗi tạo mục tiêu'
+      );
+    });
+    expect(onComplete).not.toHaveBeenCalled();
+    // Reconciled local balance & daily limit match server state despite step 2 failure
+    expect(screen.getByTestId('ledger-balance')).toHaveTextContent('3000000');
+    expect(screen.getByTestId('ledger-daily-limit')).toHaveTextContent('128000');
+
+    // Retry completes cleanly
+    await fireEvent.press(screen.getByTestId('onboarding-finish-button'));
+    await waitFor(() => {
+      expect(onComplete).toHaveBeenCalledTimes(1);
+    });
+  });
 });

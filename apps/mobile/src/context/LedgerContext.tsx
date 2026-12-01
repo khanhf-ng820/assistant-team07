@@ -81,12 +81,13 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const [isDaySheetOpen, setIsDaySheetOpen] = useState<boolean>(false);
   const [isManualEntryOpen, setIsManualEntryOpen] = useState<boolean>(false);
 
+  const isApiSessionReady = Boolean(
+    auth?.isApiConfigured && (auth.status === 'authenticated' || auth.status === 'local_dev')
+  );
+
   // Hydrate persisted budget & active goal from FastAPI on mount/session change (ADR-0001)
   useEffect(() => {
-    if (
-      !auth?.isApiConfigured ||
-      (auth.status !== 'authenticated' && auth.status !== 'local_dev')
-    ) {
+    if (!isApiSessionReady || !auth) {
       return;
     }
 
@@ -123,26 +124,39 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
         if (goalResult) {
           const activeGoal = goalResult.data;
-          setOnboardingProfile({
-            monthlyAllowanceVnd: summary.cash,
-            commitments:
-              summary.unpaid_commitments > 0
-                ? [
-                    {
-                      id: 'server-commitments',
-                      title: 'Khoản cố định đã lưu',
-                      amountVnd: summary.unpaid_commitments,
-                      dueDay: 1,
-                    },
-                  ]
-                : [],
-            goal: {
-              title: activeGoal.title,
-              targetVnd: activeGoal.target_amount,
-              deadline: activeGoal.deadline,
-              initialSavedVnd: activeGoal.allocated_amount,
-            },
-            completedAt: activeGoal.created_at,
+          // BudgetSummaryResponse exposes aggregate `unpaid_commitments` only until an
+          // itemized commitments endpoint exists; keep existing itemized entries when
+          // their sum still matches the server total so re-entering onboarding preserves them.
+          setOnboardingProfile((prev) => {
+            const prevCommitmentsTotal = (prev?.commitments ?? []).reduce(
+              (sum, item) => sum + item.amountVnd,
+              0
+            );
+            const commitments =
+              prev && prev.commitments.length > 0 && prevCommitmentsTotal === summary.unpaid_commitments
+                ? prev.commitments
+                : summary.unpaid_commitments > 0
+                  ? [
+                      {
+                        id: 'server-commitments',
+                        title: 'Khoản cố định đã lưu',
+                        amountVnd: summary.unpaid_commitments,
+                        dueDay: 1,
+                      },
+                    ]
+                  : [];
+
+            return {
+              monthlyAllowanceVnd: summary.cash,
+              commitments,
+              goal: {
+                title: activeGoal.title,
+                targetVnd: activeGoal.target_amount,
+                deadline: activeGoal.deadline,
+                initialSavedVnd: activeGoal.allocated_amount,
+              },
+              completedAt: activeGoal.created_at,
+            };
           });
         }
       } catch {
@@ -155,7 +169,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [auth?.apiClient, auth?.isApiConfigured, auth?.status, auth?.student?.id]);
+  }, [auth, isApiSessionReady]);
 
   const toggleBalanceVisibility = useCallback(() => {
     setIsBalanceVisible((prev) => !prev);
@@ -214,13 +228,23 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       });
 
       // ADR-0001: When FastAPI is configured, financial writes must persist through FastAPI first
+      // and require an active authenticated/local_dev session (never write while signed_out/restoring).
       if (auth?.isApiConfigured) {
+        if (!isApiSessionReady) {
+          return {
+            ok: false,
+            error: 'Phiên đăng nhập chưa sẵn sàng. Vui lòng đăng nhập lại trước khi lưu thiết lập.',
+          };
+        }
+
+        let budgetPersisted = false;
         try {
           await auth.apiClient.configureBudget({
             opening_balance: profile.monthlyAllowanceVnd,
             unpaid_commitments: preview.totalCommitmentsVnd,
             savings_reserved: preview.periodSavingsReserveVnd,
           });
+          budgetPersisted = true;
 
           const goalPayload = {
             title: profile.goal.title,
@@ -268,11 +292,29 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           setDailyBudgetLimit(authoritativeDailyLimit);
           return { ok: true, persistedToApi: true };
         } catch (error) {
-          const message = isApiError(error)
+          // If step 1 (configureBudget) already committed on the server before a later step
+          // failed, re-hydrate /budget/summary so local ledger state stays aligned with the server.
+          if (budgetPersisted) {
+            try {
+              const summaryResult = await auth.apiClient.getBudgetSummary(
+                { today: effectiveToday },
+                { allowOfflineFallback: false }
+              );
+              setAvailableBalance(summaryResult.data.cash);
+              setDailyBudgetLimit(Math.max(0, summaryResult.data.daily_budget));
+            } catch {
+              // Keep best-effort state if reconciliation read also fails
+            }
+          }
+
+          const baseMessage = isApiError(error)
             ? error.userMessage
             : error instanceof Error && error.message
               ? error.message
               : 'Không thể lưu thiết lập tài chính lên máy chủ. Vui lòng thử lại.';
+          const message = budgetPersisted
+            ? `Đã lưu ngân sách nhưng chưa lưu được mục tiêu: ${baseMessage}`
+            : baseMessage;
           return { ok: false, error: message };
         }
       }
@@ -283,7 +325,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       setDailyBudgetLimit(Math.max(0, preview.dailyAllowanceVnd));
       return { ok: true, persistedToApi: false };
     },
-    [auth]
+    [auth, isApiSessionReady]
   );
 
   // Daily summaries dynamically generated for the active year and month
