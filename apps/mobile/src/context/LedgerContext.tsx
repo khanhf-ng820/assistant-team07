@@ -198,7 +198,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       const resolvedNote = resolveDraftNote(targetDraft);
       const activeKey = idempotencyKey;
 
-      const confirmPromise: Promise<ConfirmAiDraftResult> = (async () => {
+      const confirmPromise = Promise.resolve().then(async (): Promise<ConfirmAiDraftResult> => {
         try {
           if (options?.persist) {
             await options.persist(targetDraft, activeKey);
@@ -239,13 +239,15 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
               ? error.message
               : 'Không thể lưu giao dịch. Vui lòng thử lại.';
           return { ok: false, error: message };
-        } finally {
-          inFlightConfirmPromisesRef.current.delete(targetDraft.draftId);
         }
-      })();
+      });
 
       inFlightConfirmPromisesRef.current.set(targetDraft.draftId, confirmPromise);
-      return await confirmPromise;
+      try {
+        return await confirmPromise;
+      } finally {
+        inFlightConfirmPromisesRef.current.delete(targetDraft.draftId);
+      }
     },
     [pendingAiDraft, addTransaction, auth]
   );

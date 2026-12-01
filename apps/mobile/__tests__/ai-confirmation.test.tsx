@@ -499,4 +499,26 @@ describe('AiConfirmationModal & QuickEditModal (Issue #50)', () => {
       expect(style.minWidth).toBeGreaterThanOrEqual(48);
     }
   });
+
+  it('allows retry after a synchronous persistence failure using the original key', async () => {
+    const persist: jest.MockedFunction<AiDraftPersistFn> = jest.fn()
+      .mockImplementationOnce(() => { throw new Error('Không thể lưu ngay lúc này.'); })
+      .mockImplementation(() => {});
+
+    await render(
+      <LedgerProvider>
+        <AiFlowTestHarness initialDraft={sampleOcrDraft} onConfirmDraft={persist} />
+      </LedgerProvider>
+    );
+    await fireEvent.press(screen.getByTestId('open-ai-confirm-trigger'));
+    await fireEvent.press(screen.getByTestId('ai-confirm-submit-button'));
+    expect(await screen.findByText('Không thể lưu ngay lúc này.')).toBeVisible();
+    await fireEvent.press(screen.getByTestId('ai-confirm-submit-button'));
+
+    expect(persist.mock.calls).toEqual([
+      [sampleOcrDraft, 'ai-draft-draft-ocr-01'],
+      [sampleOcrDraft, 'ai-draft-draft-ocr-01'],
+    ]);
+    expect(screen.queryByTestId('ai-confirmation-card')).toBeNull();
+  });
 });
