@@ -9,6 +9,9 @@ import { Button } from '../Button';
 
 export interface VoiceDraftReviewSheetProps {
   draft: VoiceDraftLike;
+  saving?: boolean;
+  saveError?: string | null;
+  needsLargeConfirmation?: boolean;
   onConfirm: (draft: VoiceDraftLike) => void;
   onEditManual?: (prefill: ManualEntryPrefill) => void;
   onCancel: () => void;
@@ -40,6 +43,9 @@ function formatUncertainFields(fields: string[]): string {
 
 export function VoiceDraftReviewSheet({
   draft,
+  saving = false,
+  saveError,
+  needsLargeConfirmation = false,
   onConfirm,
   onEditManual,
   onCancel,
@@ -122,12 +128,14 @@ export function VoiceDraftReviewSheet({
         </View>
       </View>
 
+      {saveError ? <Text accessibilityRole="alert" style={styles.warningBody}>{saveError}</Text> : null}
       <View style={styles.actions}>
         <Button
           testID="voice-draft-confirm-button"
-          title="Xác nhận"
+          title={needsLargeConfirmation ? 'Xác nhận khoản chi lớn' : 'Xác nhận'}
           variant="primary"
-          disabled={!canConfirm}
+          disabled={!canConfirm || saving}
+          loading={saving}
           onPress={() => onConfirm(draft)}
         />
         {onEditManual ? (
@@ -135,6 +143,7 @@ export function VoiceDraftReviewSheet({
             testID="voice-draft-manual-button"
             title="Sửa thủ công"
             variant="outline"
+            disabled={saving}
             onPress={() => onEditManual({
               amount: draft.amount !== null && Number.isSafeInteger(draft.amount) && draft.amount > 0
                 ? String(draft.amount)
@@ -149,6 +158,7 @@ export function VoiceDraftReviewSheet({
           testID="voice-draft-cancel-button"
           title="Hủy"
           variant="ghost"
+          disabled={saving}
           onPress={onCancel}
         />
       </View>

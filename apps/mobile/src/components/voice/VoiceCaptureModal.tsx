@@ -23,6 +23,7 @@ import {
   type VoiceCaptureFlowState,
 } from '../../context/VoiceCaptureContext';
 import type { RequestOptions } from '../../runtime/carentaRuntime';
+import { todayInVietnam } from '../../savings/goal';
 import { colors, radius, shadows, spacing, typography } from '../../theme';
 import { CATEGORIES, todayIsoDate, type CategoryId } from '../../types/transaction';
 import {
@@ -55,6 +56,7 @@ export interface VoiceCaptureModalProps {
 
 interface VoiceCaptureModalBodyProps {
   adapter: VoiceRecorderAdapter;
+  savingDraftRef: React.RefObject<boolean>;
   parseVoiceCapture?: ParseVoiceCaptureFn;
   onClose: () => void;
   onRecordingComplete?: (result: VoiceRecordingResult) => void;
@@ -174,6 +176,7 @@ function draftToTransactionInput(
 
 function VoiceCaptureModalBody({
   adapter,
+  savingDraftRef,
   parseVoiceCapture,
   onClose,
   onRecordingComplete,
@@ -234,6 +237,10 @@ function VoiceCaptureModalBody({
   const [isCapturedFallback, setIsCapturedFallback] = useState<boolean>(false);
   const [revealedText, setRevealedText] = useState<string>('');
   const [capturedRecording, setCapturedRecording] = useState<VoiceRecordingResult | null>(null);
+  const [isSavingDraft, setIsSavingDraft] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [needsLargeConfirmation, setNeedsLargeConfirmation] = useState(false);
+  const draftSaveKey = useRef<string | null>(null);
 
   const adapterRef = useRef(adapter);
   const parseRef = useRef(effectiveParseVoiceCapture);
@@ -293,6 +300,7 @@ function VoiceCaptureModalBody({
   }, []);
 
   const handleClose = useCallback(() => {
+    if (savingDraftRef.current) return;
     abortInFlightUpload();
     clearRevealTimer();
     cleanupCapturedTempFile();
@@ -307,6 +315,7 @@ function VoiceCaptureModalBody({
     cleanupCapturedTempFile,
     clearRevealTimer,
     onClose,
+    savingDraftRef,
     setActiveDraft,
     setActiveError,
     setFlowState,
@@ -520,16 +529,46 @@ function VoiceCaptureModalBody({
   ]);
 
   const handleConfirmDraft = useCallback(
-    (draftToSave: VoiceDraftLike) => {
-      if (!hasValidConfirmableDraft(draftToSave)) {
+    async (draftToSave: VoiceDraftLike) => {
+      if (savingDraftRef.current || !hasValidConfirmableDraft(draftToSave)) {
         return;
       }
 
-      const fallbackDate = ledger?.selectedDate ?? todayIsoDate();
-      ledger?.addTransaction(draftToTransactionInput(draftToSave, fallbackDate));
+      const fallbackDate = auth?.isApiConfigured ? todayInVietnam() : (ledger?.selectedDate ?? todayIsoDate());
+      const entry = draftToTransactionInput(draftToSave, fallbackDate);
+      savingDraftRef.current = true;
+      setIsSavingDraft(true);
+      setSaveError(null);
+      try {
+        if (auth?.isApiConfigured) {
+          draftSaveKey.current ??= `voice-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+          await auth.apiClient.createTransaction({
+            kind: 'expense',
+            amount: entry.amount,
+            category: entry.categoryId,
+            note: entry.note,
+            date: entry.date,
+            idempotency_key: draftSaveKey.current,
+            ...(needsLargeConfirmation ? { confirm_large_amount: true } : {}),
+          });
+        }
+        if (!isMountedRef.current) return;
+        ledger?.addTransaction(entry);
+      } catch (error) {
+        if (isMountedRef.current) {
+          if (isApiError(error) && error.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED') {
+            setNeedsLargeConfirmation(true);
+          }
+          setSaveError(isApiError(error) ? error.userMessage : 'Không thể lưu khoản chi. Vui lòng thử lại.');
+        }
+        return;
+      } finally {
+        savingDraftRef.current = false;
+        if (isMountedRef.current) setIsSavingDraft(false);
+      }
       handleClose();
     },
-    [handleClose, ledger]
+    [auth, handleClose, ledger, needsLargeConfirmation, savingDraftRef]
   );
 
   const handleOpenSettings = useCallback(() => {
@@ -635,7 +674,10 @@ function VoiceCaptureModalBody({
               {!isCapturedFallback && !onDraftReady && flowState === 'review' && activeDraft && (
                 <VoiceDraftReviewSheet
                   draft={activeDraft}
-                  onConfirm={handleConfirmDraft}
+                  saving={isSavingDraft}
+                  saveError={saveError}
+                  needsLargeConfirmation={needsLargeConfirmation}
+                  onConfirm={(draft) => void handleConfirmDraft(draft)}
                   onEditManual={manualEntryHandler ? handleManualFallback : undefined}
                   onCancel={handleClose}
                 />
@@ -747,7 +789,11 @@ export function VoiceCaptureModal({
 }: VoiceCaptureModalProps) {
   const voiceContext = useOptionalVoiceCapture();
   const isModalVisible = visible ?? voiceContext?.isVoiceCaptureOpen ?? false;
-  const handleClose = onClose ?? voiceContext?.closeVoiceCapture ?? (() => {});
+  const savingDraftRef = useRef(false);
+  const close = onClose ?? voiceContext?.closeVoiceCapture;
+  const handleClose = useCallback(() => {
+    if (!savingDraftRef.current) close?.();
+  }, [close]);
 
   return (
     <Modal
@@ -761,6 +807,7 @@ export function VoiceCaptureModal({
         adapter ? (
           <VoiceCaptureModalBody
             adapter={adapter}
+            savingDraftRef={savingDraftRef}
             parseVoiceCapture={parseVoiceCapture}
             onClose={handleClose}
             onRecordingComplete={onRecordingComplete}
@@ -769,6 +816,7 @@ export function VoiceCaptureModal({
           />
         ) : (
           <ExpoVoiceCaptureModalBody
+            savingDraftRef={savingDraftRef}
             parseVoiceCapture={parseVoiceCapture}
             onClose={handleClose}
             onRecordingComplete={onRecordingComplete}

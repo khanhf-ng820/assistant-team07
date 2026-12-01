@@ -2,7 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { VoiceCaptureDraft, VoiceCaptureRequest, VoiceDraftLike } from '../src/api/contracts';
 import { ApiError, normalizeHttpError } from '../src/api/errors';
-import { createFetchTransport } from '../src/api/transport';
+import { createFetchTransport, type HttpTransport } from '../src/api/transport';
 import { AuthProvider } from '../src/auth/AuthContext';
 import { CaptureChooser } from '../src/components/CaptureChooser';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
@@ -237,6 +237,63 @@ describe('Voice Capture end-to-end upload, reveal & review flow (#115)', () => {
     expect(Number(screen.getByTestId('tx-count').props.children)).toBe(initialTxCount + 1);
     expect(Number(screen.getByTestId('balance').props.children)).toBe(initialBalance - 35_000);
     expect(screen.getByTestId('flow-state')).toHaveTextContent('idle');
+  });
+
+  it('keeps a voice draft until API persistence succeeds and reuses the key on retry', async () => {
+    const draft: VoiceCaptureDraft = {
+      amount: 5_000_000, currency: 'VND', category: 'food', merchant: null,
+      description: 'Tiền ăn', recognized_text: 'Tiền ăn 5 triệu', occurred_on: '2026-11-28',
+      timestamp: null, uncertain_fields: [], has_low_confidence: false,
+    };
+    const send = jest.fn<ReturnType<HttpTransport['send']>, Parameters<HttpTransport['send']>>()
+      .mockResolvedValueOnce({ status: 503, ok: false, body: { ok: false } })
+      .mockResolvedValueOnce({ status: 422, ok: false, body: { ok: true, data: {
+        error: { code: 'LARGE_AMOUNT_CONFIRMATION_REQUIRED', message: 'Confirmation required.' },
+      } } })
+      .mockImplementationOnce(async ({ body }) => ({
+        status: 201, ok: true, body: { ok: true, data: {
+          ...(body as object), id: 'saved-voice', created_at: '2026-11-28T05:00:00Z',
+        } },
+      }));
+    const runtime = createCarentaRuntime({
+      apiBaseUrl: 'http://example.test', authMode: { kind: 'local_dev' }, httpTransport: { send },
+    });
+    await render(
+      <AuthProvider runtime={runtime}>
+        <LedgerProvider>
+          <VoiceCaptureProvider>
+            <FlowObserver />
+            <CaptureChooser visible onClose={jest.fn()} />
+            <VoiceCaptureModal adapter={createFakeVoiceAdapter()} parseVoiceCapture={async () => draft} />
+          </VoiceCaptureProvider>
+        </LedgerProvider>
+      </AuthProvider>
+    );
+    const initial = Number(screen.getByTestId('tx-count').props.children);
+    await fireEvent.press(screen.getByRole('button', { name: 'Ghi âm' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Dừng ghi âm' }));
+    await act(async () => { jest.advanceTimersByTime(1000); });
+    const confirm = await screen.findByRole('button', { name: 'Xác nhận' });
+    expect(send).not.toHaveBeenCalled();
+    await fireEvent.press(confirm);
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('voice-draft-review-sheet')).toBeVisible();
+    expect(Number(screen.getByTestId('tx-count').props.children)).toBe(initial);
+    await fireEvent.press(screen.getByRole('button', { name: 'Xác nhận' }));
+
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1][0].body).toEqual(send.mock.calls[0][0].body);
+    expect(Number(screen.getByTestId('tx-count').props.children)).toBe(initial);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Xác nhận khoản chi lớn' }));
+
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(send.mock.calls[2][0]).toMatchObject({
+      method: 'POST', url: expect.stringMatching(/\/transactions$/),
+      body: { ...(send.mock.calls[0][0].body as object), confirm_large_amount: true },
+    });
+    expect(Number(screen.getByTestId('tx-count').props.children)).toBe(initial + 1);
+    expect(screen.queryByTestId('voice-draft-review-sheet')).toBeNull();
   });
 
   it('clamps fast-stop (durationMillis: 0) and 30s overshoot (durationMillis: 30_080) duration_ms into [1, 30_000]', async () => {
