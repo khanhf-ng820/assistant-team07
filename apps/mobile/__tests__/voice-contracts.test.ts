@@ -100,12 +100,13 @@ describe('Voice Capture mobile contracts and error mapping', () => {
       'VOICE_INVALID_AUDIO',
       'VOICE_DURATION_EXCEEDED',
       'VOICE_RATE_LIMITED',
+      'VOICE_DAILY_QUOTA_EXCEEDED',
       'VOICE_PARSER_UNAVAILABLE',
       'VOICE_PROVIDER_UNAVAILABLE',
       'VOICE_PROVIDER_ERROR',
     ]) {
       const status =
-        code === 'VOICE_RATE_LIMITED'
+        code === 'VOICE_RATE_LIMITED' || code === 'VOICE_DAILY_QUOTA_EXCEEDED'
           ? 429
           : code === 'VOICE_PARSER_UNAVAILABLE' || code === 'VOICE_PROVIDER_UNAVAILABLE'
             ? 503

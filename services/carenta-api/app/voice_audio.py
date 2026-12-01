@@ -171,8 +171,14 @@ def _extract_mvhd_duration_ms(buf: bytearray, payload_start: int, box_end: int) 
     return (duration * 1000) // timescale
 
 
-def _extract_wav_duration_ms(data: bytes) -> int | None:
-    """Compute WAV duration from fmt byte_rate and data chunk size when both chunks exist."""
+def _extract_wav_duration_ms(data: bytes) -> int:
+    """Compute WAV duration from fmt byte_rate and data chunk size."""
+    # Compute RIFF boundary: data starts after "RIFF" + 4-byte size
+    if len(data) < 8:
+        raise ApiHttpError(422, "VOICE_INVALID_AUDIO", "Invalid WAV audio duration.")
+    riff_size = int.from_bytes(data[4:8], "little")
+    riff_end = 8 + riff_size  # offset past the RIFF payload
+
     pos = 12
     byte_rate: int | None = None
     data_size: int | None = None
@@ -183,6 +189,10 @@ def _extract_wav_duration_ms(data: bytes) -> int | None:
         payload_start = pos + 8
         payload_end = payload_start + chunk_size
 
+        # Enforce RIFF boundary: chunk payload must not extend beyond RIFF payload
+        if payload_end > riff_end:
+            raise ApiHttpError(422, "VOICE_INVALID_AUDIO", "Invalid WAV audio duration.")
+
         if chunk_id == b"fmt " and chunk_size >= 16 and payload_end <= len(data):
             byte_rate = int.from_bytes(data[payload_start + 8 : payload_start + 12], "little")
             if byte_rate <= 0:
@@ -192,8 +202,10 @@ def _extract_wav_duration_ms(data: bytes) -> int | None:
 
         pos = payload_end + (chunk_size % 2)
 
-    if byte_rate is None or data_size is None:
-        return None
+    if byte_rate is None:
+        raise ApiHttpError(422, "VOICE_INVALID_AUDIO", "Invalid WAV audio duration.")
+    if data_size is None:
+        raise ApiHttpError(422, "VOICE_INVALID_AUDIO", "Invalid WAV audio duration.")
     if data_size <= 0:
         raise ApiHttpError(422, "VOICE_INVALID_AUDIO", "Invalid WAV audio duration.")
     if data_size * 1000 > MAX_VOICE_DURATION_MS * byte_rate:

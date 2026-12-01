@@ -25,6 +25,7 @@ export type ApiErrorCode =
   | 'VOICE_INVALID_AUDIO'
   | 'VOICE_DURATION_EXCEEDED'
   | 'VOICE_RATE_LIMITED'
+  | 'VOICE_DAILY_QUOTA_EXCEEDED'
   | 'VOICE_PARSER_UNAVAILABLE'
   | 'VOICE_PROVIDER_UNAVAILABLE'
   | 'VOICE_PROVIDER_ERROR'
@@ -100,7 +101,7 @@ const VIETNAMESE_CODE_MESSAGES: Record<string, string> = {
   VOICE_INVALID_AUDIO: 'Tệp ghi âm không hợp lệ hoặc bị hỏng, vui lòng thử lại.',
   VOICE_DURATION_EXCEEDED: 'Đoạn ghi âm vượt quá giới hạn 30 giây.',
   VOICE_RATE_LIMITED:
-    'Bạn đã dùng hết lượt ghi âm hôm nay, vui lòng thử lại vào ngày mai hoặc nhập tay.',
+    'Vui lòng thử lại sau ít phút hoặc nhập tay.',
   VOICE_PARSER_UNAVAILABLE:
     'Dịch vụ nhận diện giọng nói tạm thời chưa sẵn sàng, vui lòng thử lại hoặc nhập tay.',
   VOICE_PROVIDER_UNAVAILABLE:
@@ -108,6 +109,8 @@ const VIETNAMESE_CODE_MESSAGES: Record<string, string> = {
   VOICE_PROVIDER_ERROR:
     'Dịch vụ nhận diện giọng nói gặp sự cố, vui lòng thử lại hoặc nhập tay.',
   VOICE_TIMEOUT: 'Xử lý giọng nói quá thời gian, vui lòng thử lại.',
+  VOICE_DAILY_QUOTA_EXCEEDED:
+    'Bạn đã đạt giới hạn ghi âm hàng ngày. Vui lòng thử lại vào ngày mai hoặc nhập tay.',
   STORAGE_READ_FAILED: 'Không thể đọc phiên đăng nhập từ bộ nhớ bảo mật. Vui lòng thử lại.',
   STORAGE_WRITE_FAILED: 'Không thể lưu phiên đăng nhập vào bộ nhớ bảo mật. Vui lòng thử lại.',
   STORAGE_CLEAR_FAILED: 'Không thể xóa phiên đăng nhập khỏi bộ nhớ bảo mật. Vui lòng thử đăng xuất lại.',

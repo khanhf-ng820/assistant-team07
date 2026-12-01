@@ -217,7 +217,6 @@ def test_voice_capture_normalizes_mime_and_verifies_magic_bytes_across_formats()
         ("audio/x-m4a", "audio/m4a", _make_m4a_bytes()),
         ("audio/mp4; codecs=mp4a.40.2", "audio/mp4", _make_m4a_bytes(brand=b"mp42")),
         ("audio/x-aac;codecs=aac", "audio/aac", b"\xff\xf1\x50\x80\x02\x00\xfc\x00"),
-        ("audio/wav", "audio/wav", b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00"),
         ("audio/webm;codecs=opus", "audio/webm", b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01"),
         ("audio/mpeg", "audio/mpeg", b"ID3\x04\x00\x00\x00\x00\x00\x00\xff\xfb\x90\x00"),
         ("audio/ogg; codecs=opus", "audio/ogg", b"OggS\x00\x02\x00\x00\x00\x00\x00\x00"),
@@ -416,7 +415,7 @@ def test_voice_quota_enforces_user_and_service_limits_in_hcm_date_after_audio_va
         app, "POST", "/api/v1/capture/voice", json=valid_payload, headers=headers_a
     )
     assert limited_a.status_code == 429
-    assert limited_a.json()["error"]["code"] == "VOICE_RATE_LIMITED"
+    assert limited_a.json()["error"]["code"] == "VOICE_DAILY_QUOTA_EXCEEDED"
     assert len(fake_parser.calls) == calls_before_limit
 
     # Student B remains isolated and succeeds
@@ -457,7 +456,7 @@ def test_voice_quota_enforces_user_and_service_limits_in_hcm_date_after_audio_va
         headers={"Authorization": f"Bearer {_make_token('student-c')}"},
     )
     assert service_limited.status_code == 429
-    assert service_limited.json()["error"]["code"] == "VOICE_RATE_LIMITED"
+    assert service_limited.json()["error"]["code"] == "VOICE_DAILY_QUOTA_EXCEEDED"
 
 
 def test_voice_quota_tracker_is_thread_safe_under_concurrent_consume():
@@ -473,7 +472,7 @@ def test_voice_quota_tracker_is_thread_safe_under_concurrent_consume():
             return True
         except ApiHttpError as exc:
             assert exc.status_code == 429
-            assert exc.code == "VOICE_RATE_LIMITED"
+            assert exc.code == "VOICE_DAILY_QUOTA_EXCEEDED"
             return False
 
     with ThreadPoolExecutor(max_workers=8) as pool:

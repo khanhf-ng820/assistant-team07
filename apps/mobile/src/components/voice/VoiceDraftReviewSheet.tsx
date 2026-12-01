@@ -9,7 +9,12 @@ import { Button } from '../Button';
 export interface VoiceDraftReviewSheetProps {
   draft: VoiceDraftLike;
   onConfirm: (draft: VoiceDraftLike) => void;
-  onEditManual?: () => void;
+  onEditManual?: (prefill: {
+    amount: string;
+    categoryId: string;
+    note: string;
+    date: string;
+  }) => void;
   onCancel: () => void;
 }
 
@@ -134,7 +139,14 @@ export function VoiceDraftReviewSheet({
             testID="voice-draft-manual-button"
             title="Sửa thủ công"
             variant="outline"
-            onPress={onEditManual}
+            onPress={() => onEditManual({
+              amount: draft.amount !== null && Number.isSafeInteger(draft.amount) && draft.amount > 0
+                ? String(draft.amount)
+                : '',
+              categoryId: draft.category ?? 'other',
+              note: draft.description ?? '',
+              date: draft.occurred_on ?? formatVietnameseDate(draft.occurred_on),
+            })}
           />
         ) : null}
         <Button

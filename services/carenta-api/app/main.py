@@ -9,6 +9,9 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, status
 from pydantic import BaseModel, Field
+import logging
+
+logger = logging.getLogger(__name__)
 
 from app.auth import (
     AuthConfig,
@@ -251,16 +254,20 @@ def create_app(
     async def lifespan(_app: FastAPI):
         gemini_client = None
         if voice_parser is None:
-            gemini_settings = load_gemini_settings()
-            if gemini_settings is not None:
-                gemini_client = build_gemini_client(gemini_settings)
-                active_voice_service.set_parser(
-                    GeminiVoiceParser(
-                        client=gemini_client,
-                        model=gemini_settings.model,
-                        timeout_seconds=gemini_settings.timeout_ms / 1000.0,
+            try:
+                gemini_settings = load_gemini_settings()
+                if gemini_settings is not None:
+                    gemini_client = build_gemini_client(gemini_settings)
+                    active_voice_service.set_parser(
+                        GeminiVoiceParser(
+                            client=gemini_client,
+                            model=gemini_settings.model,
+                            timeout_seconds=gemini_settings.timeout_ms / 1000.0,
+                        )
                     )
-                )
+            except Exception as exc:
+                logger.error("%s: voice parser configuration failed (%s)", type(exc).__name__, exc)
+
         try:
             yield
         finally:

@@ -36,8 +36,25 @@ interface LedgerUIContextType {
   openDaySheet: (date?: string) => void;
   closeDaySheet: () => void;
   isManualEntryOpen: boolean;
-  openManualEntry: () => void;
+  openManualEntry: (prefill?: {
+    amount: string;
+    categoryId: CategoryId;
+    note: string;
+    date: string;
+  }) => void;
   closeManualEntry: () => void;
+  manualEntryPrefill: {
+    amount: string;
+    categoryId: CategoryId;
+    note: string;
+    date: string;
+  } | null;
+  setManualEntryPrefill: (value: {
+    amount: string;
+    categoryId: CategoryId;
+    note: string;
+    date: string;
+  } | null) => void;
 }
 
 export type LedgerContextType = LedgerDataContextType & LedgerUIContextType;
@@ -70,11 +87,25 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     setIsDaySheetOpen(false);
   }, []);
 
-  const openManualEntry = useCallback(() => {
+  const [manualEntryPrefill, setManualEntryPrefill] = useState<{
+    amount: string;
+    categoryId: CategoryId;
+    note: string;
+    date: string;
+  } | null>(null);
+
+  const openManualEntry = useCallback((prefill?: {
+    amount: string;
+    categoryId: CategoryId;
+    note: string;
+    date: string;
+  }) => {
+    setManualEntryPrefill(prefill ?? null);
     setIsManualEntryOpen(true);
   }, []);
 
   const closeManualEntry = useCallback(() => {
+    setManualEntryPrefill(null);
     setIsManualEntryOpen(false);
   }, []);
 
@@ -165,6 +196,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       isManualEntryOpen,
       openManualEntry,
       closeManualEntry,
+      manualEntryPrefill,
+      setManualEntryPrefill,
     };
   }, [
     isDaySheetOpen,
@@ -173,6 +206,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     isManualEntryOpen,
     openManualEntry,
     closeManualEntry,
+    manualEntryPrefill,
+    setManualEntryPrefill,
   ]);
 
   return (

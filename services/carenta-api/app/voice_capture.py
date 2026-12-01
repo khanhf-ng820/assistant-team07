@@ -119,7 +119,7 @@ _TEXT_AMOUNT_SPAN_RE = re.compile(
     r"\d{1,3}(?:[.\s,]\d{3})+\s*(?:vnđ|vnd|đồng|đ)"
     r"|"
     r"\d+\s*(?:vnđ|vnd|đồng|đ)"
-    r")(?:\s*(?:vnđ|vnd|đồng|đ))?",
+    r")(?:\s*(?:vnđ|vnd|đồng|đ))?(?!\w)",
     re.IGNORECASE,
 )
 
@@ -313,7 +313,7 @@ class _VnWordPhraseAccumulator:
 def _scale_trailing_remainder(
     rem: int, last_scale: int | None, saw_explicit_sub_unit: bool
 ) -> int:
-    if last_scale is None or saw_explicit_sub_unit or rem >= 1000:
+    if last_scale is None or rem >= 1000:
         return rem
     if rem < 10:
         return rem * (last_scale // 10)
@@ -635,14 +635,14 @@ class VoiceQuotaTracker:
             if user_count >= self._per_user_daily_limit:
                 raise ApiHttpError(
                     429,
-                    "VOICE_RATE_LIMITED",
-                    "Daily voice capture limit reached for this student.",
+                    "VOICE_DAILY_QUOTA_EXCEEDED",
+                    "Bạn đã đạt giới hạn ghi âm hàng ngày. Vui lòng thử lại vào ngày mai hoặc nhập tay.",
                 )
             if self._service_count >= self._service_daily_limit:
                 raise ApiHttpError(
                     429,
-                    "VOICE_RATE_LIMITED",
-                    "Daily voice capture service quota reached.",
+                    "VOICE_DAILY_QUOTA_EXCEEDED",
+                    "Bạn đã đạt giới hạn ghi âm hàng ngày. Vui lòng thử lại vào ngày mai hoặc nhập tay.",
                 )
 
             self._user_counts[user_id] = user_count + 1

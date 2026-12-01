@@ -1,4 +1,5 @@
-import { fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+import { fireEvent, renderRouter, screen, testRouter } from 'expo-router/testing-library';
+import { waitFor } from '@testing-library/react-native';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
 import StatsScreen from '../app/(tabs)/index';
@@ -110,3 +111,33 @@ it.each([
     expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();
   },
 );
+
+it('returns to the Statistics tab after cancelling Voice Capture opened from a deep link', async () => {
+  await renderRouter(routes, { initialUrl: capturePath('voice') });
+
+  await fireEvent.press(await screen.findByRole('button', { name: 'Hủy ghi âm' }));
+
+  await waitFor(() => expect(screen).toHavePathname('/'));
+  expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();
+  expect(screen.queryByRole('button', { name: 'Dừng ghi âm' })).toBeNull();
+});
+
+it('returns to the Statistics tab after closing Voice Capture opened from a deep link', async () => {
+  await renderRouter(routes, { initialUrl: capturePath('voice') });
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Đóng ghi âm' }));
+
+  await waitFor(() => expect(screen).toHavePathname('/'));
+  expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();
+});
+
+it('returns home after dismissing Voice Capture opened while the app is running', async () => {
+  await renderRouter(routes, { initialUrl: '/savings' });
+  expect(screen.getByRole('tab', { name: 'Tiết kiệm' })).toBeSelected();
+
+  await testRouter.push(capturePath('voice'));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Hủy ghi âm' }));
+
+  await waitFor(() => expect(screen).toHavePathname('/'));
+  expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();
+});
