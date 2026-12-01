@@ -1,20 +1,16 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { VoiceDraftLike } from '../../api/contracts';
+import type { ManualEntryPrefill } from '../../context/LedgerContext';
 import { formatVnd } from '../../format';
 import { colors, radius, spacing, typography } from '../../theme';
-import { CATEGORIES, CategoryId, formatIsoDate, formatVietnameseDate } from '../../types/transaction';
+import { CATEGORIES, formatVietnameseDate, todayIsoDate } from '../../types/transaction';
 import { Button } from '../Button';
 
 export interface VoiceDraftReviewSheetProps {
   draft: VoiceDraftLike;
   onConfirm: (draft: VoiceDraftLike) => void;
-  onEditManual?: (prefill: {
-    amount: string;
-    categoryId: CategoryId;
-    note: string;
-    date: string;
-  }) => void;
+  onEditManual?: (prefill: ManualEntryPrefill) => void;
   onCancel: () => void;
 }
 
@@ -35,11 +31,6 @@ export function hasValidConfirmableDraft(draft: VoiceDraftLike): boolean {
     draft.amount > 0 &&
     draft.category !== null
   );
-}
-
-function todayIsoDate(): string {
-  const now = new Date();
-  return formatIsoDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
 }
 
 function formatUncertainFields(fields: string[]): string {

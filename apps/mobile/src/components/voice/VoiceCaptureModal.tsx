@@ -24,7 +24,7 @@ import {
 } from '../../context/VoiceCaptureContext';
 import type { RequestOptions } from '../../runtime/carentaRuntime';
 import { colors, radius, shadows, spacing, typography } from '../../theme';
-import { CATEGORIES, formatIsoDate, type CategoryId } from '../../types/transaction';
+import { CATEGORIES, todayIsoDate, type CategoryId } from '../../types/transaction';
 import {
   clampRecordingDurationMs,
   useExpoVoiceRecorderAdapter,
@@ -121,11 +121,6 @@ function extractTimeFromDraft(draft: VoiceDraftLike): string {
   }
   const now = new Date();
   return `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
-}
-
-function formatCurrentIsoDate(): string {
-  const now = new Date();
-  return formatIsoDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
 }
 
 async function ensureMicPermission(
@@ -530,7 +525,7 @@ function VoiceCaptureModalBody({
         return;
       }
 
-      const fallbackDate = ledger?.selectedDate ?? formatCurrentIsoDate();
+      const fallbackDate = ledger?.selectedDate ?? todayIsoDate();
       ledger?.addTransaction(draftToTransactionInput(draftToSave, fallbackDate));
       handleClose();
     },

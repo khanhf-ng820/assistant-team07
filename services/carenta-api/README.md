@@ -39,7 +39,6 @@ uv run --project services/carenta-api --env-file services/carenta-api/.env uvico
 ```
 
 Phase 1 financial routes enforce `get_current_identity` and isolate state per `Student Identity` (`user_id`) inside `InMemoryRepository`; live Supabase Postgres persistence is tracked separately. Voice Capture uses the backend-only `GEMINI_API_KEY` and optional `CARENTA_GEMINI_MODEL` setting (`gemini-3.5-flash-lite` by default). Keep the key out of mobile configuration. `days_remaining` is derived from `today` in Asia/Ho_Chi_Minh (inclusive to month-end); use the `days_remaining` query parameter on `/budget/summary` to override it per request.
-Phase 1 financial routes enforce `get_current_identity` and isolate state per `Student Identity` (`user_id`) inside `InMemoryRepository` (mirroring `#42`'s `owner_id` invariants); live Supabase Postgres persistence is tracked separately. There is no Gemini integration yet; receipt/voice media handling (#52) is described below, and its upload endpoints arrive with #48/#49. `days_remaining` is derived from `today` in Asia/Ho_Chi_Minh (inclusive to month-end); use the `days_remaining` query parameter on `/budget/summary` to override it per request.
 
 For unauthenticated LAN testing without Supabase env vars configured, set `CARENTA_LOCAL_DEV_AUTH=true` in `.env` (automatically ignored whenever `SUPABASE_URL` or `SUPABASE_JWT_SECRET` is set).
 

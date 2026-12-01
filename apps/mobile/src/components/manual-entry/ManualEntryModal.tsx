@@ -26,12 +26,6 @@ import { VirtualNumpad } from './VirtualNumpad';
 interface ManualEntryModalProps {
   visible?: boolean;
   onClose?: () => void;
-  prefill?: {
-    amount: string;
-    categoryId: CategoryId;
-    note: string;
-    date: string;
-  };
 }
 
 export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
