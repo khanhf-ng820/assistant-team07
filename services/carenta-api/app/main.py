@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hmac
+import logging
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from typing import Literal, Optional
@@ -51,7 +52,19 @@ from app.schemas import (
     TransactionListResponse,
     TransactionResponse,
 )
-from app.settings import SchedulerSettings, load_scheduler_settings
+from app.settings import SchedulerSettings, load_gemini_settings, load_scheduler_settings
+from app.voice_capture import (
+    UnavailableVoiceParser,
+    VoiceCaptureDraft,
+    VoiceCaptureRequest,
+    VoiceCaptureService,
+    VoiceParserProtocol,
+    VoiceQuotaTracker,
+    VoiceStorageHook,
+)
+from app.voice_gemini import GeminiVoiceParser, build_gemini_client
+
+logger = logging.getLogger(__name__)
 
 
 class HealthResponse(BaseModel):
@@ -91,11 +104,27 @@ def _verify_scheduler_secret(
         )
 
 
+def _make_voice_capture_handler(
+    get_current_identity: Callable[..., AuthIdentity],
+    voice_service: VoiceCaptureService,
+):
+    async def capture_voice(
+        payload: VoiceCaptureRequest,
+        identity: AuthIdentity = Depends(get_current_identity),
+    ) -> VoiceCaptureDraft:
+        return await voice_service.process_capture(
+            user_id=identity.user_id,
+            payload=payload,
+        )
+
+    return capture_voice
+
 def create_router(
     get_current_identity: Callable[..., AuthIdentity],
     repo: InMemoryRepository,
     scheduler: BackgroundJobScheduler | None = None,
     orchestrator: AssistantOrchestrator | None = None,
+    voice_service: VoiceCaptureService | None = None,
 ) -> APIRouter:
     router = APIRouter()
     if scheduler is not None:
@@ -109,6 +138,7 @@ def create_router(
         state_store=active_scheduler.state_store,
         scheduler=active_scheduler,
     )
+    active_voice_service = voice_service or VoiceCaptureService()
 
     def _create_active_goal(
         user_id: str, payload: GoalCreate, today: Optional[dt.date]
@@ -297,6 +327,15 @@ def create_router(
         )
         return active_scheduler.run_job_for_all_owners(job_name)
 
+    # --- Voice Capture ---
+
+    router.add_api_route(
+        "/capture/voice",
+        _make_voice_capture_handler(get_current_identity, active_voice_service),
+        methods=["POST"],
+        response_model=VoiceCaptureDraft,
+    )
+
     return router
 
 
@@ -310,6 +349,9 @@ def create_app(
     habit_analyzer: HabitAnalyzerProtocol | None = None,
     scheduler_secret: str | None = None,
     insight_provider: InsightProviderProtocol | None = None,
+    voice_parser: VoiceParserProtocol | None = None,
+    voice_quota_tracker: VoiceQuotaTracker | None = None,
+    voice_storage_hook: VoiceStorageHook | None = None,
 ) -> FastAPI:
     resolved_config = auth_config or load_auth_config()
     get_current_identity = make_current_identity_dependency(
@@ -343,14 +385,43 @@ def create_app(
         clock=clock,
         insight_provider=insight_provider,
     )
+    active_voice_service = VoiceCaptureService(
+        parser=voice_parser,
+        quota_tracker=voice_quota_tracker,
+        storage_hook=voice_storage_hook,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         await active_scheduler.start()
+        gemini_client = None
+        if voice_parser is None:
+            try:
+                gemini_settings = load_gemini_settings()
+                if gemini_settings is not None:
+                    gemini_client = build_gemini_client(gemini_settings)
+                    active_voice_service.set_parser(
+                        GeminiVoiceParser(
+                            client=gemini_client,
+                            model=gemini_settings.model,
+                            timeout_seconds=gemini_settings.timeout_ms / 1000.0,
+                        )
+                    )
+            except Exception as exc:
+                logger.error("%s: voice parser configuration failed (%s)", type(exc).__name__, exc)
+
         try:
             yield
         finally:
-            await active_scheduler.stop()
+            try:
+                if gemini_client is not None:
+                    active_voice_service.set_parser(UnavailableVoiceParser())
+                    try:
+                        await gemini_client.aio.aclose()
+                    finally:
+                        gemini_client.close()
+            finally:
+                await active_scheduler.stop()
 
     application = FastAPI(
         title="CARENTA Financial API",
@@ -382,11 +453,20 @@ def create_app(
         active_repo,
         scheduler=active_scheduler,
         orchestrator=active_orchestrator,
+        voice_service=active_voice_service,
     )
     application.include_router(auth_router, prefix="/api/v1", tags=["auth"])
     application.include_router(auth_router, prefix="/v1", tags=["auth"])
     application.include_router(api_v1_router, prefix="/api/v1", tags=["API v1"])
     application.include_router(api_v1_router, prefix="/v1", tags=["v1"])
+
+    application.add_api_route(
+        "/v1/captures/voice",
+        _make_voice_capture_handler(get_current_identity, active_voice_service),
+        methods=["POST"],
+        response_model=VoiceCaptureDraft,
+        tags=["v1"],
+    )
 
     return application
 

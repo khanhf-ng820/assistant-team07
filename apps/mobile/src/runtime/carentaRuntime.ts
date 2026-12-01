@@ -20,6 +20,8 @@ import {
   type TransactionListResponse,
   type TransactionResponse,
   type TriggerDismissResponse,
+  type VoiceCaptureDraft,
+  type VoiceCaptureRequest,
   parseAssistantSnapshotResponse,
   parseAuthIdentity,
   parseBudgetConfigResponse,
@@ -34,6 +36,7 @@ import {
   parseTransaction,
   parseTransactionList,
   parseTriggerDismissResponse,
+  parseVoiceCaptureDraft,
 } from '../api/contracts';
 import {
   ApiError,
@@ -63,6 +66,7 @@ import { type RawMobileEnv, resolveMobileConfig } from '../config';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const HEALTH_TIMEOUT_MS = 5_000;
+const VOICE_CAPTURE_TIMEOUT_MS = 25_000;
 const REFRESH_LEEWAY_SECONDS = 30;
 
 export interface RequestOptions {
@@ -144,6 +148,10 @@ export interface CarentaApiClient {
   ) => Promise<ScheduledJobRunResponse>;
   getJobStatus: (options?: RequestOptions) => Promise<JobStatusResponse>;
   checkReadiness: (options?: RequestOptions) => Promise<ReadinessResponse>;
+  parseVoiceCapture: (
+    payload: VoiceCaptureRequest,
+    options?: RequestOptions
+  ) => Promise<VoiceCaptureDraft>;
 }
 
 export type RuntimeAuthMode =
@@ -983,6 +991,13 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
         authenticated: false,
         allowRetryOn401: false,
         timeoutMs: HEALTH_TIMEOUT_MS,
+        signal: reqOptions?.signal,
+      }),
+    parseVoiceCapture: (payload, reqOptions) =>
+      requestJson('/api/v1/capture/voice', parseVoiceCaptureDraft, {
+        method: 'POST',
+        body: payload,
+        timeoutMs: VOICE_CAPTURE_TIMEOUT_MS,
         signal: reqOptions?.signal,
       }),
   };
