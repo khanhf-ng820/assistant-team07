@@ -375,6 +375,12 @@ describe('Voice Capture end-to-end upload, reveal & review flow (#115)', () => {
       expect(screen.getByText('Thêm khoản chi')).toBeVisible();
     });
     expect(Number(screen.getByTestId('tx-count').props.children)).toBe(initialTxCount);
+
+    // The draft is forwarded as manual-entry prefill instead of being discarded
+    expect(screen.getByTestId('amount-display-value')).toHaveTextContent('0');
+    expect(screen.getByTestId('selected-category-name')).toHaveTextContent('Ăn uống');
+    expect(screen.getByTestId('manual-entry-note-input').props.value).toBe('Không mua gì hết');
+    expect(screen.getByTestId('manual-entry-date-value')).toHaveTextContent(/2026/);
   });
 
   it('discards valid draft on Hủy with zero ledger mutation and disables Xác nhận when category is null', async () => {
@@ -425,7 +431,14 @@ describe('Voice Capture end-to-end upload, reveal & review flow (#115)', () => {
     {
       label: '429 VOICE_RATE_LIMITED',
       error: normalizeHttpError(429, { error: { code: 'VOICE_RATE_LIMITED', message: 'Quota' } }),
-      expectedText: /hết lượt ghi âm hôm nay/i,
+      expectedText: /thử lại sau ít phút/i,
+    },
+    {
+      label: '429 VOICE_DAILY_QUOTA_EXCEEDED',
+      error: normalizeHttpError(429, {
+        error: { code: 'VOICE_DAILY_QUOTA_EXCEEDED', message: 'Daily quota' },
+      }),
+      expectedText: /giới hạn ghi âm hàng ngày/i,
     },
     {
       label: '504 VOICE_TIMEOUT',

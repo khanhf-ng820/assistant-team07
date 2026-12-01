@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { VoiceDraftLike } from '../../api/contracts';
 import { formatVnd } from '../../format';
 import { colors, radius, spacing, typography } from '../../theme';
-import { CATEGORIES, formatVietnameseDate } from '../../types/transaction';
+import { CATEGORIES, CategoryId, formatIsoDate, formatVietnameseDate } from '../../types/transaction';
 import { Button } from '../Button';
 
 export interface VoiceDraftReviewSheetProps {
@@ -11,7 +11,7 @@ export interface VoiceDraftReviewSheetProps {
   onConfirm: (draft: VoiceDraftLike) => void;
   onEditManual?: (prefill: {
     amount: string;
-    categoryId: string;
+    categoryId: CategoryId;
     note: string;
     date: string;
   }) => void;
@@ -35,6 +35,11 @@ export function hasValidConfirmableDraft(draft: VoiceDraftLike): boolean {
     draft.amount > 0 &&
     draft.category !== null
   );
+}
+
+function todayIsoDate(): string {
+  const now = new Date();
+  return formatIsoDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
 }
 
 function formatUncertainFields(fields: string[]): string {
@@ -145,7 +150,7 @@ export function VoiceDraftReviewSheet({
                 : '',
               categoryId: draft.category ?? 'other',
               note: draft.description ?? '',
-              date: draft.occurred_on ?? formatVietnameseDate(draft.occurred_on),
+              date: draft.occurred_on ?? todayIsoDate(),
             })}
           />
         ) : null}

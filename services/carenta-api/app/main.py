@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, status
 from pydantic import BaseModel, Field
-import logging
-
-logger = logging.getLogger(__name__)
 
 from app.auth import (
     AuthConfig,
@@ -48,6 +46,8 @@ from app.voice_capture import (
     VoiceStorageHook,
 )
 from app.voice_gemini import GeminiVoiceParser, build_gemini_client
+
+logger = logging.getLogger(__name__)
 
 
 class HealthResponse(BaseModel):

@@ -8,6 +8,7 @@ import {
   INITIAL_TRANSACTIONS,
 } from '../fixtures/initialLedger';
 import {
+  CategoryId,
   DailyExpenseSummary,
   MonthlyBudgetSummary,
   Transaction,
@@ -31,30 +32,22 @@ interface LedgerDataContextType {
   remainingTodayBudget: number;
 }
 
+export interface ManualEntryPrefill {
+  amount: string;
+  categoryId: CategoryId;
+  note: string;
+  date: string;
+}
+
 interface LedgerUIContextType {
   isDaySheetOpen: boolean;
   openDaySheet: (date?: string) => void;
   closeDaySheet: () => void;
   isManualEntryOpen: boolean;
-  openManualEntry: (prefill?: {
-    amount: string;
-    categoryId: CategoryId;
-    note: string;
-    date: string;
-  }) => void;
+  openManualEntry: (prefill?: ManualEntryPrefill) => void;
   closeManualEntry: () => void;
-  manualEntryPrefill: {
-    amount: string;
-    categoryId: CategoryId;
-    note: string;
-    date: string;
-  } | null;
-  setManualEntryPrefill: (value: {
-    amount: string;
-    categoryId: CategoryId;
-    note: string;
-    date: string;
-  } | null) => void;
+  manualEntryPrefill: ManualEntryPrefill | null;
+  setManualEntryPrefill: (value: ManualEntryPrefill | null) => void;
 }
 
 export type LedgerContextType = LedgerDataContextType & LedgerUIContextType;
@@ -87,19 +80,9 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     setIsDaySheetOpen(false);
   }, []);
 
-  const [manualEntryPrefill, setManualEntryPrefill] = useState<{
-    amount: string;
-    categoryId: CategoryId;
-    note: string;
-    date: string;
-  } | null>(null);
+  const [manualEntryPrefill, setManualEntryPrefill] = useState<ManualEntryPrefill | null>(null);
 
-  const openManualEntry = useCallback((prefill?: {
-    amount: string;
-    categoryId: CategoryId;
-    note: string;
-    date: string;
-  }) => {
+  const openManualEntry = useCallback((prefill?: ManualEntryPrefill) => {
     setManualEntryPrefill(prefill ?? null);
     setIsManualEntryOpen(true);
   }, []);

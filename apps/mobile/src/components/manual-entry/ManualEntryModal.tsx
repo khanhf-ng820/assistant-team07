@@ -49,13 +49,14 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
   const isModalVisible = visible !== undefined
     ? visible
     : isManualEntryOpen || manualEntryPrefill !== null;
-  const handleClose = (() => {
+  const handleClose = () => {
     closeManualEntry();
     setManualEntryPrefill(null);
-  }) || closeManualEntry;
+    onClose?.();
+  };
 
-  // Initial amount starts empty; prefill from voice capture if available
-  const [amountStr, setAmountStr] = useState<string>('');
+  // Default matches Figma Page 8; voice/manual prefill overrides when provided
+  const [amountStr, setAmountStr] = useState<string>('45000');
   const [selectedCategoryId, setSelectedCategoryId] = useState<CategoryId>('food');
   const [note, setNote] = useState<string>('Cơm trưa');
   const [entryDate, setEntryDate] = useState<string>(selectedDate || '2024-07-10');

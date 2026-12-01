@@ -17,7 +17,7 @@ import type {
 } from '../../api/contracts';
 import { isApiError, isOfflineFallbackError } from '../../api/errors';
 import { useOptionalAuth } from '../../auth/AuthContext';
-import { useOptionalLedger } from '../../context/LedgerContext';
+import { type ManualEntryPrefill, useOptionalLedger } from '../../context/LedgerContext';
 import {
   useOptionalVoiceCapture,
   type VoiceCaptureFlowState,
@@ -50,7 +50,7 @@ export interface VoiceCaptureModalProps {
   parseVoiceCapture?: ParseVoiceCaptureFn;
   onRecordingComplete?: (result: VoiceRecordingResult) => void;
   onDraftReady?: (draft: VoiceDraftLike) => void;
-  onOpenManualEntry?: () => void;
+  onOpenManualEntry?: (prefill?: ManualEntryPrefill) => void;
 }
 
 interface VoiceCaptureModalBodyProps {
@@ -59,7 +59,7 @@ interface VoiceCaptureModalBodyProps {
   onClose: () => void;
   onRecordingComplete?: (result: VoiceRecordingResult) => void;
   onDraftReady?: (draft: VoiceDraftLike) => void;
-  onOpenManualEntry?: () => void;
+  onOpenManualEntry?: (prefill?: ManualEntryPrefill) => void;
 }
 
 type ErrorSubstate = 'permission_denied' | 'permission_blocked' | 'api_or_recorder';
@@ -400,9 +400,9 @@ function VoiceCaptureModalBody({
     [clearRevealTimer, handleClose, setActiveDraft, setFlowState]
   );
 
-  const handleManualFallback = useCallback(() => {
+  const handleManualFallback = useCallback((prefill?: ManualEntryPrefill) => {
     handleClose();
-    manualEntryHandler?.();
+    manualEntryHandler?.(prefill);
   }, [handleClose, manualEntryHandler]);
 
   const handleRecordingComplete = useCallback(
@@ -591,7 +591,7 @@ function VoiceCaptureModalBody({
                       <Button
                         title="Nhập thủ công"
                         variant="outline"
-                        onPress={handleManualFallback}
+                        onPress={() => handleManualFallback()}
                       />
                     ) : null}
                     <Button title="Đóng" variant="ghost" onPress={handleClose} />
@@ -662,7 +662,7 @@ function VoiceCaptureModalBody({
                         <Button
                           title="Nhập thủ công"
                           variant="outline"
-                          onPress={handleManualFallback}
+                          onPress={() => handleManualFallback()}
                         />
                       ) : null}
                       <Button title="Đóng" variant="ghost" onPress={handleClose} />
@@ -695,7 +695,7 @@ function VoiceCaptureModalBody({
                         <Button
                           title="Nhập thủ công"
                           variant="outline"
-                          onPress={handleManualFallback}
+                          onPress={() => handleManualFallback()}
                         />
                       ) : null}
                       <Button title="Đóng" variant="ghost" onPress={handleClose} />
@@ -721,7 +721,7 @@ function VoiceCaptureModalBody({
                         <Button
                           title="Nhập thủ công"
                           variant="outline"
-                          onPress={handleManualFallback}
+                          onPress={() => handleManualFallback()}
                         />
                       ) : null}
                       <Button title="Đóng" variant="ghost" onPress={handleClose} />
