@@ -22,6 +22,7 @@ export interface AIConfirmationCardProps {
   existingTransactions: Transaction[];
   isSubmitting?: boolean;
   errorMessage?: string | null;
+  requiresLargeAmountConfirmation?: boolean;
   onConfirm: () => void;
   onQuickEdit: () => void;
   onCancel?: () => void;
@@ -39,6 +40,7 @@ export function AIConfirmationCard({
   existingTransactions,
   isSubmitting = false,
   errorMessage = null,
+  requiresLargeAmountConfirmation = false,
   onConfirm,
   onQuickEdit,
   onCancel,
@@ -252,13 +254,23 @@ export function AIConfirmationCard({
         />
         <Button
           testID="ai-confirm-submit-button"
-          title={isSubmitting ? 'Đang lưu...' : 'Xác nhận'}
+          title={
+            isSubmitting
+              ? 'Đang lưu...'
+              : requiresLargeAmountConfirmation
+                ? 'Xác nhận khoản chi lớn'
+                : 'Xác nhận'
+          }
           variant="primary"
           size="lg"
           disabled={!canConfirm}
           loading={isSubmitting}
           onPress={onConfirm}
-          accessibilityLabel="Xác nhận lưu giao dịch"
+          accessibilityLabel={
+            requiresLargeAmountConfirmation
+              ? 'Xác nhận lưu giao dịch có số tiền lớn'
+              : 'Xác nhận lưu giao dịch'
+          }
           style={styles.actionButton}
         />
       </View>

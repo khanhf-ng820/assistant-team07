@@ -24,7 +24,7 @@ import {
 
 export type ConfirmAiDraftResult =
   | { ok: true; deduplicated: boolean }
-  | { ok: false; error: string };
+  | { ok: false; error: string; requiresLargeAmountConfirmation?: boolean };
 
 export type AiDraftPersistFn = (
   draft: AiExpenseDraft,
@@ -63,7 +63,7 @@ interface LedgerUIContextType {
   closeAiConfirmation: () => void;
   confirmAiDraft: (
     draft?: AiExpenseDraft,
-    options?: { persist?: AiDraftPersistFn }
+    options?: { persist?: AiDraftPersistFn; confirmLargeAmount?: boolean }
   ) => Promise<ConfirmAiDraftResult>;
   toastMessage: string | null;
   showSuccessToast: (message: string) => void;
@@ -162,7 +162,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const confirmAiDraft = useCallback(
     async (
       draftOverride?: AiExpenseDraft,
-      options?: { persist?: AiDraftPersistFn }
+      options?: { persist?: AiDraftPersistFn; confirmLargeAmount?: boolean }
     ): Promise<ConfirmAiDraftResult> => {
       const targetDraft = draftOverride ?? pendingAiDraft;
       if (!targetDraft) {
@@ -210,10 +210,12 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
               date: targetDraft.date,
               note: resolvedNote,
               idempotency_key: activeKey,
+              ...(options?.confirmLargeAmount ? { confirm_large_amount: true } : {}),
             });
           }
 
           confirmedDraftIdsRef.current.add(targetDraft.draftId);
+          draftIdempotencyKeysRef.current.delete(targetDraft.draftId);
           const txTime =
             targetDraft.time ??
             formatVietnamTimeFromTimestamp(new Date().toISOString()) ??
@@ -233,12 +235,20 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           return { ok: true, deduplicated: false };
         } catch (error) {
           // Retain pending draft & stable idempotency key so the user can retry safely
+          const requiresLargeAmountConfirmation =
+            isApiError(error) && error.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED';
           const message = isApiError(error)
             ? error.userMessage
             : error instanceof Error && error.message
               ? error.message
               : 'Không thể lưu giao dịch. Vui lòng thử lại.';
-          return { ok: false, error: message };
+          return {
+            ok: false,
+            error: message,
+            ...(requiresLargeAmountConfirmation
+              ? { requiresLargeAmountConfirmation: true }
+              : {}),
+          };
         }
       });
 

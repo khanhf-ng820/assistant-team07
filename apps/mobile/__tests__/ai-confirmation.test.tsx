@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { ApiError } from '../src/api/errors';
 import { AuthProvider } from '../src/auth/AuthContext';
 import { Toast } from '../src/components/Toast';
 import { AiConfirmationModal } from '../src/components/ai-confirmation/AiConfirmationModal';
@@ -519,6 +520,96 @@ describe('AiConfirmationModal & QuickEditModal (Issue #50)', () => {
       [sampleOcrDraft, 'ai-draft-draft-ocr-01'],
       [sampleOcrDraft, 'ai-draft-draft-ocr-01'],
     ]);
+    expect(screen.queryByTestId('ai-confirmation-card')).toBeNull();
+  });
+
+  it('prompts for explicit large-amount confirmation on MU01 422 and resends confirm_large_amount: true with the same idempotency key', async () => {
+    const largeDraft: AiExpenseDraft = {
+      ...sampleOcrDraft,
+      draftId: 'draft-large-01',
+      amount: 12_000_000,
+      merchant: 'FPT Shop',
+      note: 'Mua laptop học tập',
+    };
+
+    const createTransaction = jest
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiError({
+          code: 'LARGE_AMOUNT_CONFIRMATION_REQUIRED',
+          status: 422,
+          message: 'Large amount confirmation required',
+          retryable: false,
+          userMessage: 'Số tiền này lớn bất thường. Vui lòng kiểm tra lại và xác nhận nếu đúng.',
+        })
+      )
+      .mockResolvedValueOnce({
+        id: 'tx-api-large-1',
+        amount: 12_000_000,
+        kind: 'expense',
+        category: 'food',
+        date: '2024-07-09',
+        note: 'FPT Shop - Mua laptop học tập',
+        idempotency_key: 'ai-draft-draft-large-01',
+        created_at: '2024-07-09T05:30:00Z',
+      });
+
+    const mockApiClient = { createTransaction } as unknown as CarentaApiClient;
+    const stableSnapshot = {
+      status: 'authenticated' as const,
+      student: { id: 'stu-1', email: 'minh@student.edu.vn', role: 'authenticated' },
+      error: null,
+      isApiConfigured: true,
+      canRetryRestore: false,
+    };
+    const mockRuntime: CarentaRuntime = {
+      getSnapshot: () => stableSnapshot,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient: mockApiClient,
+    };
+
+    await render(
+      <AuthProvider runtime={mockRuntime}>
+        <LedgerProvider>
+          <AiFlowTestHarness initialDraft={largeDraft} />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await fireEvent.press(screen.getByTestId('open-ai-confirm-trigger'));
+    await fireEvent.press(screen.getByTestId('ai-confirm-submit-button'));
+
+    expect(await screen.findByTestId('ai-confirm-error-banner')).toHaveTextContent(
+      'Số tiền này lớn bất thường. Vui lòng kiểm tra lại và xác nhận nếu đúng.'
+    );
+    expect(screen.getByTestId('ai-confirm-submit-button')).toHaveTextContent(
+      'Xác nhận khoản chi lớn'
+    );
+
+    // Second tap resends with confirm_large_amount: true and the same idempotency_key
+    await fireEvent.press(screen.getByTestId('ai-confirm-submit-button'));
+
+    expect(createTransaction).toHaveBeenCalledTimes(2);
+    expect(createTransaction).toHaveBeenNthCalledWith(1, {
+      amount: 12_000_000,
+      kind: 'expense',
+      category: 'food',
+      date: '2024-07-09',
+      note: 'FPT Shop - Mua laptop học tập',
+      idempotency_key: 'ai-draft-draft-large-01',
+    });
+    expect(createTransaction).toHaveBeenNthCalledWith(2, {
+      amount: 12_000_000,
+      kind: 'expense',
+      category: 'food',
+      date: '2024-07-09',
+      note: 'FPT Shop - Mua laptop học tập',
+      idempotency_key: 'ai-draft-draft-large-01',
+      confirm_large_amount: true,
+    });
     expect(screen.queryByTestId('ai-confirmation-card')).toBeNull();
   });
 });

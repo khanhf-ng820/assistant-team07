@@ -42,6 +42,8 @@ export function AiConfirmationFlow({
   const [isQuickEditOpen, setIsQuickEditOpen] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [requiresLargeAmountConfirmation, setRequiresLargeAmountConfirmation] =
+    useState<boolean>(false);
   const submitGuardRef = useRef<boolean>(false);
   const isMountedRef = useRef<boolean>(true);
 
@@ -57,6 +59,7 @@ export function AiConfirmationFlow({
     setIsQuickEditOpen(false);
     setIsSubmitting(false);
     setErrorMessage(null);
+    setRequiresLargeAmountConfirmation(false);
     submitGuardRef.current = false;
   }, [draft]);
 
@@ -64,6 +67,7 @@ export function AiConfirmationFlow({
     if (submitGuardRef.current) return;
     setIsQuickEditOpen(false);
     setErrorMessage(null);
+    setRequiresLargeAmountConfirmation(false);
     if (onClose) {
       onClose();
     } else {
@@ -75,6 +79,7 @@ export function AiConfirmationFlow({
     setLocalDraft(updatedDraft);
     setIsQuickEditOpen(false);
     setErrorMessage(null);
+    setRequiresLargeAmountConfirmation(false);
     if (onDraftChange) {
       onDraftChange(updatedDraft);
     } else {
@@ -96,19 +101,21 @@ export function AiConfirmationFlow({
     setErrorMessage(null);
 
     try {
-      const result = await confirmAiDraft(
-        localDraft,
-        onConfirmDraft ? { persist: onConfirmDraft } : undefined
-      );
+      const result = await confirmAiDraft(localDraft, {
+        ...(onConfirmDraft ? { persist: onConfirmDraft } : {}),
+        ...(requiresLargeAmountConfirmation ? { confirmLargeAmount: true } : {}),
+      });
       if (!result.ok) {
         if (isMountedRef.current) {
           setErrorMessage(result.error);
+          setRequiresLargeAmountConfirmation(Boolean(result.requiresLargeAmountConfirmation));
           setIsSubmitting(false);
         }
         return;
       }
 
       if (isMountedRef.current) {
+        setRequiresLargeAmountConfirmation(false);
         setIsSubmitting(false);
       }
       if (onClose) {
@@ -141,6 +148,7 @@ export function AiConfirmationFlow({
           existingTransactions={transactions}
           isSubmitting={isSubmitting}
           errorMessage={errorMessage}
+          requiresLargeAmountConfirmation={requiresLargeAmountConfirmation}
           onConfirm={() => {
             void handleConfirm();
           }}
