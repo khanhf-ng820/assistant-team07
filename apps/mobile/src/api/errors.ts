@@ -16,6 +16,9 @@ export type ApiErrorCode =
   | 'PAYLOAD_TOO_LARGE'
   | 'VALIDATION_ERROR'
   | 'RATE_LIMITED'
+  | 'TRIGGER_NOT_FOUND'
+  | 'SCHEDULER_SECRET_UNCONFIGURED'
+  | 'SCHEDULER_FORBIDDEN'
   | 'GATEWAY_TIMEOUT'
   | 'INTERNAL_ERROR'
   | 'SERVER_ERROR'
@@ -93,6 +96,9 @@ const VIETNAMESE_CODE_MESSAGES: Record<string, string> = {
   PAYLOAD_TOO_LARGE: 'Tệp âm thanh vượt quá giới hạn 2 MB.',
   VALIDATION_ERROR: 'Dữ liệu nhập chưa hợp lệ, vui lòng kiểm tra lại.',
   RATE_LIMITED: 'Bạn thao tác quá nhanh, vui lòng thử lại sau ít phút.',
+  TRIGGER_NOT_FOUND: 'Không tìm thấy gợi ý hoặc cảnh báo này.',
+  SCHEDULER_SECRET_UNCONFIGURED: 'Bộ lập lịch hệ thống chưa được cấu hình.',
+  SCHEDULER_FORBIDDEN: 'Bạn không có quyền kích hoạt tác vụ hệ thống.',
   GATEWAY_TIMEOUT: 'Xử lý yêu cầu quá thời gian, vui lòng thử lại.',
   INTERNAL_ERROR: 'Máy chủ đang gặp sự cố, vui lòng thử lại sau.',
   SERVER_ERROR: 'Máy chủ đang bận, vui lòng thử lại sau.',
