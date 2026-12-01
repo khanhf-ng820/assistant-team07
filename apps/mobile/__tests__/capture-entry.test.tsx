@@ -41,7 +41,7 @@ const routes = {
   '+not-found': NotFoundRoute,
 };
 
-it('opens the ocr capture entry placeholder directly from its deep-link path', async () => {
+it('opens the OCR capture entry placeholder directly from its deep-link path', async () => {
   await renderRouter(routes, { initialUrl: capturePath('ocr') });
 
   expect(screen).toHavePathname(capturePath('ocr'));
@@ -50,15 +50,15 @@ it('opens the ocr capture entry placeholder directly from its deep-link path', a
   expect(screen.getByText('Chưa triển khai')).toBeVisible();
 });
 
-it('opens the shared Voice Capture recorder from its deep-link path, not a placeholder', async () => {
+it('opens the shared Voice Capture recorder from its deep-link path', async () => {
   await renderRouter(routes, { initialUrl: capturePath('voice') });
 
+  expect(screen).toHavePathname(capturePath('voice'));
   expect(screen.getByTestId('voice-capture-modal')).toBeVisible();
-  expect(screen.queryByTestId('capture-entry-voice')).toBeNull();
-  expect(screen.queryByText('Chưa triển khai')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Dừng ghi âm' })).toBeVisible();
 });
 
-it('returns home from a placeholder capture entry', async () => {
+it('returns home from the OCR capture entry placeholder', async () => {
   await renderRouter(routes, { initialUrl: '/capture/ocr' });
   await fireEvent.press(screen.getByRole('button', { name: 'Về trang chủ' }));
 
@@ -83,6 +83,7 @@ it('resolves App Actions feature parameter query to the matching capture route',
 
   expect(screen).toHavePathname('/capture/voice');
   expect(screen.getByTestId('voice-capture-modal')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Dừng ghi âm' })).toBeVisible();
 });
 
 it('opens ManualEntryModal when App Actions feature resolves to manual', async () => {

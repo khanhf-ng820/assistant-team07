@@ -9,6 +9,7 @@ Implements the 100% deterministic budget calculation engine (zero LLM math) and 
 - **Dynamic Daily Budget & Recovery (Hạn mức trong ngày & UC05):** Auto-recalculates subsequent daily limits when overspending occurs.
 - **Savings Goal Projection:** Suggests daily savings contribution rate based on remaining target and deadline.
 - **Transaction CRUD:** Supports paginated and date-filtered reads and idempotent writes (`idempotency_key`).
+- **Voice Capture:** Authenticated Gemini speech-to-draft parsing with bounded audio validation and an unsaved review draft.
 - **JWT Verification & Request Correlation:** Verifies Supabase Bearer JWTs on `/api/v1/auth/me` (`app/auth.py`), supports explicit opt-in Local Dev Mode when Supabase env vars are unset, and attaches `X-Request-ID` + structured `{ "error": { "code", "message", "request_id" } }` error responses (`app/errors.py`).
 - **Dual Routing:** Endpoints are accessible via both `/api/v1` and `/v1`.
 
@@ -19,6 +20,7 @@ Implements the 100% deterministic budget calculation engine (zero LLM math) and 
 - `GET /api/v1/transactions` (and `/v1/transactions`): List transactions with date and kind filtering.
 - `POST /api/v1/transactions`: Create a transaction (requires `idempotency_key`, returns 409 when the key is reused with a different amount, kind, category, date, or note).
   Amounts are bounded and future dates are rejected; abnormally large entries need `confirm_large_amount: true` (see *Financial input validation* below).
+- `POST /api/v1/capture/voice` (alias `POST /v1/captures/voice`): Parse a base64 M4A or WAV clip (at most 2 MB and 30 seconds) into an unsaved Voice Capture draft. Raw audio is processed in memory and is not retained by default.
 - `GET /api/v1/budget/summary`: Budget summary including Safe-to-Spend, daily allowance, and recovered subsequent limits.
 - `GET /api/v1/goals`: List saving goals.
 - `POST /api/v1/goal` (alias `POST /api/v1/goals`): Create the single active goal. Rejects client-supplied balances (422) and returns 409 if a goal is already active, so saved money is never dropped.
@@ -36,7 +38,7 @@ uv sync --project services/carenta-api --locked --python 3.12
 uv run --project services/carenta-api --env-file services/carenta-api/.env uvicorn app.main:app --app-dir services/carenta-api --host 0.0.0.0 --port 8000
 ```
 
-Phase 1 financial routes enforce `get_current_identity` and isolate state per `Student Identity` (`user_id`) inside `InMemoryRepository` (mirroring `#42`'s `owner_id` invariants); live Supabase Postgres persistence is tracked separately. There is no Gemini integration or media upload yet. `days_remaining` is derived from `today` in Asia/Ho_Chi_Minh (inclusive to month-end); use the `days_remaining` query parameter on `/budget/summary` to override it per request.
+Financial routes enforce `get_current_identity` and isolate state per `Student Identity` (`user_id`) inside `InMemoryRepository`; live Supabase Postgres persistence is tracked separately. Voice Capture uses the backend-only `GEMINI_API_KEY` and optional `CARENTA_GEMINI_MODEL` setting (`gemini-3.5-flash-lite` by default). Keep the key out of mobile configuration. `days_remaining` is derived from `today` in Asia/Ho_Chi_Minh (inclusive to month-end); use the `days_remaining` query parameter on `/budget/summary` to override it per request.
 
 For unauthenticated LAN testing without Supabase env vars configured, set `CARENTA_LOCAL_DEV_AUTH=true` in `.env` (automatically ignored whenever `SUPABASE_URL` or `SUPABASE_JWT_SECRET` is set).
 
