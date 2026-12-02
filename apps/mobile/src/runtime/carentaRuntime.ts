@@ -9,7 +9,9 @@ import {
   type GoalCreate,
   type GoalResponse,
   type GoalUpdate,
+  type HabitSuggestionResponse,
   type HealthResponse,
+  type ReceiptOcrDraft,
   type JobName,
   type JobStatusResponse,
   type ProactiveTriggerListResponse,
@@ -28,7 +30,9 @@ import {
   parseBudgetSummary,
   parseGoal,
   parseGoalList,
+  parseHabitSuggestion,
   parseHealthResponse,
+  parseReceiptOcrDraft,
   parseJobStatusResponse,
   parseProactiveTriggerListResponse,
   parseReadinessResponse,
@@ -66,6 +70,7 @@ import { type RawMobileEnv, resolveMobileConfig } from '../config';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const HEALTH_TIMEOUT_MS = 5_000;
+const RECEIPT_TIMEOUT_MS = 30_000;
 const VOICE_CAPTURE_TIMEOUT_MS = 25_000;
 const REFRESH_LEEWAY_SECONDS = 30;
 
@@ -90,6 +95,7 @@ export type ReadResult<T> =
 export interface CarentaApiClient {
   checkHealth: (options?: RequestOptions) => Promise<HealthResponse>;
   getAuthMe: (options?: RequestOptions) => Promise<AuthIdentity>;
+  extractReceipt: (imageBase64: string, options?: RequestOptions) => Promise<ReceiptOcrDraft>;
   getBudgetSummary: (
     query?: BudgetSummaryQuery,
     options?: FallbackReadOptions
@@ -107,6 +113,9 @@ export interface CarentaApiClient {
     options?: RequestOptions
   ) => Promise<TransactionResponse>;
   getTransaction: (id: string, options?: RequestOptions) => Promise<TransactionResponse>;
+  getHabitSuggestion: (options?: RequestOptions) => Promise<HabitSuggestionResponse>;
+  confirmHabit: (id: string, options?: RequestOptions) => Promise<TransactionResponse>;
+  dismissHabit: (id: string, options?: RequestOptions) => Promise<HabitSuggestionResponse>;
   listGoals: (today?: string, options?: RequestOptions) => Promise<GoalResponse[]>;
   createGoal: (
     payload: GoalCreate,
@@ -865,6 +874,13 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       }),
     getAuthMe: (reqOptions) =>
       requestJson('/api/v1/auth/me', parseAuthIdentity, { signal: reqOptions?.signal }),
+    extractReceipt: (imageBase64, reqOptions) =>
+      requestJson('/api/v1/capture/ocr', parseReceiptOcrDraft, {
+        method: 'POST',
+        body: { image_base64: imageBase64 },
+        timeoutMs: RECEIPT_TIMEOUT_MS,
+        signal: reqOptions?.signal,
+      }),
     getBudgetSummary: (query, readOptions) => {
       const qs = buildQuery({ today: query?.today, days_remaining: query?.days_remaining });
       return readWithFallback(
@@ -905,6 +921,20 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       }),
     getTransaction: (id, reqOptions) =>
       requestJson(`/api/v1/transactions/${encodeURIComponent(id)}`, parseTransaction, {
+        signal: reqOptions?.signal,
+      }),
+    getHabitSuggestion: (reqOptions) =>
+      requestJson('/api/v1/habits/suggestion', parseHabitSuggestion, {
+        signal: reqOptions?.signal,
+      }),
+    confirmHabit: (id, reqOptions) =>
+      requestJson(`/api/v1/habits/${encodeURIComponent(id)}/confirm`, parseTransaction, {
+        method: 'POST',
+        signal: reqOptions?.signal,
+      }),
+    dismissHabit: (id, reqOptions) =>
+      requestJson(`/api/v1/habits/${encodeURIComponent(id)}/dismiss`, parseHabitSuggestion, {
+        method: 'POST',
         signal: reqOptions?.signal,
       }),
     listGoals: (today, reqOptions) =>

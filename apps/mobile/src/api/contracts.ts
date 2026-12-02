@@ -13,6 +13,26 @@ export interface AuthIdentity {
   auth_mode: 'supabase_jwt' | 'local_dev';
 }
 
+export interface ReceiptConfidence {
+  amount: number;
+  merchant: number;
+  description: number;
+  category: number;
+  timestamp: number;
+}
+
+export interface ReceiptOcrDraft {
+  document_type: 'receipt' | 'bank_transfer' | null;
+  amount: number | null;
+  currency: 'VND' | null;
+  merchant: string | null;
+  description: string | null;
+  category: CategoryId | null;
+  occurred_on: string | null;
+  timestamp: string | null;
+  confidence: ReceiptConfidence;
+}
+
 export type TransactionKind = 'income' | 'expense';
 
 export interface TransactionCreate {
@@ -179,6 +199,20 @@ export interface HabitCandidate {
   note: string;
   confidence: number;
   matching_days: number;
+}
+
+export interface HabitSuggestion {
+  id: string;
+  date: string;
+  amount: number;
+  category: string;
+  note: string;
+  confidence: number;
+  matching_days: number;
+}
+
+export interface HabitSuggestionResponse {
+  suggestion: HabitSuggestion | null;
 }
 
 export interface ProactiveTrigger {
@@ -353,6 +387,50 @@ export function parseAuthIdentity(body: unknown): AuthIdentity {
   };
 }
 
+export function parseReceiptOcrDraft(body: unknown): ReceiptOcrDraft {
+  const label = 'ReceiptOcrDraft';
+  const obj = asRecord(body, label);
+  const { document_type, amount, currency, category } = obj;
+  if (document_type !== null && document_type !== 'receipt' && document_type !== 'bank_transfer') {
+    unexpected('Expected a known receipt document type');
+  }
+  if (amount !== null && (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount <= 0)) {
+    unexpected('Expected a positive integer receipt amount');
+  }
+  if (currency !== null && currency !== 'VND') {
+    unexpected('Expected VND for the receipt currency');
+  }
+  if (category !== null && (typeof category !== 'string' || !Object.hasOwn(CATEGORIES, category))) {
+    unexpected('Expected a known receipt category');
+  }
+  const scores = asRecord(obj.confidence, 'ReceiptConfidence');
+  function score(field: keyof ReceiptConfidence) {
+    const value = scores[field];
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) {
+      unexpected(`Expected ReceiptConfidence.${field} between 0 and 1`);
+    }
+    return value;
+  }
+
+  return {
+    document_type,
+    amount,
+    currency,
+    merchant: asNullableString(obj, 'merchant', label) ?? null,
+    description: asNullableString(obj, 'description', label) ?? null,
+    category: category as CategoryId | null,
+    occurred_on: asNullableString(obj, 'occurred_on', label) ?? null,
+    timestamp: asNullableString(obj, 'timestamp', label) ?? null,
+    confidence: {
+      amount: score('amount'),
+      merchant: score('merchant'),
+      description: score('description'),
+      category: score('category'),
+      timestamp: score('timestamp'),
+    },
+  };
+}
+
 export function parseTransaction(body: unknown): TransactionResponse {
   const obj = asRecord(body, 'TransactionResponse');
   const kind = obj.kind;
@@ -368,6 +446,33 @@ export function parseTransaction(body: unknown): TransactionResponse {
     note: asNullableString(obj, 'note', 'TransactionResponse'),
     idempotency_key: asString(obj, 'idempotency_key', 'TransactionResponse'),
     created_at: asString(obj, 'created_at', 'TransactionResponse'),
+  };
+}
+
+export function parseHabitSuggestion(body: unknown): HabitSuggestionResponse {
+  const { suggestion } = asRecord(body, 'HabitSuggestionResponse');
+  if (suggestion === null) return { suggestion };
+
+  const label = 'HabitSuggestion';
+  const obj = asRecord(suggestion, label);
+  const id = asString(obj, 'id', label);
+  const date = asString(obj, 'date', label);
+  const amount = asSafeInteger(obj, 'amount', label);
+  const matching_days = asSafeInteger(obj, 'matching_days', label);
+  const confidence = obj.confidence;
+  if (
+    !/^[a-f0-9]{64}$/.test(id) || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    amount <= 0 || matching_days < 5 || matching_days > 7 ||
+    typeof confidence !== 'number' || !Number.isFinite(confidence) || confidence < 0 || confidence > 1
+  ) {
+    unexpected('Invalid habit suggestion');
+  }
+  return {
+    suggestion: {
+      id, date, amount, matching_days, confidence,
+      category: asString(obj, 'category', label),
+      note: asString(obj, 'note', label),
+    },
   };
 }
 

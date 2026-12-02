@@ -7,12 +7,15 @@ import { AuthProvider, useAuth } from '../src/auth/AuthContext';
 import { Toast } from '../src/components/Toast';
 import { AiConfirmationModal } from '../src/components/ai-confirmation/AiConfirmationModal';
 import { DayTransactionsSheet } from '../src/components/calendar/DayTransactionsSheet';
+import { PermissionPromptModal } from '../src/components/capture/PermissionPromptModal';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
 import { BudgetRecoveryModal } from '../src/components/notifications/BudgetRecoveryModal';
 import { NotificationSettingsModal } from '../src/components/notifications/NotificationSettingsModal';
 import { VoiceCaptureModal } from '../src/components/voice/VoiceCaptureModal';
+import { CaptureProvider } from '../src/context/CaptureContext';
 import { SignInGate } from '../src/components/SignInGate';
 import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
+import { HabitNotificationLink } from '../src/habits/HabitNotificationLink';
 import { NotificationProvider } from '../src/context/NotificationContext';
 import { VoiceCaptureProvider } from '../src/context/VoiceCaptureContext';
 import { colors, type } from '../src/theme';
@@ -39,6 +42,7 @@ function RootOverlays() {
 
 function AuthGate() {
   const { status } = useAuth();
+  const router = useRouter();
   if (status === 'restoring') {
     return (
       <View style={styles.center}>
@@ -55,11 +59,17 @@ function AuthGate() {
     <LedgerProvider>
       <NotificationProvider>
         <VoiceCaptureProvider>
-          <Slot />
-          <RootOverlays />
-          <BudgetRecoveryModal />
-          <NotificationSettingsModal />
-          <VoiceCaptureModal />
+          <CaptureProvider
+            onOcrGranted={() => router.push('/capture/ocr')}
+            onVoiceGranted={() => router.push('/capture/voice')}
+          >
+            <Slot />
+            <RootOverlays />
+            <PermissionPromptModal />
+            <BudgetRecoveryModal />
+            <NotificationSettingsModal />
+            <VoiceCaptureModal />
+          </CaptureProvider>
         </VoiceCaptureProvider>
       </NotificationProvider>
     </LedgerProvider>
@@ -72,6 +82,7 @@ export default function RootLayout() {
       <StatusBar style="dark" />
       <AuthProvider>
         <AuthGate />
+        <HabitNotificationLink />
       </AuthProvider>
     </SafeAreaProvider>
   );

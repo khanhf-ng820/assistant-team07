@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import type { TransactionResponse } from '../api/contracts';
 import { isApiError } from '../api/errors';
 import { useOptionalAuth } from '../auth/AuthContext';
 import {
@@ -16,12 +17,15 @@ import {
   validateAiDraft,
 } from '../types/aiDraft';
 import {
+  CATEGORIES,
   CategoryId,
   DailyExpenseSummary,
   formatVND,
   MonthlyBudgetSummary,
   Transaction,
 } from '../types/transaction';
+
+const fixtureExpenses = INITIAL_TRANSACTIONS.reduce((sum, tx) => sum + tx.amount, 0);
 
 export type ConfirmAiDraftResult =
   | { ok: true; deduplicated: boolean }
@@ -43,6 +47,7 @@ interface LedgerDataContextType {
   setActiveYearMonth: (year: number, month: number) => void;
   transactions: Transaction[];
   addTransaction: (tx: Omit<Transaction, 'id' | 'createdAt'>) => void;
+  addConfirmedExpense: (tx: TransactionResponse) => void;
   monthlySummary: MonthlyBudgetSummary;
   dailySummaries: Record<string, DailyExpenseSummary>;
   getSummaryForDate: (date: string) => DailyExpenseSummary;
@@ -87,7 +92,6 @@ const LedgerUIContext = createContext<LedgerUIContextType | undefined>(undefined
 
 export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const auth = useOptionalAuth();
-  const [availableBalance, setAvailableBalance] = useState<number>(INITIAL_AVAILABLE_BALANCE);
   const [isBalanceVisible, setIsBalanceVisible] = useState<boolean>(true);
   const [selectedDate, setSelectedDate] = useState<string>('2024-07-10');
   const [activeYear, setActiveYear] = useState<number>(2024);
@@ -167,8 +171,6 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       };
 
       setTransactions((prev) => [newTx, ...prev]);
-      // Recorded balance may go negative when spending exceeds current funds (plan §7 line 183)
-      setAvailableBalance((prev) => prev - txData.amount);
     },
     []
   );
@@ -276,6 +278,30 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     [pendingAiDraft, addTransaction, auth]
   );
 
+  const addConfirmedExpense = useCallback((tx: TransactionResponse) => {
+    if (tx.kind !== 'expense') return;
+    const categoryId = Object.hasOwn(CATEGORIES, tx.category) ? tx.category as CategoryId : 'other';
+    const time = new Intl.DateTimeFormat('en-GB', {
+      hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
+    }).format(new Date(tx.created_at));
+    const entry: Transaction = {
+      id: tx.id,
+      amount: tx.amount,
+      categoryId,
+      date: tx.date,
+      note: tx.note ?? CATEGORIES[categoryId].name,
+      time,
+      createdAt: tx.created_at,
+    };
+    setTransactions((prev) => prev.some((item) => item.id === tx.id) ? prev : [entry, ...prev]);
+  }, []);
+
+  // Recorded balance may go negative when spending exceeds current funds.
+  const availableBalance = useMemo(
+    () => INITIAL_AVAILABLE_BALANCE + fixtureExpenses - transactions.reduce((sum, tx) => sum + tx.amount, 0),
+    [transactions]
+  );
+
   // Daily summaries dynamically generated for the active year and month
   const dailySummaries = useMemo(() => {
     return generateMonthSummaries(activeYear, activeMonth, transactions, DAILY_BUDGET_LIMIT);
@@ -313,6 +339,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       setActiveYearMonth,
       transactions,
       addTransaction,
+      addConfirmedExpense,
       monthlySummary,
       dailySummaries,
       getSummaryForDate,
@@ -329,6 +356,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     setActiveYearMonth,
     transactions,
     addTransaction,
+    addConfirmedExpense,
     monthlySummary,
     dailySummaries,
     getSummaryForDate,
@@ -382,17 +410,16 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function useLedger(): LedgerContextType {
-  const data = useContext(LedgerDataContext);
-  const ui = useContext(LedgerUIContext);
-  if (!data || !ui) {
-    throw new Error('useLedger must be used within a LedgerProvider');
-  }
-  return useMemo(() => ({ ...data, ...ui }), [data, ui]);
-}
-
 export function useOptionalLedger(): LedgerContextType | null {
   const data = useContext(LedgerDataContext);
   const ui = useContext(LedgerUIContext);
   return useMemo(() => (data && ui ? { ...data, ...ui } : null), [data, ui]);
+}
+
+export function useLedger(): LedgerContextType {
+  const ctx = useOptionalLedger();
+  if (!ctx) {
+    throw new Error('useLedger must be used within a LedgerProvider');
+  }
+  return ctx;
 }
