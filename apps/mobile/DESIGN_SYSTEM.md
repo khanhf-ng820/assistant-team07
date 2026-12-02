@@ -192,6 +192,12 @@ Three-step student financial onboarding wizard (`Allowance` → `Commitments` �
 - `GoalDeadlinePickerModal` renders a bottom-sheet calendar (`accessibilityViewIsModal`, `>= 48dp` day cells and month arrows) keeping a temporary `draftDate` until the user confirms; `Hủy` restores the prior deadline.
 - Deterministic feasibility card displays `Mức trích tiết kiệm đề xuất` (monthly 30-day projection and daily rate), `Có thể chi đến cuối tháng`, `Hạn mức chi mỗi ngày`, and explicit shortfall alerts (`colors.warningSoft` + `colors.text`).
 
+### `<AIConfirmationCard>` & `<QuickEditModal>` (Issue #50)
+Shared human-in-the-loop review card for OCR and Voice drafts (`src/types/aiDraft.ts`):
+- Uses `colors.text` (`#0F172A`) on `colors.successSoft`, `colors.warningSoft`, and `colors.dangerSoft` for WCAG AAA badge contrast.
+- Displays deterministic post-purchase preview (`Còn ... sau khoản chi này`), qualitative uncertainty warnings, and same-day duplicate notices without blocking valid repeat purchases.
+- `[Sửa nhanh]` opens `QuickEditModal` (`accessibilityViewIsModal`, `VirtualNumpad`, `CategoryPickerModal`) and updates only the local draft (`draftId` preserved) until `[Xác nhận]` persists to `LedgerContext` and returns to `Thống kê`.
+
 ---
 
 ## 6. Bottom Navigation Bar Architecture (`_layout.tsx`)

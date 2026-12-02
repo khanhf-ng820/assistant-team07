@@ -4,6 +4,8 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../src/auth/AuthContext';
+import { Toast } from '../src/components/Toast';
+import { AiConfirmationModal } from '../src/components/ai-confirmation/AiConfirmationModal';
 import { DayTransactionsSheet } from '../src/components/calendar/DayTransactionsSheet';
 import { PermissionPromptModal } from '../src/components/capture/PermissionPromptModal';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
@@ -12,11 +14,31 @@ import { NotificationSettingsModal } from '../src/components/notifications/Notif
 import { VoiceCaptureModal } from '../src/components/voice/VoiceCaptureModal';
 import { CaptureProvider } from '../src/context/CaptureContext';
 import { SignInGate } from '../src/components/SignInGate';
-import { LedgerProvider } from '../src/context/LedgerContext';
+import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
 import { HabitNotificationLink } from '../src/habits/HabitNotificationLink';
 import { NotificationProvider } from '../src/context/NotificationContext';
 import { VoiceCaptureProvider } from '../src/context/VoiceCaptureContext';
 import { colors, type } from '../src/theme';
+
+function RootOverlays() {
+  const router = useRouter();
+  const { toastMessage, dismissToast } = useLedger();
+
+  return (
+    <>
+      <DayTransactionsSheet />
+      <ManualEntryModal />
+      <AiConfirmationModal onNavigateToStats={() => router.replace('/')} />
+      <Toast
+        visible={Boolean(toastMessage)}
+        message={toastMessage ?? ''}
+        type="success"
+        duration={3000}
+        onDismiss={dismissToast}
+      />
+    </>
+  );
+}
 
 function AuthGate() {
   const { status } = useAuth();
@@ -42,8 +64,7 @@ function AuthGate() {
             onVoiceGranted={() => router.push('/capture/voice')}
           >
             <Slot />
-            <DayTransactionsSheet />
-            <ManualEntryModal />
+            <RootOverlays />
             <PermissionPromptModal />
             <BudgetRecoveryModal />
             <NotificationSettingsModal />

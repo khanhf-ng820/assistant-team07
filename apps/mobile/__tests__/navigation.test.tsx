@@ -7,6 +7,7 @@ import StatsScreen from '../app/(tabs)/index';
 import SavingsScreen from '../app/(tabs)/savings';
 import CalendarDetailScreen from '../app/calendar-detail';
 import OnboardingScreen from '../app/onboarding';
+import CaptureConfirmScreen from '../app/capture/confirm';
 import VoiceCaptureRoute from '../app/capture/voice';
 
 jest.mock('../src/capture/permissions', () => ({
@@ -44,6 +45,7 @@ const routes = {
   '(tabs)/savings': SavingsScreen,
   'calendar-detail': CalendarDetailScreen,
   onboarding: OnboardingScreen,
+  'capture/confirm': CaptureConfirmScreen,
   'capture/ocr': () => <Text>Receipt camera route</Text>,
   'capture/voice': VoiceCaptureRoute,
 };
@@ -133,6 +135,15 @@ it('opens /onboarding from StatsScreen wallet button and navigates back cleanly'
   expect(screen.getByTestId('onboarding-step-allowance')).toBeVisible();
 
   await fireEvent.press(screen.getByRole('button', { name: 'Quay lại' }));
+  expect(screen.getByTestId('greeting-header')).toBeVisible();
+});
+
+it('handles empty /capture/confirm route and navigates back to Stats landing view', async () => {
+  await renderRouter(routes, { initialUrl: '/capture/confirm' });
+  expect(screen.getByText('Chưa có bản nháp cần xác nhận')).toBeVisible();
+
+  await fireEvent.press(screen.getByTestId('confirm-empty-back-button'));
+  expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();
   expect(screen.getByTestId('greeting-header')).toBeVisible();
 });
 

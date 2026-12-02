@@ -7,3 +7,6 @@ export * from './PlaceholderScreen';
 export * from './Toast';
 export * from './onboarding/FinancialOnboardingScreen';
 export * from './onboarding/GoalDeadlinePickerModal';
+export * from './ai-confirmation/AIConfirmationCard';
+export * from './ai-confirmation/AiConfirmationModal';
+export * from './ai-confirmation/QuickEditModal';
