@@ -23,6 +23,7 @@ const config: ExpoConfig = {
       microphonePermission: false,
     }],
     './plugins/withCaptureShortcuts',
+    'expo-notifications',
     [
       'expo-audio',
       {

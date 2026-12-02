@@ -139,6 +139,45 @@ export interface BudgetConfigResponse {
   message: string;
 }
 
+export type ReportPeriod = 'week' | 'month' | 'year';
+
+export interface ReportBarItem {
+  label: string;
+  start_date: string;
+  end_date: string;
+  total_expense: number;
+  total_income: number;
+}
+
+export interface CategoryBreakdownItem {
+  category: string;
+  amount: number;
+  percentage: number;
+}
+
+export interface CoachingNudgeItem {
+  id: string;
+  title: string;
+  message: string;
+  severity: 'info' | 'warning' | 'positive';
+  category?: string | null;
+  suggested_daily_cut: number;
+}
+
+export interface SpendingReportResponse {
+  period: ReportPeriod;
+  start_date: string;
+  end_date: string;
+  total_expense: number;
+  total_income: number;
+  previous_total_expense: number;
+  change_percent?: number | null;
+  bars: ReportBarItem[];
+  categories: CategoryBreakdownItem[];
+  coaching_nudges: CoachingNudgeItem[];
+  engine: string;
+}
+
 export type JobName = 'evening_reminder' | 'habit_analysis';
 
 export type ProactiveTriggerKind =

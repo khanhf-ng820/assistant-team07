@@ -1,0 +1,232 @@
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import type { ReportPeriod, SpendingReportResponse } from '../../api/contracts';
+import { formatVnd } from '../../format';
+import { colors, type } from '../../theme';
+
+const PERIOD_OPTIONS: { key: ReportPeriod; label: string }[] = [
+  { key: 'week', label: 'Tuần' },
+  { key: 'month', label: 'Tháng' },
+  { key: 'year', label: 'Năm' },
+];
+
+const SEGMENT_PALETTE = [
+  colors.primary,
+  colors.blue,
+  colors.amber,
+  colors.savings,
+  colors.emerald,
+  '#7C3AED',
+  colors.muted,
+];
+
+interface SpendingChartsCardProps {
+  period: ReportPeriod;
+  onChangePeriod: (next: ReportPeriod) => void;
+  report: SpendingReportResponse;
+}
+
+export function SpendingChartsCard({
+  period,
+  onChangePeriod,
+  report,
+}: SpendingChartsCardProps) {
+  const maxBar = Math.max(1, ...report.bars.map((b) => b.total_expense));
+
+  return (
+    <View style={styles.container}>
+      <View style={styles.toggleRow} accessibilityRole="tablist">
+        {PERIOD_OPTIONS.map((opt) => {
+          const active = opt.key === period;
+          return (
+            <Pressable
+              key={opt.key}
+              accessibilityRole="button"
+              accessibilityLabel={`Xem theo ${opt.label}`}
+              accessibilityState={{ selected: active }}
+              onPress={() => onChangePeriod(opt.key)}
+              style={[styles.togglePill, active && styles.togglePillActive]}
+              testID={`period-toggle-${opt.key}`}
+            >
+              <Text style={[styles.toggleText, active && styles.toggleTextActive]}>
+                {opt.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <View style={styles.card} testID="spending-bar-chart">
+        <View style={styles.cardHeader}>
+          <Text style={styles.cardTitle}>Biểu đồ chi tiêu</Text>
+          <Text style={styles.totalAmount} testID="report-total-expense">
+            {formatVnd(report.total_expense)}
+          </Text>
+        </View>
+        <View style={styles.barsRow}>
+          {report.bars.map((bar, idx) => {
+            const heightPct = Math.round((bar.total_expense / maxBar) * 100);
+            const barHeight = bar.total_expense > 0 ? Math.max(8, Math.round((heightPct / 100) * 96)) : 4;
+            return (
+              <View key={`${bar.label}-${idx}`} style={styles.barCol} testID={`bar-col-${bar.label}`}>
+                <View style={styles.barTrack}>
+                  <View
+                    style={[
+                      styles.barFill,
+                      { height: barHeight },
+                      bar.total_expense === 0 && styles.barEmpty,
+                    ]}
+                  />
+                </View>
+                <Text style={styles.barLabel} numberOfLines={1}>
+                  {bar.label}
+                </Text>
+              </View>
+            );
+          })}
+        </View>
+      </View>
+
+      <View style={styles.card} testID="category-donut-chart">
+        <Text style={styles.cardTitle}>Phân bổ theo danh mục</Text>
+        <View style={styles.donutSummary}>
+          <View style={styles.donutRing}>
+            <View style={styles.donutInner}>
+              <Text style={styles.donutCenterLabel}>Tổng chi</Text>
+              <Text style={styles.donutCenterValue}>{formatVnd(report.total_expense)}</Text>
+            </View>
+          </View>
+          <View style={styles.stackedBar}>
+            {report.categories.length === 0 ? (
+              <View style={[styles.stackedSegment, { flex: 1, backgroundColor: colors.border }]} />
+            ) : (
+              report.categories.map((cat, idx) => (
+                <View
+                  key={cat.category}
+                  style={[
+                    styles.stackedSegment,
+                    {
+                      flex: Math.max(cat.percentage, 1),
+                      backgroundColor: SEGMENT_PALETTE[idx % SEGMENT_PALETTE.length],
+                    },
+                  ]}
+                />
+              ))
+            )}
+          </View>
+        </View>
+
+        <View style={styles.table} testID="category-breakdown-table">
+          {report.categories.length === 0 ? (
+            <Text style={styles.emptyText} testID="report-empty-categories">
+              Chưa có khoản chi nào trong kỳ này.
+            </Text>
+          ) : (
+            report.categories.map((cat, idx) => {
+              const dotColor = SEGMENT_PALETTE[idx % SEGMENT_PALETTE.length];
+              return (
+                <View key={cat.category} style={styles.tableRow} testID={`category-row-${idx}`}>
+                  <View style={styles.catLeft}>
+                    <View style={[styles.dot, { backgroundColor: dotColor }]} />
+                    <Text style={styles.catName}>{cat.category}</Text>
+                  </View>
+                  <View style={styles.catRight}>
+                    <Text style={styles.catAmount}>{formatVnd(cat.amount)}</Text>
+                    <Text style={styles.catPct}>{cat.percentage.toFixed(1)}%</Text>
+                  </View>
+                </View>
+              );
+            })
+          )}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { gap: 16 },
+  toggleRow: {
+    flexDirection: 'row',
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: 14,
+    padding: 4,
+    gap: 4,
+  },
+  togglePill: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  togglePillActive: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+  },
+  toggleText: { ...type.bodyBold, color: colors.muted, fontSize: 13 },
+  toggleTextActive: { color: colors.primary },
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: 20,
+    padding: 18,
+    gap: 14,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+  },
+  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  cardTitle: { ...type.bodyBold, color: colors.text, fontSize: 15, fontWeight: '700' },
+  totalAmount: { ...type.bodyBold, color: colors.primary, fontSize: 15, fontWeight: '700' },
+  barsRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    height: 120,
+    gap: 4,
+    paddingTop: 8,
+  },
+  barCol: { flex: 1, alignItems: 'center', gap: 6 },
+  barTrack: { flex: 1, justifyContent: 'flex-end', width: '100%', alignItems: 'center' },
+  barFill: { width: '70%', maxWidth: 22, borderRadius: 6, backgroundColor: colors.primary },
+  barEmpty: { backgroundColor: colors.border },
+  barLabel: { ...type.caption, color: colors.muted, fontSize: 11 },
+  donutSummary: { alignItems: 'center', gap: 12 },
+  donutRing: {
+    width: 128,
+    height: 128,
+    borderRadius: 64,
+    borderWidth: 14,
+    borderColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  donutInner: { alignItems: 'center', gap: 2 },
+  donutCenterLabel: { ...type.caption, color: colors.muted, fontSize: 11 },
+  donutCenterValue: { ...type.bodyBold, color: colors.text, fontSize: 13, fontWeight: '700' },
+  stackedBar: {
+    flexDirection: 'row',
+    height: 10,
+    width: '100%',
+    borderRadius: 5,
+    overflow: 'hidden',
+    gap: 2,
+  },
+  stackedSegment: { height: '100%' },
+  table: { gap: 10, paddingTop: 4 },
+  tableRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderSubtle,
+  },
+  catLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  dot: { width: 10, height: 10, borderRadius: 5 },
+  catName: { ...type.body, color: colors.text, fontSize: 14 },
+  catRight: { alignItems: 'flex-end', gap: 2 },
+  catAmount: { ...type.bodyBold, color: colors.text, fontSize: 14, fontWeight: '700' },
+  catPct: { ...type.caption, color: colors.muted, fontSize: 12 },
+  emptyText: { ...type.body, color: colors.muted, textAlign: 'center', paddingVertical: 8 },
+});
