@@ -7,6 +7,7 @@ import { ApiHealthCheck } from '../../src/components/ApiHealthCheck';
 import { MonthCalendar } from '../../src/components/calendar/MonthCalendar';
 import { GreetingHeader } from '../../src/components/dashboard/GreetingHeader';
 import { MonthlyBudgetSummaryCard } from '../../src/components/dashboard/MonthlyBudgetSummaryCard';
+import { ProactiveAlertBannerList } from '../../src/components/notifications/ProactiveAlertBannerList';
 import { colors, type } from '../../src/theme';
 
 function SessionStatusBar() {
@@ -63,6 +64,9 @@ export default function StatsScreen() {
           onWalletPress={() => router.push('/onboarding')}
         />
 
+        {/* Proactive Overspending & Evening Check-in Banners */}
+        <ProactiveAlertBannerList />
+
         {/* Compact Calendar */}
         <MonthCalendar
           mode="compact"
@@ -80,6 +84,17 @@ export default function StatsScreen() {
             testID="view-detailed-calendar-button"
           >
             <Text style={styles.viewDetailButtonText}>Xem lịch chi tiết</Text>
+            <Text style={styles.viewDetailChevron}>›</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Xem báo cáo và gợi ý AI"
+            onPress={() => router.push('/reports')}
+            hitSlop={8}
+            style={({ pressed }) => [styles.viewReportsButton, pressed && styles.pressed]}
+            testID="view-reports-button"
+          >
+            <Text style={styles.viewDetailButtonText}>Xem báo cáo & gợi ý AI</Text>
             <Text style={styles.viewDetailChevron}>›</Text>
           </Pressable>
         </View>
@@ -109,6 +124,7 @@ const styles = StyleSheet.create({
   },
   actionContainer: {
     paddingHorizontal: 20,
+    gap: 10,
   },
   viewDetailButton: {
     flexDirection: 'row',
@@ -120,6 +136,18 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primaryTint,
     borderWidth: 1,
     borderColor: colors.primaryLight,
+    gap: 8,
+  },
+  viewReportsButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
     gap: 8,
   },
   viewDetailButtonText: {
