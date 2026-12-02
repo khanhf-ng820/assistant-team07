@@ -16,6 +16,7 @@ import {
   validateAiDraft,
 } from '../types/aiDraft';
 import {
+  CategoryId,
   DailyExpenseSummary,
   formatVND,
   MonthlyBudgetSummary,
@@ -49,12 +50,19 @@ interface LedgerDataContextType {
   remainingTodayBudget: number;
 }
 
+export interface ManualEntryPrefill {
+  amount: string;
+  categoryId: CategoryId;
+  note: string;
+  date: string;
+}
+
 interface LedgerUIContextType {
   isDaySheetOpen: boolean;
   openDaySheet: (date?: string) => void;
   closeDaySheet: () => void;
   isManualEntryOpen: boolean;
-  openManualEntry: () => void;
+  openManualEntry: (prefill?: ManualEntryPrefill) => void;
   closeManualEntry: () => void;
   pendingAiDraft: AiExpenseDraft | null;
   isAiConfirmationOpen: boolean;
@@ -68,6 +76,8 @@ interface LedgerUIContextType {
   toastMessage: string | null;
   showSuccessToast: (message: string) => void;
   dismissToast: () => void;
+  manualEntryPrefill: ManualEntryPrefill | null;
+  setManualEntryPrefill: (value: ManualEntryPrefill | null) => void;
 }
 
 export type LedgerContextType = LedgerDataContextType & LedgerUIContextType;
@@ -109,11 +119,15 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     setIsDaySheetOpen(false);
   }, []);
 
-  const openManualEntry = useCallback(() => {
+  const [manualEntryPrefill, setManualEntryPrefill] = useState<ManualEntryPrefill | null>(null);
+
+  const openManualEntry = useCallback((prefill?: ManualEntryPrefill) => {
+    setManualEntryPrefill(prefill ?? null);
     setIsManualEntryOpen(true);
   }, []);
 
   const closeManualEntry = useCallback(() => {
+    setManualEntryPrefill(null);
     setIsManualEntryOpen(false);
   }, []);
 
@@ -338,6 +352,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       toastMessage,
       showSuccessToast,
       dismissToast,
+      manualEntryPrefill,
+      setManualEntryPrefill,
     };
   }, [
     isDaySheetOpen,
@@ -355,6 +371,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     toastMessage,
     showSuccessToast,
     dismissToast,
+    manualEntryPrefill,
+    setManualEntryPrefill,
   ]);
 
   return (
@@ -371,4 +389,10 @@ export function useLedger(): LedgerContextType {
     throw new Error('useLedger must be used within a LedgerProvider');
   }
   return useMemo(() => ({ ...data, ...ui }), [data, ui]);
+}
+
+export function useOptionalLedger(): LedgerContextType | null {
+  const data = useContext(LedgerDataContext);
+  const ui = useContext(LedgerUIContext);
+  return useMemo(() => (data && ui ? { ...data, ...ui } : null), [data, ui]);
 }

@@ -8,8 +8,10 @@ import { Toast } from '../src/components/Toast';
 import { AiConfirmationModal } from '../src/components/ai-confirmation/AiConfirmationModal';
 import { DayTransactionsSheet } from '../src/components/calendar/DayTransactionsSheet';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
+import { VoiceCaptureModal } from '../src/components/voice/VoiceCaptureModal';
 import { SignInGate } from '../src/components/SignInGate';
 import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
+import { VoiceCaptureProvider } from '../src/context/VoiceCaptureContext';
 import { colors, type } from '../src/theme';
 
 function RootOverlays() {
@@ -48,9 +50,11 @@ function AuthGate() {
   }
   return (
     <LedgerProvider>
-      <Slot />
-      {/* Mount shared modal sheets & toast at root layout so they are accessible from all tabs and routes */}
-      <RootOverlays />
+      <VoiceCaptureProvider>
+        <Slot />
+        <RootOverlays />
+        <VoiceCaptureModal />
+      </VoiceCaptureProvider>
     </LedgerProvider>
   );
 }
