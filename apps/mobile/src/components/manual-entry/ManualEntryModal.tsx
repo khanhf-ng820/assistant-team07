@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -9,9 +9,12 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { isApiError } from '../../api/errors';
+import { useOptionalAuth } from '../../auth/AuthContext';
 import { useLedger } from '../../context/LedgerContext';
 import { formatVndDigits } from '../../format';
 import { colors, type } from '../../theme';
+import { todayInVietnam } from '../../savings/goal';
 import {
   CATEGORIES,
   Category,
@@ -29,52 +32,73 @@ interface ManualEntryModalProps {
 }
 
 export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
+  const auth = useOptionalAuth();
+  const isApiConfigured = auth?.isApiConfigured ?? false;
   const {
     isManualEntryOpen,
     closeManualEntry,
     addTransaction,
+    addConfirmedExpense,
     selectedDate,
     dailyBudgetLimit,
     getSummaryForDate,
     manualEntryPrefill,
-    setManualEntryPrefill,
   } = useLedger();
 
-  const isModalVisible = visible !== undefined
-    ? visible
-    : isManualEntryOpen || manualEntryPrefill !== null;
+  const isModalVisible = visible ?? (isManualEntryOpen || manualEntryPrefill !== null);
   const handleClose = () => {
     closeManualEntry();
-    setManualEntryPrefill(null);
     onClose?.();
   };
+  const defaultDate = isApiConfigured ? todayInVietnam() : selectedDate || '2024-07-10';
 
-  // Default matches Figma Page 8; voice/manual prefill overrides when provided
-  const [amountStr, setAmountStr] = useState<string>('45000');
+  // The local fixture preserves Figma's prefilled example.
+  const [amountStr, setAmountStr] = useState(isApiConfigured ? '0' : '45000');
   const [selectedCategoryId, setSelectedCategoryId] = useState<CategoryId>('food');
-  const [note, setNote] = useState<string>('Cơm trưa');
+  const [note, setNote] = useState(isApiConfigured ? '' : 'Cơm trưa');
   const [entryDate, setEntryDate] = useState<string>(selectedDate || '2024-07-10');
   const [isCategoryPickerOpen, setIsCategoryPickerOpen] = useState<boolean>(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [largeConfirmation, setLargeConfirmation] = useState<string | null>(null);
+  const saving = useRef(false);
+  const editingSuggestion = useRef(false);
+  const pending = useRef<{ fingerprint: string; key: string } | null>(null);
 
   useEffect(() => {
     if (isModalVisible) {
-      if (manualEntryPrefill) {
-        setAmountStr(manualEntryPrefill.amount);
-        setSelectedCategoryId(manualEntryPrefill.categoryId);
-        setNote(manualEntryPrefill.note);
-        setEntryDate(manualEntryPrefill.date);
-      } else {
-        setEntryDate(selectedDate || '2024-07-10');
-        setValidationError(null);
-        setIsSaving(false);
-      }
+      setEntryDate(manualEntryPrefill?.date ?? defaultDate);
+      setValidationError(null);
+      setLargeConfirmation(null);
     }
-  }, [isModalVisible, selectedDate, manualEntryPrefill]);
+  }, [isModalVisible, defaultDate, manualEntryPrefill]);
+
+  useEffect(() => {
+    if (manualEntryPrefill) {
+      editingSuggestion.current = true;
+      setAmountStr(manualEntryPrefill.amount);
+      setSelectedCategoryId(manualEntryPrefill.categoryId);
+      setNote(manualEntryPrefill.note);
+    } else if (editingSuggestion.current) {
+      editingSuggestion.current = false;
+      setAmountStr('0');
+      setSelectedCategoryId('food');
+      setNote('');
+    }
+  }, [manualEntryPrefill]);
 
   const selectedCategory: Category = CATEGORIES[selectedCategoryId] || CATEGORIES.food;
   const numericAmount = parseInt(amountStr || '0', 10);
+  const payload = {
+    kind: 'expense' as const,
+    amount: numericAmount,
+    category: selectedCategoryId,
+    note: note.trim() || null,
+    date: entryDate,
+  };
+  const fingerprint = JSON.stringify(payload);
+  const needsLargeConfirmation = largeConfirmation === fingerprint;
+  const saveLabel = needsLargeConfirmation ? 'Xác nhận lưu khoản chi lớn' : 'Lưu khoản chi';
 
   // Virtual numpad handlers
   const handleDigitPress = (digit: string) => {
@@ -108,32 +132,56 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
   const priorRemainingAllowance = dailyBudgetLimit - existingSpentOnDate;
   const remainingAfterExpense = priorRemainingAllowance - numericAmount;
 
-  const handleSave = () => {
-    if (isSaving) return;
+  const handleSave = async () => {
+    if (saving.current) return;
 
     if (numericAmount <= 0) {
       setValidationError('Vui lòng nhập số tiền lớn hơn 0');
       return;
     }
 
+    saving.current = true;
     setIsSaving(true);
-    const now = new Date();
-    const hours = now.getHours().toString().padStart(2, '0');
-    const minutes = now.getMinutes().toString().padStart(2, '0');
-
-    addTransaction({
-      amount: numericAmount,
-      categoryId: selectedCategoryId,
-      note: note.trim() || selectedCategory.name,
-      date: entryDate,
-      time: `${hours}:${minutes}`,
-    });
-
-    // Reset and close
-    setAmountStr('0');
-    setNote('');
-    setIsSaving(false);
-    handleClose();
+    setValidationError(null);
+    const description = note.trim() || selectedCategory.name;
+    try {
+      if (isApiConfigured && auth) {
+        if (pending.current?.fingerprint !== fingerprint) {
+          pending.current = {
+            fingerprint,
+            key: `manual-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          };
+        }
+        const tx = await auth.apiClient.createTransaction({
+          ...payload, idempotency_key: pending.current.key,
+          ...(needsLargeConfirmation ? { confirm_large_amount: true } : {}),
+        });
+        addConfirmedExpense(tx);
+        pending.current = null;
+      } else {
+        const now = new Date();
+        const hours = now.getHours().toString().padStart(2, '0');
+        const minutes = now.getMinutes().toString().padStart(2, '0');
+        addTransaction({
+          amount: numericAmount,
+          categoryId: selectedCategoryId,
+          note: description,
+          date: entryDate,
+          time: `${hours}:${minutes}`,
+        });
+      }
+      setAmountStr('0');
+      setNote('');
+      handleClose();
+    } catch (error) {
+      if (isApiError(error) && error.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED') {
+        setLargeConfirmation(fingerprint);
+      }
+      setValidationError(isApiError(error) ? error.userMessage : 'Không thể lưu khoản chi. Vui lòng thử lại.');
+    } finally {
+      saving.current = false;
+      setIsSaving(false);
+    }
   };
 
   const formattedAmountDisplay = numericAmount > 0 ? formatVndDigits(numericAmount) : '0';
@@ -143,7 +191,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
       testID="manual-entry-modal"
       visible={isModalVisible}
       animationType="slide"
-      onRequestClose={handleClose}
+      onRequestClose={() => { if (!saving.current) handleClose(); }}
     >
       <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
         {/* Top Header with >= 48dp Back Button */}
@@ -151,6 +199,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Quay lại"
+            disabled={isSaving}
             onPress={handleClose}
             hitSlop={8}
             style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
@@ -254,6 +303,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
                   accessibilityLabel="Nhập ghi chú khoản chi"
                   value={note}
                   onChangeText={setNote}
+                  maxLength={255}
                   placeholder="Nhập tên khoản chi..."
                   placeholderTextColor={colors.subtle}
                   style={styles.noteInput}
@@ -281,7 +331,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
               <View style={styles.dateValueGroup}>
                 <Text style={styles.calendarIcon}>📅</Text>
                 <Text style={styles.dateValueText} testID="manual-entry-date-value">
-                  {entryDate === '2024-07-10'
+                  {!isApiConfigured && entryDate === '2024-07-10'
                     ? 'Hôm nay (10 tháng 7, 2024)'
                     : formatVietnameseDate(entryDate)}
                 </Text>
@@ -310,7 +360,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
           {/* Submit Action Button */}
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={isSaving ? 'Đang lưu khoản chi' : 'Lưu khoản chi'}
+            accessibilityLabel={isSaving ? 'Đang lưu khoản chi' : saveLabel}
             accessibilityState={{ disabled: isSaving }}
             disabled={isSaving}
             onPress={handleSave}
@@ -323,7 +373,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
           >
             <Text style={styles.saveCheckIcon}>✓</Text>
             <Text style={styles.saveButtonText}>
-              {isSaving ? 'Đang lưu...' : 'Lưu khoản chi'}
+              {isSaving ? 'Đang lưu...' : saveLabel}
             </Text>
           </Pressable>
         </ScrollView>
