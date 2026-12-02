@@ -7,9 +7,11 @@ import { AuthProvider, useAuth } from '../src/auth/AuthContext';
 import { DayTransactionsSheet } from '../src/components/calendar/DayTransactionsSheet';
 import { PermissionPromptModal } from '../src/components/capture/PermissionPromptModal';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
+import { VoiceCaptureModal } from '../src/components/voice/VoiceCaptureModal';
 import { CaptureProvider } from '../src/context/CaptureContext';
 import { SignInGate } from '../src/components/SignInGate';
 import { LedgerProvider } from '../src/context/LedgerContext';
+import { VoiceCaptureProvider } from '../src/context/VoiceCaptureContext';
 import { colors, type } from '../src/theme';
 
 function AuthGate() {
@@ -29,16 +31,18 @@ function AuthGate() {
   }
   return (
     <LedgerProvider>
-      <CaptureProvider
-        onOcrGranted={() => router.push('/capture/ocr')}
-        onVoiceGranted={() => router.push('/capture/voice')}
-      >
-        <Slot />
-        {/* Mount shared modal sheets at root layout so they are accessible from all tabs and routes */}
-        <DayTransactionsSheet />
-        <ManualEntryModal />
-        <PermissionPromptModal />
-      </CaptureProvider>
+      <VoiceCaptureProvider>
+        <CaptureProvider
+          onOcrGranted={() => router.push('/capture/ocr')}
+          onVoiceGranted={() => router.push('/capture/voice')}
+        >
+          <Slot />
+          <DayTransactionsSheet />
+          <ManualEntryModal />
+          <PermissionPromptModal />
+          <VoiceCaptureModal />
+        </CaptureProvider>
+      </VoiceCaptureProvider>
     </LedgerProvider>
   );
 }

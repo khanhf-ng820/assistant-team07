@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CaptureMethod, useOptionalCapture } from '../context/CaptureContext';
 import { useOptionalLedger } from '../context/LedgerContext';
+import { useOptionalVoiceCapture } from '../context/VoiceCaptureContext';
 import { colors, radius, shadows, spacing, typography } from '../theme';
 import { Button } from './Button';
 
@@ -57,6 +58,7 @@ export function CaptureChooser({
 }: CaptureChooserProps) {
   const capture = useOptionalCapture();
   const ledger = useOptionalLedger();
+  const voiceCapture = useOptionalVoiceCapture();
   const startCaptureFromContext = capture?.startCapture;
   const openManualFromLedger = ledger?.openManualEntry;
 
@@ -188,6 +190,8 @@ export function CaptureChooser({
         onSelectVoice();
       } else if (startCaptureFromContext) {
         void startCaptureFromContext('voice');
+      } else {
+        voiceCapture?.openVoiceCapture();
       }
     }
 

@@ -96,6 +96,17 @@ def test_retry_returns_same_expense_without_duplicates(repo, storage):
     assert len(repo.list_transactions("student-a")) == 1
 
 
+def test_media_confirmation_advances_assistant_revision_once(repo, storage):
+    receipt = store(repo, storage)
+    revision = repo.get_ledger_revision("student-a")
+
+    saved = repo.create_expense_with_media("student-a", expense(), [receipt.id], now=NOW)
+    replayed = repo.create_expense_with_media("student-a", expense(), [receipt.id], now=NOW)
+
+    assert replayed.id == saved.id
+    assert repo.get_ledger_revision("student-a") == revision + 1
+
+
 def test_reusing_key_with_different_payload_conflicts(repo, storage):
     receipt = store(repo, storage)
     repo.create_expense_with_media("student-a", expense(), [receipt.id], now=NOW)

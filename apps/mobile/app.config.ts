@@ -30,6 +30,8 @@ const config: ExpoConfig = {
       'expo-audio',
       {
         microphonePermission: 'CARENTA cần quyền truy cập micro để ghi âm khoản chi tiêu.',
+        recordAudioAndroid: true,
+        enableBackgroundRecording: false,
       },
     ],
   ],
