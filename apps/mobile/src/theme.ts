@@ -32,6 +32,9 @@ export const colors = {
   dangerLight: '#FEF2F2',
   dangerSoft: '#FEE2E2',
   dangerText: '#DC2626',
+  warningLight: '#FFFBEB',
+  warningBorder: '#FDE68A',
+  warningText: '#B45309',
 
   // Surfaces & Backgrounds
   background: '#F8FAFC',

@@ -7,10 +7,13 @@ import { AuthProvider, useAuth } from '../src/auth/AuthContext';
 import { DayTransactionsSheet } from '../src/components/calendar/DayTransactionsSheet';
 import { PermissionPromptModal } from '../src/components/capture/PermissionPromptModal';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
+import { BudgetRecoveryModal } from '../src/components/notifications/BudgetRecoveryModal';
+import { NotificationSettingsModal } from '../src/components/notifications/NotificationSettingsModal';
 import { VoiceCaptureModal } from '../src/components/voice/VoiceCaptureModal';
 import { CaptureProvider } from '../src/context/CaptureContext';
 import { SignInGate } from '../src/components/SignInGate';
 import { LedgerProvider } from '../src/context/LedgerContext';
+import { NotificationProvider } from '../src/context/NotificationContext';
 import { VoiceCaptureProvider } from '../src/context/VoiceCaptureContext';
 import { colors, type } from '../src/theme';
 
@@ -31,18 +34,22 @@ function AuthGate() {
   }
   return (
     <LedgerProvider>
-      <VoiceCaptureProvider>
-        <CaptureProvider
-          onOcrGranted={() => router.push('/capture/ocr')}
-          onVoiceGranted={() => router.push('/capture/voice')}
-        >
-          <Slot />
-          <DayTransactionsSheet />
-          <ManualEntryModal />
-          <PermissionPromptModal />
-          <VoiceCaptureModal />
-        </CaptureProvider>
-      </VoiceCaptureProvider>
+      <NotificationProvider>
+        <VoiceCaptureProvider>
+          <CaptureProvider
+            onOcrGranted={() => router.push('/capture/ocr')}
+            onVoiceGranted={() => router.push('/capture/voice')}
+          >
+            <Slot />
+            <DayTransactionsSheet />
+            <ManualEntryModal />
+            <PermissionPromptModal />
+            <BudgetRecoveryModal />
+            <NotificationSettingsModal />
+            <VoiceCaptureModal />
+          </CaptureProvider>
+        </VoiceCaptureProvider>
+      </NotificationProvider>
     </LedgerProvider>
   );
 }
