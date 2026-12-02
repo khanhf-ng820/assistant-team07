@@ -1,5 +1,6 @@
 import { clearLastNotificationResponse, useLastNotificationResponse } from 'expo-notifications';
 import { fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+import { Text } from 'react-native';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
 import StatsScreen from '../app/(tabs)/index';
@@ -36,6 +37,7 @@ const routes = {
   '(tabs)/index': StatsScreen,
   '(tabs)/savings': SavingsScreen,
   'calendar-detail': CalendarDetailScreen,
+  'capture/ocr': () => <Text>Receipt camera route</Text>,
   'capture/voice': VoiceCaptureRoute,
 };
 
@@ -53,16 +55,20 @@ it.each(['Thống kê', 'Tiết kiệm'])('opens and closes the same chooser fro
   await fireEvent.press(screen.getByRole('tab', { name: tab }));
   await fireEvent.press(screen.getByRole('button', { name: 'Thêm giao dịch' }));
 
-  // Manual entry (Phase 1) and Voice capture (Slice 3 / #113) are enabled
   expect(screen.getByRole('button', { name: 'Nhập thủ công' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Ghi âm' })).toBeEnabled();
-
-  // OCR capture remains a placeholder
-  expect(screen.getByRole('button', { name: 'Quét hóa đơn — Chưa triển khai' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Quét hóa đơn' })).toBeEnabled();
 
   await fireEvent.press(screen.getByRole('button', { name: 'Đóng lựa chọn' }));
   expect(screen.queryByText('Chọn cách ghi giao dịch')).toBeNull();
   expect(screen.getByRole('tab', { name: tab })).toBeSelected();
+});
+
+it('opens the receipt camera route from the shared capture chooser', async () => {
+  await renderRouter(routes, { initialUrl: '/savings' });
+  await fireEvent.press(screen.getByRole('button', { name: 'Thêm giao dịch' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Quét hóa đơn' }));
+  expect(screen.getByText('Receipt camera route')).toBeVisible();
 });
 
 it('opens ManualEntryModal when selecting Nhập thủ công from Tiết kiệm tab', async () => {

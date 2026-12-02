@@ -21,6 +21,8 @@ export interface CaptureChooserProps {
   onClose: () => void;
   onSelectManual?: () => void;
   onManualSelect?: () => void;
+  onSelectOcr?: () => void;
+  onReceiptSelect?: () => void;
   onSelectVoice?: () => void;
   /**
    * Observer/telemetry callback fired when any capture method is tapped.
@@ -47,6 +49,8 @@ export function CaptureChooser({
   onClose,
   onSelectManual,
   onManualSelect,
+  onSelectOcr,
+  onReceiptSelect,
   onSelectVoice,
   onSelectMethod,
 }: CaptureChooserProps) {
@@ -63,8 +67,10 @@ export function CaptureChooser({
   const manualHandler = onSelectManual ?? onManualSelect ?? openManualEntryFromContext;
   const voiceHandler = onSelectVoice ?? voiceCapture?.openVoiceCapture;
   const hasManualSupport = Boolean(manualHandler || onSelectMethod);
+  const ocrHandler = onSelectOcr ?? onReceiptSelect;
   const hasVoiceSupport = Boolean(voiceHandler || onSelectMethod);
-  const hasAnySupport = hasManualSupport || hasVoiceSupport;
+  const hasOcrSupport = Boolean(ocrHandler);
+  const hasAnySupport = hasManualSupport || hasVoiceSupport || hasOcrSupport;
 
   return (
     <Modal
@@ -108,7 +114,8 @@ export function CaptureChooser({
               {ACTION_OPTIONS.map(({ id, method, icon, description }) => {
                 const isEnabled =
                   (id === 'manual' && hasManualSupport) ||
-                  (id === 'voice' && hasVoiceSupport);
+                  (id === 'voice' && hasVoiceSupport) ||
+                  (id === 'ocr' && hasOcrSupport);
                 const label = isEnabled ? method : `${method} — Chưa triển khai`;
 
                 return (
@@ -127,6 +134,8 @@ export function CaptureChooser({
                         manualHandler?.();
                       } else if (id === 'voice') {
                         voiceHandler?.();
+                      } else if (id === 'ocr') {
+                        ocrHandler?.();
                       }
                       // Notify method selection observer if registered
                       onSelectMethod?.(id);

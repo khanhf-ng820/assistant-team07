@@ -33,6 +33,7 @@ Implements the 100% deterministic budget calculation engine (zero LLM math) and 
 - `PATCH /api/v1/goal`: Update goal parameters while preserving allocated savings.
 - `POST /api/v1/goal/allocate`: Allocate virtual savings into goal. Moves value out of `savings_reserved` first (plan §7); only the part above the reserve lowers Safe-to-Spend.
 - `POST /api/v1/budget/config`: Set `opening_balance`, `unpaid_commitments`, `savings_reserved` (Phase 1 development helper).
+- `POST /api/v1/capture/ocr` (also `/v1/captures/receipt`): Extract a draft from a receipt or a Vietnamese bank-transfer screenshot.
 - `GET /api/v1/assistant/snapshot`: Unified read-only Assistant Snapshot (`budget_summary`, revision-cached `insight`, ordered `active_triggers`, `habit_candidate`, `ledger_revision`, `evaluated_at`).
 - `GET /api/v1/assistant/triggers`: Active Proactive Triggers for the authenticated Student Identity.
 - `POST /api/v1/assistant/triggers/{trigger_id}/dismiss`: Dismiss an active Proactive Trigger (returns `404 TRIGGER_NOT_FOUND` across users; applies a 7-day cooldown to habit suggestions).
@@ -66,6 +67,35 @@ For unauthenticated LAN testing without Supabase env vars configured, set `CAREN
 - `CARENTA_EVENING_REMINDER_TIME` (`20:00` default, `Asia/Ho_Chi_Minh`): Local cutoff after which evening check-in reminders evaluate.
 - `CARENTA_HABIT_ANALYSIS_TIME` (`07:30` default, `Asia/Ho_Chi_Minh`): Local cutoff after which daily habit analysis evaluates.
 - `CARENTA_SCHEDULER_SECRET` (unset by default): Backend-only `SecretStr` required in `X-Scheduler-Secret` for `POST /api/v1/internal/jobs/{job_name}/run`; internal sweeps fail closed (`503`) when unset and (`403`) when invalid.
+
+## Receipt OCR (issue #48)
+
+Set `GEMINI_API_KEY` in the ignored backend `.env` before starting Uvicorn.
+`GEMINI_RECEIPT_MODEL` defaults to `gemini-3.5-flash-lite`. Use a signed-in
+session or explicit LAN Local Dev Mode to call the endpoint.
+
+The JSON request contains a single `image_base64` string for a JPEG or PNG of
+up to 5 MB. FastAPI checks the content and dimensions, removes image metadata,
+then sends an inline image to Gemini with a 20-second deadline. The response
+contains a draft with integer VND amount, description, category, date or
+timestamp, and extraction estimates. Fields without clear evidence are `null`.
+The OCR request does not create a ledger transaction or store the image.
+Valid uploads reserve one extraction attempt before calling Gemini. An account
+gets 10 attempts per Vietnam calendar day, with a ceiling of 100 across all
+accounts and route aliases. Limits return `429 OCR_RATE_LIMITED`.
+
+For shared hosting, apply `20261202000000_receipt_ocr_usage.sql` and configure
+`SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` in the
+backend. The service-only RPC reserves both counters atomically and stores
+daily totals across workers and restarts. A failed reservation service returns
+`503` before contacting Gemini. It records no receipt content or extracted text.
+Without the service-role key, use a single API process for local testing. That
+fallback keeps counters in memory and resets them on restart.
+
+The `uvicorn.error.ocr_usage`
+logger records the daily attempt number, processed image size, and outcome for
+each extraction attempt. Logs omit account IDs, images, and extracted text.
+Use provider billing to verify actual costs.
 
 ## Financial input validation (issue #56, MU01)
 

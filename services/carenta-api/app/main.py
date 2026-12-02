@@ -29,6 +29,7 @@ from app.auth import (
     make_current_identity_dependency,
 )
 from app.errors import ApiHttpError, register_error_handlers
+from app.receipt_ocr import ReceiptExtractor, build_receipt_router
 from app.habits import HabitSuggestionResponse
 from app.reports import build_spending_report
 from app.orchestrator import AssistantOrchestrator, InsightProviderProtocol
@@ -398,6 +399,8 @@ def create_app(
     voice_parser: VoiceParserProtocol | None = None,
     voice_quota_tracker: VoiceQuotaTracker | None = None,
     voice_storage_hook: VoiceStorageHook | None = None,
+    *,
+    receipt_extractor: ReceiptExtractor | None = None,
 ) -> FastAPI:
     resolved_config = auth_config or load_auth_config()
     get_current_identity = make_current_identity_dependency(
@@ -501,10 +504,13 @@ def create_app(
         orchestrator=active_orchestrator,
         voice_service=active_voice_service,
     )
+    receipt_router = build_receipt_router(get_current_identity, receipt_extractor)
     application.include_router(auth_router, prefix="/api/v1", tags=["auth"])
     application.include_router(auth_router, prefix="/v1", tags=["auth"])
     application.include_router(api_v1_router, prefix="/api/v1", tags=["API v1"])
     application.include_router(api_v1_router, prefix="/v1", tags=["v1"])
+    application.include_router(receipt_router, prefix="/api/v1", tags=["capture"])
+    application.include_router(receipt_router, prefix="/v1", tags=["capture"])
 
     application.add_api_route(
         "/v1/captures/voice",

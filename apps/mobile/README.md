@@ -8,9 +8,7 @@ budget application or a pixel-perfect implementation of its exported designs.
 ## What works
 
 - Two tabs: **Thống kê** and **Tiết kiệm**.
-- Shared plus button and dismissible capture chooser. Manual entry and Voice
-  Capture are wired up; the receipt/OCR option stays disabled and labeled
-  **Chưa triển khai**.
+- Shared plus button and dismissible capture chooser with manual entry, receipt OCR, and Voice Capture.
 - On-demand API connection check on Thống kê (`ApiHealthCheck`), deep headless
   runtime (`src/runtime/carentaRuntime.ts`) with private epoch-scoped
   read-only Offline Fallback cache, unified HTTP transport and contracts
@@ -19,6 +17,23 @@ budget application or a pixel-perfect implementation of its exported designs.
   (`src/auth/`), optional Supabase sign-in gate (`SignInGate`), and Local Dev
   Mode when Supabase public env vars are unset.
 - Initial teal/coral colors, native system font, safe areas and scrollable content.
+
+## Receipt OCR (issue #48)
+
+In Expo Go, open **+ → Quét hóa đơn**, then open the camera or pick one JPEG or
+PNG. Check the preview and tap **Đọc ảnh bằng AI** to send the image to Gemini
+via the CARENTA API. If the original exceeds 5 MB, the app makes a temporary
+JPEG and caps its longest edge at 2400 pixels before uploading. The upload still
+has a 5 MB limit. Check the amount, category and date in the
+returned draft. The results screen only displays the draft, and the common
+confirmation flow is tracked in #50.
+
+Issue #48 also covers a transfer screenshot that the student selects manually.
+The implementation plan lists transfer screenshots as deferred, so the team
+should confirm that scope before counting it in the release.
+
+Set `GEMINI_API_KEY` in the [backend environment](../../services/carenta-api/README.md#receipt-ocr-issue-48).
+The mobile app uses `EXPO_PUBLIC_API_URL` and the existing authentication setup.
 
 Receipt/OCR capture, database queries, and
 notifications remain tracked in sibling issues. No server-side secrets belong in
@@ -181,7 +196,7 @@ The app registers the `carenta://` scheme and three entry points:
 
 | Link | Opens |
 |---|---|
-| `carenta://capture/ocr` | receipt scan entry |
+| `carenta://capture/ocr` | receipt camera and photo picker |
 | `carenta://capture/voice` | voice capture entry |
 | `carenta://capture/manual` | manual entry |
 
@@ -189,10 +204,8 @@ Only these three kinds are accepted (`src/capture/routes.ts`). Any other kind
 (`carenta://capture/anything`) or unmatched route (`app/+not-found.tsx`)
 redirects to the home tab; a link or query string can never choose another screen.
 `carenta://capture/manual` opens the root `ManualEntryModal` (from #45), and
-`carenta://capture/voice` opens the root Voice Capture recorder (from #49). The
-`ocr` route remains an **entry point only** (`Chưa triển khai`, scanning nothing)
-until the OCR screen lands; to connect it, replace the body of
-`app/capture/ocr.tsx`.
+`carenta://capture/voice` opens the root Voice Capture recorder (from #49).
+`carenta://capture/ocr` opens the receipt camera and photo picker (#48).
 
 **Android shortcuts & external voice hooks.** `plugins/withCaptureShortcuts.js`
 adds three static launcher shortcuts (long-press the app icon) plus an
@@ -217,7 +230,7 @@ unverified on device until tested in an installed development build.
 ### Test the deep links
 
 Automated: `npm test` (route allowlist, `manual` deep-link to `ManualEntryModal`
-flow and timed save check, `ocr` placeholder rendering, `voice` recorder route,
+flow and timed save check, receipt camera and voice recorder routes,
 redirect of unknown kinds/paths, App Actions XML/array generation, and manifest edits).
 
 On a device or emulator with a development build installed:
