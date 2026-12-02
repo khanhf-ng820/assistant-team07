@@ -14,6 +14,7 @@ const config: ExpoConfig = {
     'expo-router',
     'expo-secure-store',
     './plugins/withCaptureShortcuts',
+    'expo-notifications',
     [
       'expo-audio',
       {

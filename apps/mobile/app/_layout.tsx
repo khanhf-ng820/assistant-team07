@@ -8,9 +8,12 @@ import { Toast } from '../src/components/Toast';
 import { AiConfirmationModal } from '../src/components/ai-confirmation/AiConfirmationModal';
 import { DayTransactionsSheet } from '../src/components/calendar/DayTransactionsSheet';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
+import { BudgetRecoveryModal } from '../src/components/notifications/BudgetRecoveryModal';
+import { NotificationSettingsModal } from '../src/components/notifications/NotificationSettingsModal';
 import { VoiceCaptureModal } from '../src/components/voice/VoiceCaptureModal';
 import { SignInGate } from '../src/components/SignInGate';
 import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
+import { NotificationProvider } from '../src/context/NotificationContext';
 import { VoiceCaptureProvider } from '../src/context/VoiceCaptureContext';
 import { colors, type } from '../src/theme';
 
@@ -50,11 +53,15 @@ function AuthGate() {
   }
   return (
     <LedgerProvider>
-      <VoiceCaptureProvider>
-        <Slot />
-        <RootOverlays />
-        <VoiceCaptureModal />
-      </VoiceCaptureProvider>
+      <NotificationProvider>
+        <VoiceCaptureProvider>
+          <Slot />
+          <RootOverlays />
+          <BudgetRecoveryModal />
+          <NotificationSettingsModal />
+          <VoiceCaptureModal />
+        </VoiceCaptureProvider>
+      </NotificationProvider>
     </LedgerProvider>
   );
 }
