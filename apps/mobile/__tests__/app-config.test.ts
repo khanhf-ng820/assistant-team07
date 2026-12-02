@@ -2,7 +2,7 @@
 
 import { getConfig } from 'expo/config';
 
-it('enables iOS development, exports without disabling Android, and configures notification plugin', () => {
+it('enables iOS development, Android export, and required capture and notification plugins', () => {
   const { exp } = getConfig(process.cwd(), { isPublicConfig: true });
 
   expect(exp.platforms).toEqual(expect.arrayContaining(['android', 'ios']));
@@ -15,6 +15,9 @@ it('enables iOS development, exports without disabling Android, and configures n
       'expo-router',
       'expo-secure-store',
       './plugins/withCaptureShortcuts',
+      'expo-camera',
+      'expo-image-picker',
+      'expo-audio',
       'expo-notifications',
     ])
   );

@@ -13,13 +13,21 @@ const config: ExpoConfig = {
   plugins: [
     'expo-router',
     'expo-secure-store',
+    ['expo-camera', {
+      cameraPermission: 'CARENTA cần dùng camera để chụp hóa đơn.',
+      recordAudioAndroid: false,
+      barcodeScannerEnabled: false,
+    }],
+    ['expo-image-picker', {
+      photosPermission: 'CARENTA cần chọn ảnh hóa đơn hoặc ảnh chuyển khoản bạn cho phép.',
+      microphonePermission: false,
+    }],
     './plugins/withCaptureShortcuts',
     'expo-notifications',
     [
       'expo-audio',
       {
-        microphonePermission:
-          'CARENTA cần quyền truy cập micro để ghi âm khoản chi bằng giọng nói.',
+        microphonePermission: 'CARENTA cần quyền truy cập micro để ghi âm khoản chi tiêu.',
         recordAudioAndroid: true,
         enableBackgroundRecording: false,
       },

@@ -56,7 +56,7 @@ The requested `grill-me` wrapper refers to a separate `grilling` skill through a
 | UC07 — Receive guidance | See an overspending warning, a daily reminder, and a short explanation of verified spending patterns. | Messages use actual data and never silently create transactions. |
 | UC08 — Evaluate a purchase | Preview an unsaved expense in the manual/review editor and see its effect on the relevant day's allowance and remaining discretionary funds. | The preview is explicitly labeled “after this purchase”; it writes nothing until the user chooses Save/Confirm. |
 
-Keep OCR to one receipt total, and voice to one purchase per recording. Itemized splitting, transfer screenshots, real-time voice conversation, notification-reading from banking apps, Siri/Google Assistant integration, remote push infrastructure, and habit-prediction models are deferred. A bank-like visual style does not imply a banking integration.
+Keep OCR to one payable receipt total or one completed outgoing VND transfer from a screenshot the student selects manually, as requested in #48. Keep voice to one purchase per recording. Itemized splitting, real-time voice conversation, notification-reading and account access from banking apps, Siri/Google Assistant integration, remote push infrastructure, and habit-prediction models are deferred. A bank-like visual style does not imply a banking integration.
 
 **4. Implement the exported states as reusable flows, with explicit corrections where the mockups conflict.** All page references in this section refer to `Figma.pdf`. Nineteen exported pages do not require nineteen independent screens: the first two are design documentation, and several later pages are variants or overlays of the same view.
 

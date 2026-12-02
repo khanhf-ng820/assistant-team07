@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import type { BudgetSummaryResponse, GoalResponse } from '../src/api/contracts';
 import { AuthProvider } from '../src/auth/AuthContext';
 import { FinancialOnboardingScreen } from '../src/components/onboarding/FinancialOnboardingScreen';
@@ -15,13 +15,27 @@ function OnboardingHarness({
   today: string;
   onComplete: (profile: OnboardingProfile) => void;
 }) {
-  const { availableBalance, dailyBudgetLimit, onboardingProfile } = useLedger();
+  const { addConfirmedExpense, availableBalance, dailyBudgetLimit, onboardingProfile } = useLedger();
 
   return (
     <View>
       <Text testID="ledger-balance">{String(availableBalance)}</Text>
       <Text testID="ledger-daily-limit">{String(dailyBudgetLimit)}</Text>
       <Text testID="ledger-goal-title">{onboardingProfile?.goal.title ?? 'none'}</Text>
+      <Pressable
+        testID="record-confirmed-expense"
+        onPress={() => addConfirmedExpense({
+          id: 'confirmed-expense',
+          amount: 25_000,
+          kind: 'expense',
+          category: 'food',
+          date: today,
+          idempotency_key: 'confirmed-expense',
+          created_at: `${today}T08:00:00Z`,
+        })}
+      >
+        <Text>Ghi nhận khoản chi thử</Text>
+      </Pressable>
       <FinancialOnboardingScreen today={today} onComplete={onComplete} />
     </View>
   );
@@ -119,6 +133,9 @@ describe('FinancialOnboardingScreen Flow (Slice 4 #54)', () => {
     });
     expect(screen.getByTestId('ledger-balance')).toHaveTextContent('4500000');
     expect(screen.getByTestId('ledger-goal-title')).toHaveTextContent('Laptop học tập');
+    await fireEvent.press(screen.getByTestId('record-confirmed-expense'));
+    await fireEvent.press(screen.getByTestId('record-confirmed-expense'));
+    expect(screen.getByTestId('ledger-balance')).toHaveTextContent('4475000');
   });
 
   it('surfaces explicit shortfall banner and preserves 0 VND daily allowance when finished', async () => {
