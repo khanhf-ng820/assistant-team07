@@ -7,6 +7,7 @@ from io import BytesIO
 import httpx
 import pytest
 from PIL import Image, PngImagePlugin
+from pydantic import SecretStr
 
 import app.receipt_ocr as ocr
 from app.auth import AuthConfig
@@ -14,6 +15,7 @@ from app.errors import ApiHttpError
 from app.main import create_app
 from app.receipt_ocr import MAX_REQUEST_BYTES, GeminiReceiptExtractor, ReceiptOcrDraft
 from app.repository import InMemoryRepository
+from app.settings import SupabaseSettings
 
 
 def draft_fields(document_type="receipt"):
@@ -52,6 +54,30 @@ def request(application, method, path, **kwargs):
             return await client.request(method, path, **kwargs)
 
     return asyncio.run(send())
+
+
+@pytest.mark.parametrize(("status", "payload", "expected"), [
+    (200, 3, 3), (200, 0, 429), (200, True, 503), (503, None, 503),
+])
+def test_shared_quota_validates_the_reservation_response(status, payload, expected):
+    owner = "00000000-0000-4000-8000-000000000003"
+
+    async def rpc(call):
+        assert call.method == "POST"
+        assert call.url.path == "/rest/v1/rpc/reserve_receipt_ocr_attempt"
+        assert json.loads(call.content) == {"p_owner_id": owner}
+        return httpx.Response(status, json=payload)
+
+    quota = ocr.SupabaseOcrQuota(
+        SupabaseSettings("https://db.example.test", SecretStr("test-anon"), SecretStr("test-service")),
+        transport=httpx.MockTransport(rpc),
+    )
+    if expected < 400:
+        assert asyncio.run(quota.reserve(owner)) == expected
+        return
+    with pytest.raises(ApiHttpError) as error:
+        asyncio.run(quota.reserve(owner))
+    assert error.value.status_code == expected
 
 
 @pytest.mark.parametrize(("image_format", "document_type", "path"), [

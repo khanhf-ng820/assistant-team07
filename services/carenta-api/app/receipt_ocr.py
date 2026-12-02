@@ -23,6 +23,7 @@ from starlette.requests import ClientDisconnect
 from app.auth import AuthIdentity
 from app.errors import ApiHttpError
 from app.repository import get_current_date
+from app.settings import SupabaseSettings, load_supabase_settings
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_BASE64_CHARS = 4 * ((MAX_IMAGE_BYTES + 2) // 3)
@@ -86,6 +87,10 @@ class ReceiptOcrDraft(BaseModel):
 ReceiptExtractor = Callable[[bytes], Awaitable[ReceiptOcrDraft]]
 
 
+def _quota_exhausted() -> ApiHttpError:
+    return ApiHttpError(429, "OCR_RATE_LIMITED", "The daily image extraction limit has been reached.")
+
+
 class DailyOcrQuota:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -102,10 +107,35 @@ class DailyOcrQuota:
                 self._by_owner.clear()
             user_count = self._by_owner.get(owner_id, 0)
             if user_count >= OCR_DAILY_USER_LIMIT or self._requested >= OCR_DAILY_SERVICE_LIMIT:
-                raise ApiHttpError(429, "OCR_RATE_LIMITED", "The daily image extraction limit has been reached.")
+                raise _quota_exhausted()
             self._by_owner[owner_id] = user_count + 1
             self._requested += 1
             return self._requested
+
+
+class SupabaseOcrQuota:
+    def __init__(self, settings: SupabaseSettings, transport: httpx.AsyncBaseTransport | None = None):
+        self._settings = settings
+        self._transport = transport
+
+    async def reserve(self, owner_id: str) -> int:
+        key = self._settings.service_role_key.get_secret_value()
+        try:
+            async with httpx.AsyncClient(transport=self._transport, timeout=3.0) as client:
+                response = await client.post(
+                    f"{self._settings.url.rstrip('/')}/rest/v1/rpc/reserve_receipt_ocr_attempt",
+                    headers={"apikey": key, "Authorization": f"Bearer {key}"},
+                    json={"p_owner_id": owner_id},
+                )
+                response.raise_for_status()
+                attempt = response.json()
+        except (httpx.HTTPError, ValueError):
+            raise ApiHttpError(503, "OCR_UNAVAILABLE", "Receipt extraction is temporarily unavailable.") from None
+        if type(attempt) is not int or not 0 <= attempt <= OCR_DAILY_SERVICE_LIMIT:
+            raise ApiHttpError(503, "OCR_UNAVAILABLE", "Receipt extraction is temporarily unavailable.")
+        if attempt == 0:
+            raise _quota_exhausted()
+        return attempt
 
 
 def _image_error() -> ApiHttpError:
@@ -247,6 +277,8 @@ def build_receipt_router(
         os.getenv("GEMINI_RECEIPT_MODEL", "").strip() or DEFAULT_MODEL,
     )
     quota = DailyOcrQuota()
+    settings = load_supabase_settings() if os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip() else None
+    shared_quota = SupabaseOcrQuota(settings) if settings is not None else None
     router = APIRouter()
     request_schema = {
         "requestBody": {
@@ -264,7 +296,7 @@ def build_receipt_router(
     ) -> ReceiptOcrDraft:
         upload = await _read_upload(request)
         jpeg = await run_in_threadpool(prepare_receipt_image, upload.image_base64)
-        daily_attempt = quota.reserve(identity.user_id)
+        daily_attempt = await shared_quota.reserve(identity.user_id) if shared_quota else quota.reserve(identity.user_id)
         outcome = "cancelled"
         try:
             draft = await extract(jpeg)

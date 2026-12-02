@@ -72,14 +72,21 @@ contains a draft with integer VND amount, description, category, date or
 timestamp, and extraction estimates. Fields without clear evidence are `null`.
 The OCR request does not create a ledger transaction or store the image.
 Valid uploads reserve one extraction attempt before calling Gemini. An account
-gets 10 attempts per Vietnam calendar day, with a ceiling of 100 attempts per
-API process across all accounts and route aliases. Local Dev Mode shares an
-account quota. Limits return `429 OCR_RATE_LIMITED` and reset at midnight
-Vietnam time. Counters are held in memory and also reset on process restart.
-Run a single API process for the current quota. The `uvicorn.error.ocr_usage`
+gets 10 attempts per Vietnam calendar day, with a ceiling of 100 across all
+accounts and route aliases. Limits return `429 OCR_RATE_LIMITED`.
+
+For shared hosting, apply `20261202000000_receipt_ocr_usage.sql` and configure
+`SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` in the
+backend. The service-only RPC reserves both counters atomically and stores
+daily totals across workers and restarts. A failed reservation service returns
+`503` before contacting Gemini. It records no receipt content or extracted text.
+Without the service-role key, use a single API process for local testing. That
+fallback keeps counters in memory and resets them on restart.
+
+The `uvicorn.error.ocr_usage`
 logger records the daily attempt number, processed image size, and outcome for
 each extraction attempt. Logs omit account IDs, images, and extracted text.
-A shared quota and provider billing totals are needed for a multi-worker deployment.
+Use provider billing to verify actual costs.
 
 ## Financial input validation (issue #56, MU01)
 
