@@ -164,7 +164,7 @@ function HabitCard({ owner }: { owner: string }) {
               accessibilityState={{ disabled: busy }}
               disabled={busy}
               onPress={() => openManualEntry({
-                amount: suggestion.amount,
+                amount: String(suggestion.amount),
                 categoryId: categoryId ?? 'other',
                 date: suggestion.date,
                 note: suggestion.note,

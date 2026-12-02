@@ -9,11 +9,11 @@ import {
   INITIAL_TRANSACTIONS,
 } from '../fixtures/initialLedger';
 import {
+  CATEGORIES,
+  CategoryId,
   DailyExpenseSummary,
   MonthlyBudgetSummary,
   Transaction,
-  CATEGORIES,
-  CategoryId,
 } from '../types/transaction';
 
 const fixtureExpenses = INITIAL_TRANSACTIONS.reduce((sum, tx) => sum + tx.amount, 0);
@@ -37,17 +37,23 @@ interface LedgerDataContextType {
   remainingTodayBudget: number;
 }
 
+export interface ManualEntryPrefill {
+  amount: string;
+  categoryId: CategoryId;
+  note: string;
+  date: string;
+}
+
 interface LedgerUIContextType {
   isDaySheetOpen: boolean;
   openDaySheet: (date?: string) => void;
   closeDaySheet: () => void;
   isManualEntryOpen: boolean;
-  manualEntryDraft: ManualEntryDraft | null;
-  openManualEntry: (draft?: ManualEntryDraft) => void;
+  openManualEntry: (prefill?: ManualEntryPrefill) => void;
   closeManualEntry: () => void;
+  manualEntryPrefill: ManualEntryPrefill | null;
+  setManualEntryPrefill: (value: ManualEntryPrefill | null) => void;
 }
-
-type ManualEntryDraft = Pick<Transaction, 'amount' | 'categoryId' | 'note' | 'date'>;
 
 export type LedgerContextType = LedgerDataContextType & LedgerUIContextType;
 
@@ -62,7 +68,6 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const [transactions, setTransactions] = useState<Transaction[]>(INITIAL_TRANSACTIONS);
   const [isDaySheetOpen, setIsDaySheetOpen] = useState<boolean>(false);
   const [isManualEntryOpen, setIsManualEntryOpen] = useState<boolean>(false);
-  const [manualEntryDraft, setManualEntryDraft] = useState<ManualEntryDraft | null>(null);
 
   const toggleBalanceVisibility = useCallback(() => {
     setIsBalanceVisible((prev) => !prev);
@@ -79,14 +84,16 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     setIsDaySheetOpen(false);
   }, []);
 
-  const openManualEntry = useCallback((draft?: ManualEntryDraft) => {
-    setManualEntryDraft(draft ?? null);
+  const [manualEntryPrefill, setManualEntryPrefill] = useState<ManualEntryPrefill | null>(null);
+
+  const openManualEntry = useCallback((prefill?: ManualEntryPrefill) => {
+    setManualEntryPrefill(prefill ?? null);
     setIsManualEntryOpen(true);
   }, []);
 
   const closeManualEntry = useCallback(() => {
+    setManualEntryPrefill(null);
     setIsManualEntryOpen(false);
-    setManualEntryDraft(null);
   }, []);
 
   const setActiveYearMonth = useCallback((year: number, month: number) => {
@@ -198,18 +205,20 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       openDaySheet,
       closeDaySheet,
       isManualEntryOpen,
-      manualEntryDraft,
       openManualEntry,
       closeManualEntry,
+      manualEntryPrefill,
+      setManualEntryPrefill,
     };
   }, [
     isDaySheetOpen,
     openDaySheet,
     closeDaySheet,
     isManualEntryOpen,
-    manualEntryDraft,
     openManualEntry,
     closeManualEntry,
+    manualEntryPrefill,
+    setManualEntryPrefill,
   ]);
 
   return (
@@ -226,4 +235,10 @@ export function useLedger(): LedgerContextType {
     throw new Error('useLedger must be used within a LedgerProvider');
   }
   return useMemo(() => ({ ...data, ...ui }), [data, ui]);
+}
+
+export function useOptionalLedger(): LedgerContextType | null {
+  const data = useContext(LedgerDataContext);
+  const ui = useContext(LedgerUIContext);
+  return useMemo(() => (data && ui ? { ...data, ...ui } : null), [data, ui]);
 }

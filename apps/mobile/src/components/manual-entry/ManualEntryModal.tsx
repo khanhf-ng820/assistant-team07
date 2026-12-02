@@ -39,14 +39,17 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
     closeManualEntry,
     addTransaction,
     addConfirmedExpense,
-    manualEntryDraft,
     selectedDate,
     dailyBudgetLimit,
     getSummaryForDate,
+    manualEntryPrefill,
   } = useLedger();
 
-  const isModalVisible = visible !== undefined ? visible : isManualEntryOpen;
-  const handleClose = onClose || closeManualEntry;
+  const isModalVisible = visible ?? (isManualEntryOpen || manualEntryPrefill !== null);
+  const handleClose = () => {
+    closeManualEntry();
+    onClose?.();
+  };
   const defaultDate = isApiConfigured ? todayInVietnam() : selectedDate || '2024-07-10';
 
   // The local fixture preserves Figma's prefilled example.
@@ -64,25 +67,25 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
 
   useEffect(() => {
     if (isModalVisible) {
-      setEntryDate(manualEntryDraft?.date ?? defaultDate);
+      setEntryDate(manualEntryPrefill?.date ?? defaultDate);
       setValidationError(null);
       setLargeConfirmation(null);
     }
-  }, [isModalVisible, defaultDate, manualEntryDraft]);
+  }, [isModalVisible, defaultDate, manualEntryPrefill]);
 
   useEffect(() => {
-    if (manualEntryDraft) {
+    if (manualEntryPrefill) {
       editingSuggestion.current = true;
-      setAmountStr(String(manualEntryDraft.amount));
-      setSelectedCategoryId(manualEntryDraft.categoryId);
-      setNote(manualEntryDraft.note);
+      setAmountStr(manualEntryPrefill.amount);
+      setSelectedCategoryId(manualEntryPrefill.categoryId);
+      setNote(manualEntryPrefill.note);
     } else if (editingSuggestion.current) {
       editingSuggestion.current = false;
       setAmountStr('0');
       setSelectedCategoryId('food');
       setNote('');
     }
-  }, [manualEntryDraft]);
+  }, [manualEntryPrefill]);
 
   const selectedCategory: Category = CATEGORIES[selectedCategoryId] || CATEGORIES.food;
   const numericAmount = parseInt(amountStr || '0', 10);

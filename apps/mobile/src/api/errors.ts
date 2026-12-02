@@ -14,11 +14,26 @@ export type ApiErrorCode =
   | 'BAD_REQUEST'
   | 'CONFLICT'
   | 'HABIT_STALE'
+  | 'PAYLOAD_TOO_LARGE'
   | 'VALIDATION_ERROR'
   | 'RATE_LIMITED'
+  | 'TRIGGER_NOT_FOUND'
+  | 'SCHEDULER_SECRET_UNCONFIGURED'
+  | 'SCHEDULER_FORBIDDEN'
+  | 'GATEWAY_TIMEOUT'
   | 'INTERNAL_ERROR'
   | 'SERVER_ERROR'
   | 'HTTP_ERROR'
+  | 'VOICE_AUDIO_TOO_LARGE'
+  | 'VOICE_UNSUPPORTED_MEDIA_TYPE'
+  | 'VOICE_INVALID_AUDIO'
+  | 'VOICE_DURATION_EXCEEDED'
+  | 'VOICE_RATE_LIMITED'
+  | 'VOICE_DAILY_QUOTA_EXCEEDED'
+  | 'VOICE_PARSER_UNAVAILABLE'
+  | 'VOICE_PROVIDER_UNAVAILABLE'
+  | 'VOICE_PROVIDER_ERROR'
+  | 'VOICE_TIMEOUT'
   | 'STORAGE_READ_FAILED'
   | 'STORAGE_WRITE_FAILED'
   | 'STORAGE_CLEAR_FAILED'
@@ -80,10 +95,30 @@ const VIETNAMESE_CODE_MESSAGES: Record<string, string> = {
   BAD_REQUEST: 'Yêu cầu không hợp lệ.',
   CONFLICT: 'Dữ liệu xung đột với trạng thái hiện tại.',
   HABIT_STALE: 'Gợi ý này đã hết hạn hoặc khoản chi đã được ghi.',
+  PAYLOAD_TOO_LARGE: 'Tệp âm thanh vượt quá giới hạn 2 MB.',
   VALIDATION_ERROR: 'Dữ liệu nhập chưa hợp lệ, vui lòng kiểm tra lại.',
   RATE_LIMITED: 'Bạn thao tác quá nhanh, vui lòng thử lại sau ít phút.',
+  TRIGGER_NOT_FOUND: 'Không tìm thấy gợi ý hoặc cảnh báo này.',
+  SCHEDULER_SECRET_UNCONFIGURED: 'Bộ lập lịch hệ thống chưa được cấu hình.',
+  SCHEDULER_FORBIDDEN: 'Bạn không có quyền kích hoạt tác vụ hệ thống.',
+  GATEWAY_TIMEOUT: 'Xử lý yêu cầu quá thời gian, vui lòng thử lại.',
   INTERNAL_ERROR: 'Máy chủ đang gặp sự cố, vui lòng thử lại sau.',
   SERVER_ERROR: 'Máy chủ đang bận, vui lòng thử lại sau.',
+  VOICE_AUDIO_TOO_LARGE: 'Đoạn ghi âm vượt quá giới hạn 2 MB, vui lòng ghi ngắn hơn.',
+  VOICE_UNSUPPORTED_MEDIA_TYPE: 'Định dạng âm thanh không được hỗ trợ.',
+  VOICE_INVALID_AUDIO: 'Tệp ghi âm không hợp lệ hoặc bị hỏng, vui lòng thử lại.',
+  VOICE_DURATION_EXCEEDED: 'Đoạn ghi âm vượt quá giới hạn 30 giây.',
+  VOICE_RATE_LIMITED:
+    'Vui lòng thử lại sau ít phút hoặc nhập tay.',
+  VOICE_PARSER_UNAVAILABLE:
+    'Dịch vụ nhận diện giọng nói tạm thời chưa sẵn sàng, vui lòng thử lại hoặc nhập tay.',
+  VOICE_PROVIDER_UNAVAILABLE:
+    'Dịch vụ nhận diện giọng nói tạm thời gián đoạn, vui lòng thử lại hoặc nhập tay.',
+  VOICE_PROVIDER_ERROR:
+    'Dịch vụ nhận diện giọng nói gặp sự cố, vui lòng thử lại hoặc nhập tay.',
+  VOICE_TIMEOUT: 'Xử lý giọng nói quá thời gian, vui lòng thử lại.',
+  VOICE_DAILY_QUOTA_EXCEEDED:
+    'Bạn đã đạt giới hạn ghi âm hàng ngày. Vui lòng thử lại vào ngày mai hoặc nhập tay.',
   STORAGE_READ_FAILED: 'Không thể đọc phiên đăng nhập từ bộ nhớ bảo mật. Vui lòng thử lại.',
   STORAGE_WRITE_FAILED: 'Không thể lưu phiên đăng nhập vào bộ nhớ bảo mật. Vui lòng thử lại.',
   STORAGE_CLEAR_FAILED: 'Không thể xóa phiên đăng nhập khỏi bộ nhớ bảo mật. Vui lòng thử đăng xuất lại.',
@@ -120,8 +155,10 @@ function defaultCodeForStatus(status: number): ApiErrorCode {
   if (status === 403) return 'FORBIDDEN';
   if (status === 404) return 'NOT_FOUND';
   if (status === 409) return 'CONFLICT';
+  if (status === 413) return 'PAYLOAD_TOO_LARGE';
   if (status === 422) return 'VALIDATION_ERROR';
   if (status === 429) return 'RATE_LIMITED';
+  if (status === 504) return 'GATEWAY_TIMEOUT';
   if (status >= 500) return 'SERVER_ERROR';
   return 'HTTP_ERROR';
 }
