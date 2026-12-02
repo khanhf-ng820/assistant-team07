@@ -147,4 +147,3 @@ class SpendingReportResponse(BaseModel):
     categories: list[CategoryBreakdownItem]
     coaching_nudges: list[CoachingNudgeItem]
     engine: str = "deterministic_zero_llm_math"
-
