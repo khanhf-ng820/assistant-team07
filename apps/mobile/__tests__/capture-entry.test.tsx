@@ -42,13 +42,17 @@ const routes = {
   '+not-found': NotFoundRoute,
 };
 
-it('opens the OCR capture entry placeholder directly from its deep-link path', async () => {
+jest.mock('expo-camera', () => ({
+  useCameraPermissions: () => [null, jest.fn()],
+}));
+
+it('opens the receipt camera and gallery entry directly from the OCR deep link', async () => {
   await renderRouter(routes, { initialUrl: capturePath('ocr') });
 
   expect(screen).toHavePathname(capturePath('ocr'));
   expect(screen.getByRole('header', { name: 'Quét hóa đơn' })).toBeVisible();
-  expect(screen.getByTestId('capture-entry-ocr')).toBeVisible();
-  expect(screen.getByText('Chưa triển khai')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Mở camera' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Chọn ảnh từ thư viện' })).toBeVisible();
 });
 
 it('opens the shared Voice Capture recorder from its deep-link path', async () => {
@@ -59,9 +63,9 @@ it('opens the shared Voice Capture recorder from its deep-link path', async () =
   expect(screen.getByRole('button', { name: 'Dừng ghi âm' })).toBeVisible();
 });
 
-it('returns home from the OCR capture entry placeholder', async () => {
+it('returns home after leaving the OCR capture entry', async () => {
   await renderRouter(routes, { initialUrl: '/capture/ocr' });
-  await fireEvent.press(screen.getByRole('button', { name: 'Về trang chủ' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Quay lại' }));
 
   expect(screen).toHavePathname('/');
   expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();

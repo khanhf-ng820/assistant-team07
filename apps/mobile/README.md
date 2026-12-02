@@ -8,9 +8,7 @@ budget application or a pixel-perfect implementation of its exported designs.
 ## What works
 
 - Two tabs: **Thống kê** and **Tiết kiệm**.
-- Shared plus button and dismissible capture chooser. Manual entry and Voice
-  Capture are wired up; the receipt/OCR option stays disabled and labeled
-  **Chưa triển khai**.
+- Shared plus button and dismissible capture chooser with manual entry, receipt OCR, and Voice Capture.
 - On-demand API connection check on Thống kê (`ApiHealthCheck`), deep headless
   runtime (`src/runtime/carentaRuntime.ts`) with private epoch-scoped
   read-only Offline Fallback cache, unified HTTP transport and contracts
@@ -19,6 +17,23 @@ budget application or a pixel-perfect implementation of its exported designs.
   (`src/auth/`), optional Supabase sign-in gate (`SignInGate`), and Local Dev
   Mode when Supabase public env vars are unset.
 - Initial teal/coral colors, native system font, safe areas and scrollable content.
+
+## Receipt OCR (issue #48)
+
+In Expo Go, open **+ → Quét hóa đơn**, then open the camera or pick one JPEG or
+PNG. Check the preview and tap **Đọc ảnh bằng AI** to send the image to Gemini
+via the CARENTA API. If the original exceeds 5 MB, the app makes a temporary
+JPEG and caps its longest edge at 2400 pixels before uploading. The upload still
+has a 5 MB limit. Check the amount, category and date in the
+returned draft. The results screen only displays the draft, and the common
+confirmation flow is tracked in #50.
+
+Issue #48 also covers a transfer screenshot that the student selects manually.
+The implementation plan lists transfer screenshots as deferred, so the team
+should confirm that scope before counting it in the release.
+
+Set `GEMINI_API_KEY` in the [backend environment](../../services/carenta-api/README.md#receipt-ocr-issue-48).
+The mobile app uses `EXPO_PUBLIC_API_URL` and the existing authentication setup.
 
 Receipt/OCR capture, database queries, and
 notifications remain tracked in sibling issues. No server-side secrets belong in
@@ -71,6 +86,19 @@ Expo's tunnel option tunnels Metro, **not** your local API.
 database secrets, tokens, or passwords there. Local HTTP is only for this health
 check on a trusted network; future deployment must use HTTPS. Browser/Web support
 and standalone APK/IPA/native-build configuration are deliberately deferred.
+
+## Test recurring expense suggestions in Expo Go
+
+1. Connect the phone and laptop to the same Wi-Fi and open the app from the Expo QR code.
+2. Use a test account with the API configured. Record the same expense amount, category, and specific note on at least five of the last seven days, including yesterday or the day before. Use the date arrows in manual entry to record synthetic history during testing.
+3. Open **Thống kê**. The suggestion card displays the amount, note, category, date, and number of matching days. Tap **Duyệt 1 chạm** to save it, **Chỉnh sửa** to open a prefilled manual entry, or **Bỏ qua** to dismiss it and pause that habit for seven days.
+4. To test system delivery, turn on **Nhắc gợi ý thói quen** with today's suggestion visible and grant notification permission. The app schedules a generic local reminder for approximately 18:00 Vietnam time, or shortly after setup if it is already past 18:00. Tap the reminder to return to **Thống kê**. Android may delay delivery to conserve power.
+
+Leave the draft pending to test the reminder before approving or dismissing. The app schedules reminders from a live draft it has loaded. Confirming, dismissing or turning off reminders cancels the pending OS notification. Notification delivery and tap behavior require a physical device check.
+
+The device keeps one pending CARENTA habit reminder for the current account. A tap opens **Thống kê**, where the student can review or edit the draft and use **Duyệt 1 chạm** to save. Opening the notification never writes an expense, in line with the implementation plan. If secure storage cannot read the reminder preference, the app shows a retry control before it allows a preference change.
+
+When a manual expense needs large-amount confirmation, review the amount and tap **Xác nhận lưu khoản chi lớn**. The second request keeps the original idempotency key.
 
 ## Run in the iOS Simulator on this Mac
 
@@ -168,7 +196,7 @@ The app registers the `carenta://` scheme and three entry points:
 
 | Link | Opens |
 |---|---|
-| `carenta://capture/ocr` | receipt scan entry |
+| `carenta://capture/ocr` | receipt camera and photo picker |
 | `carenta://capture/voice` | voice capture entry |
 | `carenta://capture/manual` | manual entry |
 
@@ -176,10 +204,8 @@ Only these three kinds are accepted (`src/capture/routes.ts`). Any other kind
 (`carenta://capture/anything`) or unmatched route (`app/+not-found.tsx`)
 redirects to the home tab; a link or query string can never choose another screen.
 `carenta://capture/manual` opens the root `ManualEntryModal` (from #45), and
-`carenta://capture/voice` opens the root Voice Capture recorder (from #49). The
-`ocr` route remains an **entry point only** (`Chưa triển khai`, scanning nothing)
-until the OCR screen lands; to connect it, replace the body of
-`app/capture/ocr.tsx`.
+`carenta://capture/voice` opens the root Voice Capture recorder (from #49).
+`carenta://capture/ocr` opens the receipt camera and photo picker (#48).
 
 **Android shortcuts & external voice hooks.** `plugins/withCaptureShortcuts.js`
 adds three static launcher shortcuts (long-press the app icon) plus an
@@ -204,7 +230,7 @@ unverified on device until tested in an installed development build.
 ### Test the deep links
 
 Automated: `npm test` (route allowlist, `manual` deep-link to `ManualEntryModal`
-flow and timed save check, `ocr` placeholder rendering, `voice` recorder route,
+flow and timed save check, receipt camera and voice recorder routes,
 redirect of unknown kinds/paths, App Actions XML/array generation, and manifest edits).
 
 On a device or emulator with a development build installed:

@@ -25,6 +25,7 @@ export interface CaptureChooserProps {
   onManualSelect?: () => void;
   onSelectManual?: () => void;
   onSelectOcr?: () => void;
+  onReceiptSelect?: () => void;
   onSelectVoice?: () => void;
   /**
    * Observer/telemetry callback fired when any capture method is tapped.
@@ -53,6 +54,7 @@ export function CaptureChooser({
   onManualSelect,
   onSelectManual,
   onSelectOcr,
+  onReceiptSelect,
   onSelectVoice,
   onSelectMethod,
 }: CaptureChooserProps) {
@@ -180,8 +182,9 @@ export function CaptureChooser({
         openManualFromLedger();
       }
     } else if (method === 'ocr') {
-      if (onSelectOcr) {
-        onSelectOcr();
+      const ocrCallback = onSelectOcr ?? onReceiptSelect;
+      if (ocrCallback) {
+        ocrCallback();
       } else if (startCaptureFromContext) {
         void startCaptureFromContext('ocr');
       }

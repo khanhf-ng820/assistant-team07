@@ -1,4 +1,6 @@
+import { clearLastNotificationResponse, useLastNotificationResponse } from 'expo-notifications';
 import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
+import { Text } from 'react-native';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
 import StatsScreen from '../app/(tabs)/index';
@@ -28,12 +30,19 @@ jest.mock('../src/voice/voiceRecorderAdapter', () => ({
   }),
 }));
 
+jest.mock('expo-notifications', () => ({
+  useLastNotificationResponse: jest.fn(() => null),
+  clearLastNotificationResponse: jest.fn(),
+  cancelScheduledNotificationAsync: jest.fn(async () => {}),
+}));
+
 const routes = {
   _layout: RootLayout,
   '(tabs)/_layout': TabsLayout,
   '(tabs)/index': StatsScreen,
   '(tabs)/savings': SavingsScreen,
   'calendar-detail': CalendarDetailScreen,
+  'capture/ocr': () => <Text>Receipt camera route</Text>,
   'capture/voice': VoiceCaptureRoute,
 };
 
@@ -61,6 +70,13 @@ it.each(['Thống kê', 'Tiết kiệm'])('opens and closes the same 3-option ch
     expect(screen.queryByText('Chọn cách ghi giao dịch')).toBeNull();
   });
   expect(screen.getByRole('tab', { name: tab })).toBeSelected();
+});
+
+it('opens the receipt camera route from the shared capture chooser', async () => {
+  await renderRouter(routes, { initialUrl: '/savings' });
+  await fireEvent.press(screen.getByRole('button', { name: 'Thêm giao dịch' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Quét hóa đơn' }));
+  expect(await screen.findByText('Receipt camera route')).toBeVisible();
 });
 
 it('opens ManualEntryModal when selecting Nhập thủ công from Tiết kiệm tab and locks plus button while busy', async () => {
@@ -105,4 +121,44 @@ it('navigates from StatsScreen to calendar-detail and returns', async () => {
 
   await fireEvent.press(screen.getByTestId('calendar-back-button'));
   expect(screen.getByTestId('greeting-header')).toBeVisible();
+});
+
+it('opens Stats when the user taps a habit reminder', async () => {
+  const previousUrl = process.env.EXPO_PUBLIC_API_URL;
+  process.env.EXPO_PUBLIC_API_URL = 'http://example.test';
+  const fetch = jest.spyOn(globalThis, 'fetch').mockResolvedValue({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    json: async () => ({ suggestion: null }),
+  } as unknown as Response);
+  jest.mocked(useLastNotificationResponse).mockReturnValue({
+    actionIdentifier: 'expo.modules.notifications.actions.DEFAULT',
+    notification: {
+      date: Date.now(),
+      request: {
+        identifier: 'reminder',
+        trigger: null,
+        content: {
+          title: 'CARENTA', body: 'Bạn có gợi ý thói quen mới.',
+          subtitle: null, categoryIdentifier: null, sound: null, threadIdentifier: null,
+          data: { kind: 'carenta-habit' },
+        },
+      },
+    },
+  });
+  try {
+    await renderRouter(routes, { initialUrl: '/savings' });
+    expect(await screen.findByTestId('greeting-header')).toBeVisible();
+    expect(clearLastNotificationResponse).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls.every(([, request]) => request?.method === 'GET')).toBe(true);
+  } finally {
+    if (previousUrl === undefined) {
+      delete process.env.EXPO_PUBLIC_API_URL;
+    } else {
+      process.env.EXPO_PUBLIC_API_URL = previousUrl;
+    }
+    fetch.mockRestore();
+    jest.mocked(useLastNotificationResponse).mockReturnValue(null);
+  }
 });
