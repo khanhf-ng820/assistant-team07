@@ -1,5 +1,7 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
+  Animated,
   Modal,
   Platform,
   Pressable,
@@ -9,24 +11,26 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLedger } from '../context/LedgerContext';
+import { CaptureMethod, useOptionalCapture } from '../context/CaptureContext';
+import { useOptionalLedger } from '../context/LedgerContext';
 import { useOptionalVoiceCapture } from '../context/VoiceCaptureContext';
-import { Button } from './Button';
 import { colors, radius, shadows, spacing, typography } from '../theme';
+import { Button } from './Button';
 
-export type CaptureMethodId = 'manual' | 'ocr' | 'voice';
+export type CaptureMethodId = CaptureMethod;
 
 export interface CaptureChooserProps {
   visible: boolean;
   onClose: () => void;
-  onSelectManual?: () => void;
   onManualSelect?: () => void;
+  onSelectManual?: () => void;
   onSelectOcr?: () => void;
   onReceiptSelect?: () => void;
   onSelectVoice?: () => void;
   /**
    * Observer/telemetry callback fired when any capture method is tapped.
-   * Runs alongside the active capture handler (`onSelectManual`, `onSelectVoice`, or context opener).
+   * Runs alongside the active method handler (`onSelectManual` / `onSelectOcr` / `onSelectVoice`
+   * or `CaptureContext.startCapture`).
    */
   onSelectMethod?: (method: CaptureMethodId) => void;
 }
@@ -47,99 +51,216 @@ const ACTION_OPTIONS: ActionOption[] = [
 export function CaptureChooser({
   visible,
   onClose,
-  onSelectManual,
   onManualSelect,
+  onSelectManual,
   onSelectOcr,
   onReceiptSelect,
   onSelectVoice,
   onSelectMethod,
 }: CaptureChooserProps) {
-  let openManualEntryFromContext: (() => void) | undefined;
-  try {
-    // Safe lookup when rendered inside LedgerProvider
-    const ledger = useLedger();
-    openManualEntryFromContext = ledger.openManualEntry;
-  } catch {
-    // Graceful fallback when rendered in isolated test environments
+  const capture = useOptionalCapture();
+  const ledger = useOptionalLedger();
+  const voiceCapture = useOptionalVoiceCapture();
+  const startCaptureFromContext = capture?.startCapture;
+  const openManualFromLedger = ledger?.openManualEntry;
+
+  const [rendered, setRendered] = useState(visible);
+  if (visible && !rendered) {
+    setRendered(true);
   }
 
-  const voiceCapture = useOptionalVoiceCapture();
-  const manualHandler = onSelectManual ?? onManualSelect ?? openManualEntryFromContext;
-  const voiceHandler = onSelectVoice ?? voiceCapture?.openVoiceCapture;
-  const hasManualSupport = Boolean(manualHandler || onSelectMethod);
-  const ocrHandler = onSelectOcr ?? onReceiptSelect;
-  const hasVoiceSupport = Boolean(voiceHandler || onSelectMethod);
-  const hasOcrSupport = Boolean(ocrHandler);
-  const hasAnySupport = hasManualSupport || hasVoiceSupport || hasOcrSupport;
+  const fadeAnim = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const slideAnim = useRef(new Animated.Value(visible ? 0 : 20)).current;
+  const reduceMotionRef = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let runningAnimation: Animated.CompositeAnimation | null = null;
+
+    if (visible) {
+      const startEntrance = async () => {
+        let reduceMotion = false;
+        try {
+          reduceMotion = await AccessibilityInfo.isReduceMotionEnabled();
+        } catch {
+          reduceMotion = false;
+        }
+        reduceMotionRef.current = reduceMotion;
+
+        if (cancelled) return;
+
+        if (reduceMotion) {
+          fadeAnim.setValue(1);
+          slideAnim.setValue(0);
+          return;
+        }
+
+        fadeAnim.setValue(0);
+        slideAnim.setValue(20);
+        runningAnimation = Animated.parallel([
+          Animated.timing(fadeAnim, {
+            toValue: 1,
+            duration: 180,
+            useNativeDriver: true,
+          }),
+          Animated.timing(slideAnim, {
+            toValue: 0,
+            duration: 200,
+            useNativeDriver: true,
+          }),
+        ]);
+        runningAnimation.start();
+      };
+
+      void startEntrance();
+
+      return () => {
+        cancelled = true;
+        runningAnimation?.stop();
+      };
+    }
+
+    if (!rendered) {
+      return;
+    }
+
+    const startExit = async () => {
+      let reduceMotion = reduceMotionRef.current;
+      try {
+        reduceMotion = await AccessibilityInfo.isReduceMotionEnabled();
+      } catch {
+        // Keep cached reduceMotion flag
+      }
+      reduceMotionRef.current = reduceMotion;
+
+      if (cancelled) return;
+
+      if (reduceMotion) {
+        fadeAnim.setValue(0);
+        slideAnim.setValue(20);
+        setRendered(false);
+        return;
+      }
+
+      runningAnimation = Animated.parallel([
+        Animated.timing(fadeAnim, {
+          toValue: 0,
+          duration: 150,
+          useNativeDriver: true,
+        }),
+        Animated.timing(slideAnim, {
+          toValue: 20,
+          duration: 150,
+          useNativeDriver: true,
+        }),
+      ]);
+      runningAnimation.start(({ finished }) => {
+        if (!cancelled && finished) {
+          setRendered(false);
+        }
+      });
+    };
+
+    void startExit();
+
+    return () => {
+      cancelled = true;
+      runningAnimation?.stop();
+    };
+  }, [fadeAnim, rendered, slideAnim, visible]);
+
+  const handleSelect = (method: CaptureMethodId) => {
+    onClose();
+
+    if (method === 'manual') {
+      const manualCallback = onSelectManual ?? onManualSelect;
+      if (manualCallback) {
+        manualCallback();
+      } else if (startCaptureFromContext) {
+        void startCaptureFromContext('manual');
+      } else if (openManualFromLedger) {
+        openManualFromLedger();
+      }
+    } else if (method === 'ocr') {
+      const ocrCallback = onSelectOcr ?? onReceiptSelect;
+      if (ocrCallback) {
+        ocrCallback();
+      } else if (startCaptureFromContext) {
+        void startCaptureFromContext('ocr');
+      }
+    } else {
+      if (onSelectVoice) {
+        onSelectVoice();
+      } else if (startCaptureFromContext) {
+        void startCaptureFromContext('voice');
+      } else {
+        voiceCapture?.openVoiceCapture();
+      }
+    }
+
+    // Always notify method selection observer if registered
+    onSelectMethod?.(method);
+  };
 
   return (
     <Modal
       testID="capture-modal"
-      visible={visible}
+      visible={rendered}
       transparent
-      animationType="fade"
+      animationType="none"
       onRequestClose={onClose}
     >
-      <SafeAreaView accessibilityViewIsModal style={styles.overlay}>
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
+      <Animated.View style={[styles.backdropContainer, { opacity: fadeAnim }]}>
+        <SafeAreaView
+          accessibilityViewIsModal
+          testID="capture-overlay"
+          style={styles.overlay}
         >
-          {/* Backdrop dismiss sits inside ScrollView content so touches outside the sheet are not intercepted */}
-          <Pressable
-            testID="capture-backdrop"
-            accessibilityRole="button"
-            accessibilityLabel="Đóng bằng cách nhấn ngoài"
-            style={StyleSheet.absoluteFill}
-            onPress={onClose}
-          />
-
-          <View
-            testID="capture-sheet"
-            onStartShouldSetResponder={() => true}
-            style={[styles.sheet, shadows.lg]}
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
           >
-            <View style={styles.header}>
-              <Text accessibilityRole="header" style={styles.heading}>
-                Chọn cách ghi giao dịch
-              </Text>
-              <Text style={styles.body}>
-                {hasAnySupport
-                  ? 'Chọn phương thức để ghi nhận khoản chi tiêu mới.'
-                  : 'Bản mẫu chưa hỗ trợ ghi giao dịch.'}
-              </Text>
-            </View>
+            {/* Backdrop dismiss sits inside ScrollView content so touches outside the sheet are not intercepted */}
+            <Pressable
+              testID="capture-backdrop"
+              accessibilityRole="button"
+              accessibilityLabel="Đóng lớp phủ"
+              style={StyleSheet.absoluteFill}
+              onPress={onClose}
+            />
 
-            <View style={styles.optionsList}>
-              {ACTION_OPTIONS.map(({ id, method, icon, description }) => {
-                const isEnabled =
-                  (id === 'manual' && hasManualSupport) ||
-                  (id === 'voice' && hasVoiceSupport) ||
-                  (id === 'ocr' && hasOcrSupport);
-                const label = isEnabled ? method : `${method} — Chưa triển khai`;
+            <Animated.View
+              testID="capture-sheet"
+              onStartShouldSetResponder={() => true}
+              style={[
+                styles.sheet,
+                shadows.lg,
+                { transform: [{ translateY: slideAnim }] },
+              ]}
+            >
+              <View style={styles.header}>
+                <Text accessibilityRole="header" style={styles.heading}>
+                  Chọn cách ghi giao dịch
+                </Text>
+                <Text style={styles.body}>
+                  Chọn phương thức để ghi nhận khoản chi tiêu mới.
+                </Text>
+              </View>
 
-                return (
+              <View style={styles.optionsList}>
+                {ACTION_OPTIONS.map(({ id, method, icon, description }) => (
                   <Pressable
                     key={id}
-                    testID={id === 'manual' ? 'capture-option-manual' : `capture-option-${id}`}
+                    testID={`capture-option-${id}`}
                     accessibilityRole="button"
-                    accessibilityLabel={label}
-                    accessibilityState={{ disabled: !isEnabled }}
-                    disabled={!isEnabled}
-                    style={[styles.option, isEnabled && styles.optionEnabled]}
-                    onPress={() => {
-                      if (!isEnabled) return;
-                      onClose();
-                      if (id === 'manual') {
-                        manualHandler?.();
-                      } else if (id === 'voice') {
-                        voiceHandler?.();
-                      } else if (id === 'ocr') {
-                        ocrHandler?.();
-                      }
-                      // Notify method selection observer if registered
-                      onSelectMethod?.(id);
-                    }}
+                    accessibilityLabel={method}
+                    accessibilityState={{ disabled: false }}
+                    style={({ pressed }) => [
+                      styles.option,
+                      styles.optionEnabled,
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() => handleSelect(id)}
                   >
                     <View style={styles.iconCircle}>
                       <Text style={styles.iconText}>{icon}</Text>
@@ -148,32 +269,31 @@ export function CaptureChooser({
                       <Text style={styles.methodTitle}>{method}</Text>
                       <Text style={styles.optionDescription}>{description}</Text>
                     </View>
-                    <View style={[styles.badge, isEnabled && styles.badgeEnabled]}>
-                      <Text style={[styles.badgeText, isEnabled && styles.badgeTextEnabled]}>
-                        {isEnabled ? 'Sẵn sàng' : 'Chưa triển khai'}
-                      </Text>
+                    <View style={[styles.badge, styles.badgeEnabled]}>
+                      <Text style={[styles.badgeText, styles.badgeTextEnabled]}>Sẵn sàng</Text>
                     </View>
                   </Pressable>
-                );
-              })}
-            </View>
+                ))}
+              </View>
 
-            <Button
-              title="Đóng"
-              variant="primary"
-              accessibilityLabel="Đóng lựa chọn"
-              onPress={onClose}
-              style={styles.closeButton}
-            />
-          </View>
-        </ScrollView>
-      </SafeAreaView>
+              <Button
+                testID="capture-close-button"
+                title="Đóng"
+                variant="primary"
+                accessibilityLabel="Đóng lựa chọn"
+                onPress={onClose}
+                style={styles.closeButton}
+              />
+            </Animated.View>
+          </ScrollView>
+        </SafeAreaView>
+      </Animated.View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {
+  backdropContainer: {
     flex: 1,
     backgroundColor: colors.overlay,
     // Platform web blur backdrop filter; native platforms use translucent dimmed scrim colors.overlay
@@ -183,6 +303,9 @@ const styles = StyleSheet.create({
         WebkitBackdropFilter: 'blur(16px)',
       },
     }),
+  },
+  overlay: {
+    flex: 1,
   },
   scrollContent: {
     flexGrow: 1,
@@ -219,10 +342,8 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderRadius: radius.lg,
     backgroundColor: colors.background,
-    opacity: 0.75,
   },
   optionEnabled: {
-    opacity: 1,
     borderColor: colors.primary,
     backgroundColor: colors.surface,
   },
@@ -272,6 +393,9 @@ const styles = StyleSheet.create({
   closeButton: {
     marginTop: spacing.xs,
     width: '100%',
+  },
+  pressed: {
+    opacity: 0.85,
   },
 });
 

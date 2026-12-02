@@ -1,5 +1,5 @@
 import { clearLastNotificationResponse, useLastNotificationResponse } from 'expo-notifications';
-import { fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import { Text } from 'react-native';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
@@ -7,6 +7,11 @@ import StatsScreen from '../app/(tabs)/index';
 import SavingsScreen from '../app/(tabs)/savings';
 import CalendarDetailScreen from '../app/calendar-detail';
 import VoiceCaptureRoute from '../app/capture/voice';
+
+jest.mock('../src/capture/permissions', () => ({
+  ...jest.requireActual('../src/capture/permissions'),
+  requestCapturePermission: async (kind: string) => ({ kind, outcome: 'granted', canAskAgain: true }),
+}));
 
 jest.mock('../src/voice/voiceRecorderAdapter', () => ({
   MAX_RECORDING_DURATION_MS: 30_000,
@@ -50,17 +55,20 @@ it('starts on Stats and switches between exactly two tabs', async () => {
   expect(screen.getByRole('header', { name: 'Heo tiết kiệm' })).toBeVisible();
 });
 
-it.each(['Thống kê', 'Tiết kiệm'])('opens and closes the same chooser from %s without changing tabs', async (tab) => {
+it.each(['Thống kê', 'Tiết kiệm'])('opens and closes the same 3-option chooser from %s without changing tabs', async (tab) => {
   await renderRouter(routes, { initialUrl: '/' });
   await fireEvent.press(screen.getByRole('tab', { name: tab }));
   await fireEvent.press(screen.getByRole('button', { name: 'Thêm giao dịch' }));
 
-  expect(screen.getByRole('button', { name: 'Nhập thủ công' })).toBeEnabled();
-  expect(screen.getByRole('button', { name: 'Ghi âm' })).toBeEnabled();
-  expect(screen.getByRole('button', { name: 'Quét hóa đơn' })).toBeEnabled();
+  // All 3 capture options are enabled in Phase 2 (Issues #45, #51)
+  for (const method of ['Nhập thủ công', 'Quét hóa đơn', 'Ghi âm']) {
+    expect(screen.getByRole('button', { name: method })).toBeEnabled();
+  }
 
   await fireEvent.press(screen.getByRole('button', { name: 'Đóng lựa chọn' }));
-  expect(screen.queryByText('Chọn cách ghi giao dịch')).toBeNull();
+  await waitFor(() => {
+    expect(screen.queryByText('Chọn cách ghi giao dịch')).toBeNull();
+  });
   expect(screen.getByRole('tab', { name: tab })).toBeSelected();
 });
 
@@ -68,10 +76,10 @@ it('opens the receipt camera route from the shared capture chooser', async () =>
   await renderRouter(routes, { initialUrl: '/savings' });
   await fireEvent.press(screen.getByRole('button', { name: 'Thêm giao dịch' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Quét hóa đơn' }));
-  expect(screen.getByText('Receipt camera route')).toBeVisible();
+  expect(await screen.findByText('Receipt camera route')).toBeVisible();
 });
 
-it('opens ManualEntryModal when selecting Nhập thủ công from Tiết kiệm tab', async () => {
+it('opens ManualEntryModal when selecting Nhập thủ công from Tiết kiệm tab and locks plus button while busy', async () => {
   await renderRouter(routes, { initialUrl: '/savings' });
   expect(screen.getByRole('tab', { name: 'Tiết kiệm' })).toBeSelected();
   await fireEvent.press(screen.getByRole('button', { name: 'Thêm giao dịch' }));
@@ -80,6 +88,10 @@ it('opens ManualEntryModal when selecting Nhập thủ công from Tiết kiệm 
   // Verifies ManualEntryModal mounted at root layout opens successfully from Tiết kiệm tab
   expect(screen.getByText('Thêm khoản chi')).toBeVisible();
   expect(screen.getByTestId('remaining-budget-badge')).toBeTruthy();
+
+  // Plus button is disabled while manual entry modal is active
+  expect(screen.getByRole('button', { name: 'Thêm giao dịch', hidden: true })).toBeDisabled();
+
   await fireEvent.press(screen.getByTestId('manual-entry-back'));
   expect(screen.queryByText('Thêm khoản chi')).toBeNull();
 });
@@ -97,7 +109,7 @@ it('opens the same Voice Capture recorder from the chooser Ghi âm action', asyn
   await fireEvent.press(screen.getByRole('button', { name: 'Thêm giao dịch' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Ghi âm' }));
 
-  expect(screen.getByTestId('voice-capture-modal')).toBeVisible();
+  expect(await screen.findByTestId('voice-capture-modal')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Dừng ghi âm' })).toBeVisible();
 });
 

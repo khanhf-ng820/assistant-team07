@@ -1,6 +1,6 @@
 import React from 'react';
 import { Linking } from 'react-native';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { CaptureChooser } from '../src/components/CaptureChooser';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
 import { VoiceCaptureModal } from '../src/components/voice/VoiceCaptureModal';
@@ -148,7 +148,8 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
       await fireEvent.press(screen.getByRole('button', { name: 'Mở cài đặt' }));
       expect(openSettingsSpy).toHaveBeenCalledTimes(1);
 
-      await fireEvent.press(screen.getByRole('button', { name: 'Nhập thủ công' }));
+      const voiceSheet = within(screen.getByTestId('voice-capture-sheet'));
+      await fireEvent.press(voiceSheet.getByRole('button', { name: 'Nhập thủ công' }));
       await waitFor(() => {
         expect(screen.getByText('Thêm khoản chi')).toBeVisible();
       });

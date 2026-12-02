@@ -120,7 +120,7 @@ describe('Touch Target Compliance (>= 48x48dp)', () => {
 
   it('CaptureChooser capture options provide >= 64dp touch target height', async () => {
     const { getByRole } = await render(<CaptureChooser visible onClose={jest.fn()} />);
-    const optionBtn = getByRole('button', { name: 'Nhập thủ công — Chưa triển khai' });
+    const optionBtn = getByRole('button', { name: 'Nhập thủ công' });
     expect(optionBtn.props.style.some((s: any) => s && s.minHeight >= 64)).toBe(true);
   });
 });
