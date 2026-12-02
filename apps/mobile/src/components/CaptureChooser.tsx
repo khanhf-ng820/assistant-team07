@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLedger } from '../context/LedgerContext';
+import { useOptionalVoiceCapture } from '../context/VoiceCaptureContext';
 import { Button } from './Button';
 import { colors, radius, shadows, spacing, typography } from '../theme';
 
@@ -22,9 +23,10 @@ export interface CaptureChooserProps {
   onManualSelect?: () => void;
   onSelectOcr?: () => void;
   onReceiptSelect?: () => void;
+  onSelectVoice?: () => void;
   /**
    * Observer/telemetry callback fired when any capture method is tapped.
-   * Runs alongside the active manual handler (`onSelectManual` or `LedgerContext.openManualEntry`).
+   * Runs alongside the active capture handler (`onSelectManual`, `onSelectVoice`, or context opener).
    */
   onSelectMethod?: (method: CaptureMethodId) => void;
 }
@@ -49,6 +51,7 @@ export function CaptureChooser({
   onManualSelect,
   onSelectOcr,
   onReceiptSelect,
+  onSelectVoice,
   onSelectMethod,
 }: CaptureChooserProps) {
   let openManualEntryFromContext: (() => void) | undefined;
@@ -60,9 +63,14 @@ export function CaptureChooser({
     // Graceful fallback when rendered in isolated test environments
   }
 
+  const voiceCapture = useOptionalVoiceCapture();
   const manualHandler = onSelectManual ?? onManualSelect ?? openManualEntryFromContext;
+  const voiceHandler = onSelectVoice ?? voiceCapture?.openVoiceCapture;
   const hasManualSupport = Boolean(manualHandler || onSelectMethod);
   const ocrHandler = onSelectOcr ?? onReceiptSelect;
+  const hasVoiceSupport = Boolean(voiceHandler || onSelectMethod);
+  const hasOcrSupport = Boolean(ocrHandler);
+  const hasAnySupport = hasManualSupport || hasVoiceSupport || hasOcrSupport;
 
   return (
     <Modal
@@ -96,7 +104,7 @@ export function CaptureChooser({
                 Chọn cách ghi giao dịch
               </Text>
               <Text style={styles.body}>
-                {hasManualSupport || ocrHandler
+                {hasAnySupport
                   ? 'Chọn phương thức để ghi nhận khoản chi tiêu mới.'
                   : 'Bản mẫu chưa hỗ trợ ghi giao dịch.'}
               </Text>
@@ -104,7 +112,10 @@ export function CaptureChooser({
 
             <View style={styles.optionsList}>
               {ACTION_OPTIONS.map(({ id, method, icon, description }) => {
-                const isEnabled = id === 'manual' ? hasManualSupport : id === 'ocr' && Boolean(ocrHandler);
+                const isEnabled =
+                  (id === 'manual' && hasManualSupport) ||
+                  (id === 'voice' && hasVoiceSupport) ||
+                  (id === 'ocr' && hasOcrSupport);
                 const label = isEnabled ? method : `${method} — Chưa triển khai`;
 
                 return (
@@ -119,8 +130,13 @@ export function CaptureChooser({
                     onPress={() => {
                       if (!isEnabled) return;
                       onClose();
-                      if (id === 'manual') manualHandler?.();
-                      if (id === 'ocr') ocrHandler?.();
+                      if (id === 'manual') {
+                        manualHandler?.();
+                      } else if (id === 'voice') {
+                        voiceHandler?.();
+                      } else if (id === 'ocr') {
+                        ocrHandler?.();
+                      }
                       // Notify method selection observer if registered
                       onSelectMethod?.(id);
                     }}

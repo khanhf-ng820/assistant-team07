@@ -1,4 +1,5 @@
-import { fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+import { fireEvent, renderRouter, screen, testRouter } from 'expo-router/testing-library';
+import { waitFor } from '@testing-library/react-native';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
 import StatsScreen from '../app/(tabs)/index';
@@ -10,6 +11,23 @@ import CaptureManual from '../app/capture/manual';
 import UnknownCapture from '../app/capture/[kind]';
 import NotFoundRoute from '../app/+not-found';
 import { capturePath } from '../src/capture/routes';
+
+jest.mock('../src/voice/voiceRecorderAdapter', () => ({
+  MAX_RECORDING_DURATION_MS: 30_000,
+  METERING_POLL_INTERVAL_MS: 100,
+  formatRecordingTimer: () => '0:00 / 0:30',
+  normalizeMeteringDb: () => null,
+  useExpoVoiceRecorderAdapter: () => ({
+    getPermission: async () => ({ granted: true, canAskAgain: true, status: 'granted' }),
+    requestPermission: async () => ({ granted: true, canAskAgain: true, status: 'granted' }),
+    start: async () => {},
+    stop: async () => null,
+    cancel: async () => {},
+    deleteTempFile: () => {},
+    readAudioBase64: async () => '',
+    status: { isRecording: false, durationMillis: 0, meteringDb: undefined },
+  }),
+}));
 
 const routes = {
   _layout: RootLayout,
@@ -37,18 +55,17 @@ it('opens the receipt camera and gallery entry directly from the OCR deep link',
   expect(screen.getByRole('button', { name: 'Chọn ảnh từ thư viện' })).toBeVisible();
 });
 
-it('opens the voice capture placeholder directly from its deep-link path', async () => {
+it('opens the shared Voice Capture recorder from its deep-link path', async () => {
   await renderRouter(routes, { initialUrl: capturePath('voice') });
 
   expect(screen).toHavePathname(capturePath('voice'));
-  expect(screen.getByRole('header', { name: 'Ghi âm' })).toBeVisible();
-  expect(screen.getByTestId('capture-entry-voice')).toBeVisible();
-  expect(screen.getByText('Chưa triển khai')).toBeVisible();
+  expect(screen.getByTestId('voice-capture-modal')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Dừng ghi âm' })).toBeVisible();
 });
 
-it('returns home from a placeholder capture entry', async () => {
-  await renderRouter(routes, { initialUrl: '/capture/voice' });
-  await fireEvent.press(screen.getByRole('button', { name: 'Về trang chủ' }));
+it('returns home after leaving the OCR capture entry', async () => {
+  await renderRouter(routes, { initialUrl: '/capture/ocr' });
+  await fireEvent.press(screen.getByRole('button', { name: 'Quay lại' }));
 
   expect(screen).toHavePathname('/');
   expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();
@@ -70,7 +87,8 @@ it('resolves App Actions feature parameter query to the matching capture route',
   await renderRouter(routes, { initialUrl: '/capture?feature=capture_voice' });
 
   expect(screen).toHavePathname('/capture/voice');
-  expect(screen.getByRole('header', { name: 'Ghi âm' })).toBeVisible();
+  expect(screen.getByTestId('voice-capture-modal')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Dừng ghi âm' })).toBeVisible();
 });
 
 it('opens ManualEntryModal when App Actions feature resolves to manual', async () => {
@@ -97,3 +115,33 @@ it.each([
     expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();
   },
 );
+
+it('returns to the Statistics tab after cancelling Voice Capture opened from a deep link', async () => {
+  await renderRouter(routes, { initialUrl: capturePath('voice') });
+
+  await fireEvent.press(await screen.findByRole('button', { name: 'Hủy ghi âm' }));
+
+  await waitFor(() => expect(screen).toHavePathname('/'));
+  expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();
+  expect(screen.queryByRole('button', { name: 'Dừng ghi âm' })).toBeNull();
+});
+
+it('returns to the Statistics tab after closing Voice Capture opened from a deep link', async () => {
+  await renderRouter(routes, { initialUrl: capturePath('voice') });
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Đóng ghi âm' }));
+
+  await waitFor(() => expect(screen).toHavePathname('/'));
+  expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();
+});
+
+it('returns home after dismissing Voice Capture opened while the app is running', async () => {
+  await renderRouter(routes, { initialUrl: '/savings' });
+  expect(screen.getByRole('tab', { name: 'Tiết kiệm' })).toBeSelected();
+
+  await testRouter.push(capturePath('voice'));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Hủy ghi âm' }));
+
+  await waitFor(() => expect(screen).toHavePathname('/'));
+  expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();
+});

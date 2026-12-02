@@ -8,7 +8,7 @@ budget application or a pixel-perfect implementation of its exported designs.
 ## What works
 
 - Two tabs: **Thống kê** and **Tiết kiệm**.
-- Shared plus button and dismissible capture chooser with manual entry and receipt OCR.
+- Shared plus button and dismissible capture chooser with manual entry, receipt OCR, and Voice Capture.
 - On-demand API connection check on Thống kê (`ApiHealthCheck`), deep headless
   runtime (`src/runtime/carentaRuntime.ts`) with private epoch-scoped
   read-only Offline Fallback cache, unified HTTP transport and contracts
@@ -34,6 +34,10 @@ should confirm that scope before counting it in the release.
 
 Set `GEMINI_API_KEY` in the [backend environment](../../services/carenta-api/README.md#receipt-ocr-issue-48).
 The mobile app uses `EXPO_PUBLIC_API_URL` and the existing authentication setup.
+
+Receipt/OCR capture, database queries, and
+notifications remain tracked in sibling issues. No server-side secrets belong in
+`apps/mobile`.
 
 ## Requirements
 
@@ -147,7 +151,8 @@ Expo Go host.
 - [ ] Launch on Thống kê; switch to Tiết kiệm and back.
 - [ ] Open plus from either tab; Đóng dismisses the chooser and preserves that tab.
       iOS has no Android hardware Back button.
-- [ ] Manual, receipt and voice choices stay disabled; no capture starts.
+- [ ] Manual entry and Voice Capture open from the chooser; receipt/OCR stays
+      disabled.
 - [ ] Check status bar, home-indicator clearance, narrow layout, enlarged text,
       scroll reachability and accessibility labels in the simulator/Inspector.
 - [ ] Without an API URL, see Chưa cấu hình API and a disabled check button.
@@ -155,7 +160,8 @@ Expo Go host.
 - [ ] Stop the API or use an unreachable local test address: observe failure or
       the five-second timeout; navigation remains usable. Restore the API URL,
       restart Metro if it changed, and verify retry succeeds.
-- [ ] Confirm no camera, microphone or notification permission request.
+- [ ] Confirm only the microphone permission is requested, and only after
+      choosing Voice Capture; no camera or notification permission is requested.
 
 Only after exercising this checklist may the result be labeled **iOS Simulator
 verified**. Simulator success cannot establish physical-iPhone local-network
@@ -184,9 +190,9 @@ The app registers the `carenta://` scheme and three entry points:
 Only these three kinds are accepted (`src/capture/routes.ts`). Any other kind
 (`carenta://capture/anything`) or unmatched route (`app/+not-found.tsx`)
 redirects to the home tab; a link or query string can never choose another screen.
-`carenta://capture/manual` opens the root `ManualEntryModal` (from #45).
+`carenta://capture/manual` opens the root `ManualEntryModal` (from #45), and
+`carenta://capture/voice` opens the root Voice Capture recorder (from #49).
 `carenta://capture/ocr` opens the receipt camera and photo picker (#48).
-The voice route displays `Chưa triển khai` until the voice screen (#49) lands.
 
 **Android shortcuts & external voice hooks.** `plugins/withCaptureShortcuts.js`
 adds three static launcher shortcuts (long-press the app icon) plus an
@@ -211,8 +217,8 @@ unverified on device until tested in an installed development build.
 ### Test the deep links
 
 Automated: `npm test` (route allowlist, `manual` deep-link to `ManualEntryModal`
-flow and timed save check, OCR screen and voice placeholder rendering, redirect of
-unknown kinds/paths, App Actions XML/array generation, and manifest edits).
+flow and timed save check, receipt camera and voice recorder routes,
+redirect of unknown kinds/paths, App Actions XML/array generation, and manifest edits).
 
 On a device or emulator with a development build installed:
 
@@ -238,7 +244,7 @@ Two parts, because a script cannot drive the phone:
    shortcut and stop it when the saved transaction appears. Repeat at least 10 times
    and record the slowest. Automated mobile Jest timing covers `carenta://capture/manual`
    deep-link dispatch to local save (`__tests__/capture-latency.test.tsx`); physical
-   device timing for OCR/voice waits on #48/#49/#50.
+   device timing for OCR capture remains pending (#48).
 
 ## Checks
 
@@ -268,7 +274,8 @@ simulator/physical-device runtime behavior.
 - [ ] With the API running, connection check succeeds.
 - [ ] Stop the API: error/timeout appears, tabs still work, and retry succeeds
       after restarting the API.
-- [ ] Confirm no camera/microphone/notification permission is requested.
+- [ ] Confirm only the microphone permission is requested, and only after
+      choosing Voice Capture; no camera or notification permission is requested.
 
 ## Verification status and known limits
 

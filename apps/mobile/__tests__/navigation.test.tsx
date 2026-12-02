@@ -5,6 +5,24 @@ import TabsLayout from '../app/(tabs)/_layout';
 import StatsScreen from '../app/(tabs)/index';
 import SavingsScreen from '../app/(tabs)/savings';
 import CalendarDetailScreen from '../app/calendar-detail';
+import VoiceCaptureRoute from '../app/capture/voice';
+
+jest.mock('../src/voice/voiceRecorderAdapter', () => ({
+  MAX_RECORDING_DURATION_MS: 30_000,
+  METERING_POLL_INTERVAL_MS: 100,
+  formatRecordingTimer: () => '0:00 / 0:30',
+  normalizeMeteringDb: () => null,
+  useExpoVoiceRecorderAdapter: () => ({
+    getPermission: async () => ({ granted: true, canAskAgain: true, status: 'granted' }),
+    requestPermission: async () => ({ granted: true, canAskAgain: true, status: 'granted' }),
+    start: async () => {},
+    stop: async () => null,
+    cancel: async () => {},
+    deleteTempFile: () => {},
+    readAudioBase64: async () => '',
+    status: { isRecording: false, durationMillis: 0, meteringDb: undefined },
+  }),
+}));
 
 const routes = {
   _layout: RootLayout,
@@ -13,6 +31,7 @@ const routes = {
   '(tabs)/savings': SavingsScreen,
   'calendar-detail': CalendarDetailScreen,
   'capture/ocr': () => <Text>Receipt camera route</Text>,
+  'capture/voice': VoiceCaptureRoute,
 };
 
 it('starts on Stats and switches between exactly two tabs', async () => {
@@ -29,11 +48,9 @@ it.each(['Thống kê', 'Tiết kiệm'])('opens and closes the same chooser fro
   await fireEvent.press(screen.getByRole('tab', { name: tab }));
   await fireEvent.press(screen.getByRole('button', { name: 'Thêm giao dịch' }));
 
-  // Manual entry is activated in Phase 1 (Issue #45)
   expect(screen.getByRole('button', { name: 'Nhập thủ công' })).toBeEnabled();
-
+  expect(screen.getByRole('button', { name: 'Ghi âm' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Quét hóa đơn' })).toBeEnabled();
-  expect(screen.getByRole('button', { name: 'Ghi âm — Chưa triển khai' })).toBeDisabled();
 
   await fireEvent.press(screen.getByRole('button', { name: 'Đóng lựa chọn' }));
   expect(screen.queryByText('Chọn cách ghi giao dịch')).toBeNull();
@@ -58,6 +75,23 @@ it('opens ManualEntryModal when selecting Nhập thủ công from Tiết kiệm 
   expect(screen.getByTestId('remaining-budget-badge')).toBeTruthy();
   await fireEvent.press(screen.getByTestId('manual-entry-back'));
   expect(screen.queryByText('Thêm khoản chi')).toBeNull();
+});
+
+it('opens the shared Voice Capture recorder from its deep link', async () => {
+  await renderRouter(routes, { initialUrl: '/capture/voice' });
+
+  expect(screen.getByTestId('voice-capture-modal')).toBeVisible();
+  expect(screen.getByTestId('voice-capture-sheet')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Dừng ghi âm' })).toBeVisible();
+});
+
+it('opens the same Voice Capture recorder from the chooser Ghi âm action', async () => {
+  await renderRouter(routes, { initialUrl: '/' });
+  await fireEvent.press(screen.getByRole('button', { name: 'Thêm giao dịch' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Ghi âm' }));
+
+  expect(screen.getByTestId('voice-capture-modal')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Dừng ghi âm' })).toBeVisible();
 });
 
 it('navigates from StatsScreen to calendar-detail and returns', async () => {
