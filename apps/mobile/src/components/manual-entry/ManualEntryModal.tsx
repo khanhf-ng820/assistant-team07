@@ -36,12 +36,20 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
     selectedDate,
     dailyBudgetLimit,
     getSummaryForDate,
+    manualEntryPrefill,
+    setManualEntryPrefill,
   } = useLedger();
 
-  const isModalVisible = visible !== undefined ? visible : isManualEntryOpen;
-  const handleClose = onClose || closeManualEntry;
+  const isModalVisible = visible !== undefined
+    ? visible
+    : isManualEntryOpen || manualEntryPrefill !== null;
+  const handleClose = () => {
+    closeManualEntry();
+    setManualEntryPrefill(null);
+    onClose?.();
+  };
 
-  // Initial amount buffer matches Figma Page 8: '45000'
+  // Default matches Figma Page 8; voice/manual prefill overrides when provided
   const [amountStr, setAmountStr] = useState<string>('45000');
   const [selectedCategoryId, setSelectedCategoryId] = useState<CategoryId>('food');
   const [note, setNote] = useState<string>('Cơm trưa');
@@ -52,11 +60,18 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
 
   useEffect(() => {
     if (isModalVisible) {
-      setEntryDate(selectedDate || '2024-07-10');
-      setValidationError(null);
-      setIsSaving(false);
+      if (manualEntryPrefill) {
+        setAmountStr(manualEntryPrefill.amount);
+        setSelectedCategoryId(manualEntryPrefill.categoryId);
+        setNote(manualEntryPrefill.note);
+        setEntryDate(manualEntryPrefill.date);
+      } else {
+        setEntryDate(selectedDate || '2024-07-10');
+        setValidationError(null);
+        setIsSaving(false);
+      }
     }
-  }, [isModalVisible, selectedDate]);
+  }, [isModalVisible, selectedDate, manualEntryPrefill]);
 
   const selectedCategory: Category = CATEGORIES[selectedCategoryId] || CATEGORIES.food;
   const numericAmount = parseInt(amountStr || '0', 10);
