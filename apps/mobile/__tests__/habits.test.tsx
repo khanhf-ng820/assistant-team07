@@ -188,3 +188,15 @@ it('keeps reminders disabled when the user declines the permission prompt', asyn
   expect(await readHabitReminders('student-2')).toBe(false);
   expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
 });
+
+it('surfaces a failed schedule-marker read without sending another reminder', async () => {
+  jest.useFakeTimers().setSystemTime(new Date('2026-11-26T09:00:00Z'));
+  try {
+    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(true));
+    jest.mocked(SecureStore.getItemAsync).mockResolvedValueOnce('true').mockRejectedValueOnce(new Error('store locked'));
+    await expect(scheduleHabitReminder('student-3', suggestion.date)).rejects.toMatchObject({ code: 'STORAGE_READ_FAILED' });
+    expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});

@@ -30,12 +30,16 @@ function lastScheduledDateKey(owner: string) {
   return `habit.last-scheduled-date.${owner}`;
 }
 
-export async function readHabitReminders(owner: string): Promise<boolean> {
+async function readReminderValue(key: string): Promise<string | null> {
   try {
-    return await SecureStore.getItemAsync(prefKey(owner)) === 'true' && (await getPermissionsAsync()).granted;
+    return await SecureStore.getItemAsync(key);
   } catch (error) {
     throw createStorageError('STORAGE_READ_FAILED', error);
   }
+}
+
+export async function readHabitReminders(owner: string): Promise<boolean> {
+  return await readReminderValue(prefKey(owner)) === 'true' && (await getPermissionsAsync()).granted;
 }
 
 export function setHabitReminders(owner: string, enabled: boolean): Promise<boolean> {
@@ -63,7 +67,7 @@ export function scheduleHabitReminder(owner: string, date: string): Promise<void
     const now = new Date();
     if (date !== todayInVietnam(now) || !(await readHabitReminders(owner))) return;
     const lastDateKey = lastScheduledDateKey(owner);
-    if (await SecureStore.getItemAsync(lastDateKey) === date) return;
+    if (await readReminderValue(lastDateKey) === date) return;
 
     const evening = new Date(`${date}T18:00:00+07:00`).getTime();
     const midnight = new Date(`${date}T00:00:00+07:00`).getTime() + 86_400_000;
