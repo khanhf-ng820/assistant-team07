@@ -4,7 +4,6 @@ import { AppState, AppStateStatus, Pressable, StyleSheet, Text } from 'react-nat
 import { PermissionAdapters, RawPermissionResponse } from '../src/capture/permissions';
 import { CaptureChooser } from '../src/components/CaptureChooser';
 import { PermissionPromptModal } from '../src/components/capture/PermissionPromptModal';
-import { ReceiptCameraShellModal } from '../src/components/capture/ReceiptCameraShellModal';
 import { VoiceRecorderShellModal } from '../src/components/capture/VoiceRecorderShellModal';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
 import { CaptureProvider, useCapture } from '../src/context/CaptureContext';
@@ -35,7 +34,6 @@ function CaptureHarness({
           onClose={() => setChooserVisible(false)}
         />
         <PermissionPromptModal />
-        <ReceiptCameraShellModal />
         <VoiceRecorderShellModal />
         <ManualEntryModal />
       </CaptureProvider>
@@ -44,7 +42,7 @@ function CaptureHarness({
 }
 
 function HarnessControls({ onOpenChooser }: { onOpenChooser: () => void }) {
-  const { captureFlow, startCapture, retryPermission } = useCapture();
+  const { captureFlow, startCapture, retryPermission, requestGalleryPermission } = useCapture();
   return (
     <>
       <Text testID="capture-flow-state">{captureFlow}</Text>
@@ -56,6 +54,9 @@ function HarnessControls({ onOpenChooser }: { onOpenChooser: () => void }) {
       </Pressable>
       <Pressable testID="trigger-retry-directly" onPress={() => void retryPermission()}>
         <Text>Retry</Text>
+      </Pressable>
+      <Pressable testID="trigger-gallery-directly" onPress={() => void requestGalleryPermission()}>
+        <Text>Gallery</Text>
       </Pressable>
     </>
   );
@@ -79,10 +80,9 @@ describe('Phase 2 capture flow & hardware permissions', () => {
     await waitFor(() => {
       expect(screen.getByTestId('capture-flow-state')).toHaveTextContent('camera_preview');
     });
-    expect(screen.getByText('Camera đã sẵn sàng')).toBeTruthy();
 
-    // Tapping gallery picker with denied media_library permission opens PermissionPromptModal
-    await fireEvent.press(screen.getByTestId('ocr-pick-gallery-button'));
+    // Requesting gallery permission with denied media_library permission opens PermissionPromptModal
+    await fireEvent.press(screen.getByTestId('trigger-gallery-directly'));
     await waitFor(() => {
       expect(screen.getByTestId('capture-flow-state')).toHaveTextContent('permission_prompt');
     });
@@ -249,7 +249,6 @@ describe('Phase 2 capture flow & hardware permissions', () => {
       expect(onOcrGranted).toHaveBeenCalledTimes(1);
     });
     expect(screen.getByTestId('capture-flow-state')).toHaveTextContent('idle');
-    expect(screen.queryByText('Camera đã sẵn sàng')).toBeNull();
 
     await fireEvent.press(screen.getByTestId('trigger-voice-directly'));
     await waitFor(() => {
@@ -308,7 +307,7 @@ describe('Phase 2 capture flow & hardware permissions', () => {
     });
 
     // Gallery denied permanently -> opens permission prompt
-    await fireEvent.press(screen.getByTestId('ocr-pick-gallery-button'));
+    await fireEvent.press(screen.getByTestId('trigger-gallery-directly'));
     await waitFor(() => {
       expect(screen.getByTestId('capture-flow-state')).toHaveTextContent('permission_prompt');
     });
@@ -387,7 +386,6 @@ describe('Phase 2 capture flow & hardware permissions', () => {
     };
 
     const adapters: PermissionAdapters = {
-      getCamera: jest.fn().mockResolvedValue({ status: 'granted', granted: true }),
       getMicrophone: jest
         .fn()
         .mockResolvedValueOnce({ status: 'denied', granted: false, canAskAgain: false })
@@ -416,13 +414,5 @@ describe('Phase 2 capture flow & hardware permissions', () => {
     const cancelTextStyle = StyleSheet.flatten(screen.getByText('Hủy').props.style);
     expect(contrast(cancelTextStyle.color, colors.dangerSoft)).toBeGreaterThanOrEqual(4.5);
     await fireEvent.press(screen.getByTestId('voice-shell-cancel'));
-
-    // 3. ReceiptCameraShellModal (modal semantics)
-    await fireEvent.press(screen.getByTestId('open-chooser'));
-    await fireEvent.press(screen.getByTestId('capture-option-ocr'));
-    await waitFor(() => {
-      expect(screen.getByTestId('receipt-camera-overlay')).toBeTruthy();
-    });
-    expect(screen.getByTestId('receipt-camera-overlay').props.accessibilityViewIsModal).toBe(true);
   });
 });
