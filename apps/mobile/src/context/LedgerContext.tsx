@@ -1,4 +1,12 @@
-import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { TransactionResponse } from '../api/contracts';
 import { isApiError } from '../api/errors';
 import { useOptionalAuth } from '../auth/AuthContext';
@@ -10,6 +18,11 @@ import {
   INITIAL_AVAILABLE_BALANCE,
   INITIAL_TRANSACTIONS,
 } from '../fixtures/initialLedger';
+import {
+  calculateOnboardingBudgetPreview,
+  type OnboardingProfile,
+} from '../onboarding/financialOnboarding';
+import { todayInVietnam } from '../savings/goal';
 import {
   AiExpenseDraft,
   formatVietnamTimeFromTimestamp,
@@ -25,7 +38,13 @@ import {
   Transaction,
 } from '../types/transaction';
 
-const fixtureExpenses = INITIAL_TRANSACTIONS.reduce((sum, tx) => sum + tx.amount, 0);
+export type ApplyOnboardingProfileResult =
+  | { readonly ok: true; readonly persistedToApi: boolean }
+  | { readonly ok: false; readonly error: string };
+
+function sumExpenses(transactions: readonly Transaction[]): number {
+  return transactions.reduce((sum, tx) => sum + tx.amount, 0);
+}
 
 export type ConfirmAiDraftResult =
   | { ok: true; deduplicated: boolean }
@@ -53,6 +72,11 @@ interface LedgerDataContextType {
   getSummaryForDate: (date: string) => DailyExpenseSummary;
   dailyBudgetLimit: number;
   remainingTodayBudget: number;
+  onboardingProfile: OnboardingProfile | null;
+  applyOnboardingProfile: (
+    profile: OnboardingProfile,
+    today?: string
+  ) => Promise<ApplyOnboardingProfileResult>;
 }
 
 export interface ManualEntryPrefill {
@@ -96,7 +120,12 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const [selectedDate, setSelectedDate] = useState<string>('2024-07-10');
   const [activeYear, setActiveYear] = useState<number>(2024);
   const [activeMonth, setActiveMonth] = useState<number>(7);
-  const [transactions, setTransactions] = useState<Transaction[]>(INITIAL_TRANSACTIONS);
+  const [{ transactions, balanceBeforeRecordedExpenses }, setLedger] = useState(() => ({
+    transactions: INITIAL_TRANSACTIONS,
+    balanceBeforeRecordedExpenses: INITIAL_AVAILABLE_BALANCE + sumExpenses(INITIAL_TRANSACTIONS),
+  }));
+  const [dailyBudgetLimit, setDailyBudgetLimit] = useState<number>(DAILY_BUDGET_LIMIT);
+  const [onboardingProfile, setOnboardingProfile] = useState<OnboardingProfile | null>(null);
   const [isDaySheetOpen, setIsDaySheetOpen] = useState<boolean>(false);
   const [isManualEntryOpen, setIsManualEntryOpen] = useState<boolean>(false);
   const [pendingAiDraft, setPendingAiDraft] = useState<AiExpenseDraft | null>(null);
@@ -107,6 +136,103 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     new Map()
   );
   const draftIdempotencyKeysRef = useRef<Map<string, string>>(new Map());
+
+  const isApiSessionReady = Boolean(
+    auth?.isApiConfigured && (auth.status === 'authenticated' || auth.status === 'local_dev')
+  );
+
+  const reconcileBalance = useCallback((cash: number) => {
+    setLedger((previous) => ({
+      ...previous,
+      balanceBeforeRecordedExpenses: cash + sumExpenses(previous.transactions),
+    }));
+  }, []);
+
+  // Hydrate persisted budget & active goal from FastAPI on mount/session change (ADR-0001)
+  useEffect(() => {
+    if (!isApiSessionReady || !auth) {
+      return;
+    }
+
+    let cancelled = false;
+
+    const hydrateFromApi = async () => {
+      try {
+        const [summaryResult, goalResult] = await Promise.all([
+          auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: true }),
+          auth.apiClient
+            .getActiveGoal(undefined, { allowOfflineFallback: true })
+            .catch(() => null),
+        ]);
+
+        if (cancelled) {
+          return;
+        }
+
+        const summary = summaryResult.data;
+        const hasServerState =
+          summary.cash !== 0 ||
+          summary.unpaid_commitments !== 0 ||
+          summary.savings_reserved !== 0 ||
+          summary.total_income !== 0 ||
+          summary.total_expense !== 0 ||
+          goalResult !== null;
+
+        if (!hasServerState) {
+          return;
+        }
+
+        reconcileBalance(summary.cash);
+        setDailyBudgetLimit(Math.max(0, summary.daily_budget));
+
+        if (goalResult) {
+          const activeGoal = goalResult.data;
+          // BudgetSummaryResponse exposes aggregate `unpaid_commitments` only until an
+          // itemized commitments endpoint exists; keep existing itemized entries when
+          // their sum still matches the server total so re-entering onboarding preserves them.
+          setOnboardingProfile((prev) => {
+            const prevCommitmentsTotal = (prev?.commitments ?? []).reduce(
+              (sum, item) => sum + item.amountVnd,
+              0
+            );
+            const commitments =
+              prev && prev.commitments.length > 0 && prevCommitmentsTotal === summary.unpaid_commitments
+                ? prev.commitments
+                : summary.unpaid_commitments > 0
+                  ? [
+                      {
+                        id: 'server-commitments',
+                        title: 'Khoản cố định đã lưu',
+                        amountVnd: summary.unpaid_commitments,
+                        dueDay: 1,
+                      },
+                    ]
+                  : [];
+
+            return {
+              monthlyAllowanceVnd: summary.cash,
+              commitments,
+              goal: {
+                title: activeGoal.title,
+                targetVnd: activeGoal.target_amount,
+                deadline: activeGoal.deadline,
+                initialSavedVnd: activeGoal.allocated_amount,
+              },
+              completedAt: activeGoal.created_at,
+            };
+          });
+        }
+      } catch {
+        // Keep current state when server hydration is temporarily unavailable
+      }
+    };
+
+    void hydrateFromApi();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [auth, isApiSessionReady, reconcileBalance]);
 
   const toggleBalanceVisibility = useCallback(() => {
     setIsBalanceVisible((prev) => !prev);
@@ -170,9 +296,123 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         createdAt: new Date().toISOString(),
       };
 
-      setTransactions((prev) => [newTx, ...prev]);
+      setLedger((previous) => ({ ...previous, transactions: [newTx, ...previous.transactions] }));
     },
     []
+  );
+
+  const applyOnboardingProfile = useCallback(
+    async (
+      profile: OnboardingProfile,
+      today?: string
+    ): Promise<ApplyOnboardingProfileResult> => {
+      const effectiveToday = today ?? todayInVietnam();
+      const preview = calculateOnboardingBudgetPreview({
+        monthlyAllowanceVnd: profile.monthlyAllowanceVnd,
+        commitments: profile.commitments,
+        goal: profile.goal,
+        today: effectiveToday,
+      });
+
+      // ADR-0001: When FastAPI is configured, financial writes must persist through FastAPI first
+      // and require an active authenticated/local_dev session (never write while signed_out/restoring).
+      if (auth?.isApiConfigured) {
+        if (!isApiSessionReady) {
+          return {
+            ok: false,
+            error: 'Phiên đăng nhập chưa sẵn sàng. Vui lòng đăng nhập lại trước khi lưu thiết lập.',
+          };
+        }
+
+        let budgetPersisted = false;
+        try {
+          await auth.apiClient.configureBudget({
+            opening_balance: profile.monthlyAllowanceVnd,
+            unpaid_commitments: preview.totalCommitmentsVnd,
+            savings_reserved: preview.periodSavingsReserveVnd,
+          });
+          budgetPersisted = true;
+
+          const goalPayload = {
+            title: profile.goal.title,
+            target_amount: profile.goal.targetVnd,
+            deadline: profile.goal.deadline,
+          };
+
+          let savedGoal;
+          try {
+            savedGoal = await auth.apiClient.createGoal(goalPayload, effectiveToday);
+          } catch (goalErr) {
+            if (isApiError(goalErr) && (goalErr.status === 409 || goalErr.code === 'CONFLICT')) {
+              savedGoal = await auth.apiClient.updateActiveGoal(goalPayload, effectiveToday);
+            } else {
+              throw goalErr;
+            }
+          }
+
+          const allocationDelta = Math.max(
+            0,
+            Math.trunc(profile.goal.initialSavedVnd) - savedGoal.allocated_amount
+          );
+          if (allocationDelta > 0) {
+            await auth.apiClient.allocateToActiveGoal(
+              { amount: allocationDelta },
+              effectiveToday
+            );
+          }
+
+          let authoritativeBalance = profile.monthlyAllowanceVnd;
+          let authoritativeDailyLimit = Math.max(0, preview.dailyAllowanceVnd);
+          try {
+            const summaryResult = await auth.apiClient.getBudgetSummary(
+              { today: effectiveToday },
+              { allowOfflineFallback: false }
+            );
+            authoritativeBalance = summaryResult.data.cash;
+            authoritativeDailyLimit = Math.max(0, summaryResult.data.daily_budget);
+          } catch {
+            // Fall back to deterministic preview if immediate post-write summary read fails
+          }
+
+          setOnboardingProfile(profile);
+          reconcileBalance(authoritativeBalance);
+          setDailyBudgetLimit(authoritativeDailyLimit);
+          return { ok: true, persistedToApi: true };
+        } catch (error) {
+          // If step 1 (configureBudget) already committed on the server before a later step
+          // failed, re-hydrate /budget/summary so local ledger state stays aligned with the server.
+          if (budgetPersisted) {
+            try {
+              const summaryResult = await auth.apiClient.getBudgetSummary(
+                { today: effectiveToday },
+                { allowOfflineFallback: false }
+              );
+              reconcileBalance(summaryResult.data.cash);
+              setDailyBudgetLimit(Math.max(0, summaryResult.data.daily_budget));
+            } catch {
+              // Keep best-effort state if reconciliation read also fails
+            }
+          }
+
+          const baseMessage = isApiError(error)
+            ? error.userMessage
+            : error instanceof Error && error.message
+              ? error.message
+              : 'Không thể lưu thiết lập tài chính lên máy chủ. Vui lòng thử lại.';
+          const message = budgetPersisted
+            ? `Đã lưu ngân sách nhưng chưa lưu được mục tiêu: ${baseMessage}`
+            : baseMessage;
+          return { ok: false, error: message };
+        }
+      }
+
+      // Local demo mode fallback when no API backend is configured
+      setOnboardingProfile(profile);
+      reconcileBalance(profile.monthlyAllowanceVnd);
+      setDailyBudgetLimit(Math.max(0, preview.dailyAllowanceVnd));
+      return { ok: true, persistedToApi: false };
+    },
+    [auth, isApiSessionReady, reconcileBalance]
   );
 
   const confirmAiDraft = useCallback(
@@ -293,19 +533,22 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       time,
       createdAt: tx.created_at,
     };
-    setTransactions((prev) => prev.some((item) => item.id === tx.id) ? prev : [entry, ...prev]);
+    setLedger((previous) => {
+      if (previous.transactions.some((item) => item.id === tx.id)) return previous;
+      return { ...previous, transactions: [entry, ...previous.transactions] };
+    });
   }, []);
 
   // Recorded balance may go negative when spending exceeds current funds.
   const availableBalance = useMemo(
-    () => INITIAL_AVAILABLE_BALANCE + fixtureExpenses - transactions.reduce((sum, tx) => sum + tx.amount, 0),
-    [transactions]
+    () => balanceBeforeRecordedExpenses - sumExpenses(transactions),
+    [balanceBeforeRecordedExpenses, transactions]
   );
 
   // Daily summaries dynamically generated for the active year and month
   const dailySummaries = useMemo(() => {
-    return generateMonthSummaries(activeYear, activeMonth, transactions, DAILY_BUDGET_LIMIT);
-  }, [activeYear, activeMonth, transactions]);
+    return generateMonthSummaries(activeYear, activeMonth, transactions, dailyBudgetLimit);
+  }, [activeYear, activeMonth, transactions, dailyBudgetLimit]);
 
   // Monthly summary derived directly and coherently from the daily aggregation
   const monthlySummary = useMemo(() => {
@@ -318,14 +561,14 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         return dailySummaries[date];
       }
       const dayTxs = transactions.filter((tx) => tx.date === date);
-      return buildDailyExpenseSummary(date, dayTxs, DAILY_BUDGET_LIMIT);
+      return buildDailyExpenseSummary(date, dayTxs, dailyBudgetLimit);
     },
-    [dailySummaries, transactions]
+    [dailySummaries, transactions, dailyBudgetLimit]
   );
 
   const remainingTodayBudget = useMemo(() => {
-    return DAILY_BUDGET_LIMIT - getSummaryForDate(selectedDate).totalSpent;
-  }, [getSummaryForDate, selectedDate]);
+    return dailyBudgetLimit - getSummaryForDate(selectedDate).totalSpent;
+  }, [dailyBudgetLimit, getSummaryForDate, selectedDate]);
 
   const dataValue = useMemo<LedgerDataContextType>(() => {
     return {
@@ -343,8 +586,10 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       monthlySummary,
       dailySummaries,
       getSummaryForDate,
-      dailyBudgetLimit: DAILY_BUDGET_LIMIT,
+      dailyBudgetLimit,
       remainingTodayBudget,
+      onboardingProfile,
+      applyOnboardingProfile,
     };
   }, [
     availableBalance,
@@ -360,7 +605,10 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     monthlySummary,
     dailySummaries,
     getSummaryForDate,
+    dailyBudgetLimit,
     remainingTodayBudget,
+    onboardingProfile,
+    applyOnboardingProfile,
   ]);
 
   const uiValue = useMemo<LedgerUIContextType>(() => {

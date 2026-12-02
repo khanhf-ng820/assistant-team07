@@ -42,6 +42,15 @@ const transaction = {
 const permission = (granted: boolean) =>
   ({ granted, canAskAgain: true }) as Notifications.NotificationPermissionsStatus;
 
+function withAccountReads(send: HttpTransport['send']): HttpTransport['send'] {
+  return async (request) => {
+    if (request.method === 'GET' && /\/(budget\/summary|goal)$/.test(request.url)) {
+      return { status: 404, ok: false, body: { ok: false } };
+    }
+    return send(request);
+  };
+}
+
 it('shows an unreadable reminder preference as unavailable and lets the student retry', async () => {
   const runtime = createCarentaRuntime({
     apiBaseUrl: 'http://example.test', authMode: { kind: 'local_dev' },
@@ -62,7 +71,7 @@ it('resubmits a large manual expense only after confirmation and keeps the origi
     .mockResolvedValueOnce({ status: 422, ok: false, body: { ok: true, data: { error: { code: 'LARGE_AMOUNT_CONFIRMATION_REQUIRED', message: 'Confirm.' } } } })
     .mockResolvedValueOnce({ status: 201, ok: true, body: { ok: true, data: { ...transaction, amount: 5_000_000 } } });
   const runtime = createCarentaRuntime({
-    apiBaseUrl: 'http://example.test', authMode: { kind: 'local_dev' }, httpTransport: { send },
+    apiBaseUrl: 'http://example.test', authMode: { kind: 'local_dev' }, httpTransport: { send: withAccountReads(send) },
   });
   const onClose = jest.fn();
   await render(<AuthProvider runtime={runtime}><LedgerProvider><ManualEntryModal visible onClose={onClose} /></LedgerProvider></AuthProvider>);
@@ -90,7 +99,7 @@ it('previews the purchase and writes only after explicit approval', async () => 
     return { status: 200, ok: true, body: { ok: true, data: { suggestion: confirmed ? null : suggestion } } };
   });
   const runtime = createCarentaRuntime({
-    apiBaseUrl: 'http://example.test', authMode: { kind: 'local_dev' }, httpTransport: { send },
+    apiBaseUrl: 'http://example.test', authMode: { kind: 'local_dev' }, httpTransport: { send: withAccountReads(send) },
   });
   await render(
     <AuthProvider runtime={runtime}>
@@ -121,7 +130,7 @@ it('saves manual entries through the same API and reuses the key after an uncert
     .mockResolvedValueOnce({ status: 503, ok: false, body: { ok: false } })
     .mockResolvedValueOnce({ status: 201, ok: true, body: { ok: true, data: transaction } });
   const runtime = createCarentaRuntime({
-    apiBaseUrl: 'http://example.test', authMode: { kind: 'local_dev' }, httpTransport: { send },
+    apiBaseUrl: 'http://example.test', authMode: { kind: 'local_dev' }, httpTransport: { send: withAccountReads(send) },
   });
   const onClose = jest.fn();
   await render(

@@ -245,7 +245,7 @@ describe('Voice Capture end-to-end upload, reveal & review flow (#115)', () => {
       description: 'Tiền ăn', recognized_text: 'Tiền ăn 5 triệu', occurred_on: '2026-11-28',
       timestamp: null, uncertain_fields: [], has_low_confidence: false,
     };
-    const send = jest.fn<ReturnType<HttpTransport['send']>, Parameters<HttpTransport['send']>>()
+    const saveTransaction = jest.fn<ReturnType<HttpTransport['send']>, Parameters<HttpTransport['send']>>()
       .mockResolvedValueOnce({ status: 503, ok: false, body: { ok: false } })
       .mockResolvedValueOnce({ status: 422, ok: false, body: { ok: true, data: {
         error: { code: 'LARGE_AMOUNT_CONFIRMATION_REQUIRED', message: 'Confirmation required.' },
@@ -255,6 +255,12 @@ describe('Voice Capture end-to-end upload, reveal & review flow (#115)', () => {
           ...(body as object), id: 'saved-voice', created_at: '2026-11-28T05:00:00Z',
         } },
       }));
+    const send: HttpTransport['send'] = async (request) => {
+      if (request.method === 'GET') {
+        return { status: 404, ok: false, body: { ok: false } };
+      }
+      return saveTransaction(request);
+    };
     const runtime = createCarentaRuntime({
       apiBaseUrl: 'http://example.test', authMode: { kind: 'local_dev' }, httpTransport: { send },
     });
@@ -274,23 +280,23 @@ describe('Voice Capture end-to-end upload, reveal & review flow (#115)', () => {
     await fireEvent.press(await screen.findByRole('button', { name: 'Dừng ghi âm' }));
     await act(async () => { jest.advanceTimersByTime(1000); });
     const confirm = await screen.findByRole('button', { name: 'Xác nhận' });
-    expect(send).not.toHaveBeenCalled();
+    expect(saveTransaction).not.toHaveBeenCalled();
     await fireEvent.press(confirm);
 
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(saveTransaction).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('voice-draft-review-sheet')).toBeVisible();
     expect(Number(screen.getByTestId('tx-count').props.children)).toBe(initial);
     await fireEvent.press(screen.getByRole('button', { name: 'Xác nhận' }));
 
-    expect(send).toHaveBeenCalledTimes(2);
-    expect(send.mock.calls[1][0].body).toEqual(send.mock.calls[0][0].body);
+    expect(saveTransaction).toHaveBeenCalledTimes(2);
+    expect(saveTransaction.mock.calls[1][0].body).toEqual(saveTransaction.mock.calls[0][0].body);
     expect(Number(screen.getByTestId('tx-count').props.children)).toBe(initial);
     await fireEvent.press(await screen.findByRole('button', { name: 'Xác nhận khoản chi lớn' }));
 
-    expect(send).toHaveBeenCalledTimes(3);
-    expect(send.mock.calls[2][0]).toMatchObject({
+    expect(saveTransaction).toHaveBeenCalledTimes(3);
+    expect(saveTransaction.mock.calls[2][0]).toMatchObject({
       method: 'POST', url: expect.stringMatching(/\/transactions$/),
-      body: { ...(send.mock.calls[0][0].body as object), confirm_large_amount: true },
+      body: { ...(saveTransaction.mock.calls[0][0].body as object), confirm_large_amount: true },
     });
     expect(Number(screen.getByTestId('tx-count').props.children)).toBe(initial + 1);
     expect(screen.queryByTestId('voice-draft-review-sheet')).toBeNull();

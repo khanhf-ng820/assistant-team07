@@ -186,6 +186,12 @@ import { useLedger } from '../context/LedgerContext';
 />
 ```
 
+### `<GoalDeadlinePickerModal>` & `<FinancialOnboardingScreen>` (`/onboarding`, Issue #54)
+Three-step student financial onboarding wizard (`Allowance` → `Commitments` → `Đặt Goal`):
+- Strictly budgeting-only presets (no food, pantry, recipe, or dietary preferences).
+- `GoalDeadlinePickerModal` renders a bottom-sheet calendar (`accessibilityViewIsModal`, `>= 48dp` day cells and month arrows) keeping a temporary `draftDate` until the user confirms; `Hủy` restores the prior deadline.
+- Deterministic feasibility card displays `Mức trích tiết kiệm đề xuất` (monthly 30-day projection and daily rate), `Có thể chi đến cuối tháng`, `Hạn mức chi mỗi ngày`, and explicit shortfall alerts (`colors.warningSoft` + `colors.text`).
+
 ### `<AIConfirmationCard>` & `<QuickEditModal>` (Issue #50)
 Shared human-in-the-loop review card for OCR and Voice drafts (`src/types/aiDraft.ts`):
 - Uses `colors.text` (`#0F172A`) on `colors.successSoft`, `colors.warningSoft`, and `colors.dangerSoft` for WCAG AAA badge contrast.
