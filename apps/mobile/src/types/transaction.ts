@@ -129,6 +129,11 @@ export function formatIsoDate(year: number, month: number, day: number): string 
   return `${year}-${m}-${d}`;
 }
 
+export function todayIsoDate(): string {
+  const now = new Date();
+  return formatIsoDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
+}
+
 export function parseIsoDate(isoDate: string): { year: number; month: number; day: number } {
   const parts = isoDate.split('-');
   return {

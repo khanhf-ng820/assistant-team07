@@ -8,9 +8,11 @@ import { DayTransactionsSheet } from '../src/components/calendar/DayTransactions
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
 import { BudgetRecoveryModal } from '../src/components/notifications/BudgetRecoveryModal';
 import { NotificationSettingsModal } from '../src/components/notifications/NotificationSettingsModal';
+import { VoiceCaptureModal } from '../src/components/voice/VoiceCaptureModal';
 import { SignInGate } from '../src/components/SignInGate';
 import { LedgerProvider } from '../src/context/LedgerContext';
 import { NotificationProvider } from '../src/context/NotificationContext';
+import { VoiceCaptureProvider } from '../src/context/VoiceCaptureContext';
 import { colors, type } from '../src/theme';
 
 function AuthGate() {
@@ -30,12 +32,14 @@ function AuthGate() {
   return (
     <LedgerProvider>
       <NotificationProvider>
-        <Slot />
-        {/* Mount shared modal sheets at root layout so they are accessible from all tabs and routes */}
-        <DayTransactionsSheet />
-        <ManualEntryModal />
-        <BudgetRecoveryModal />
-        <NotificationSettingsModal />
+        <VoiceCaptureProvider>
+          <Slot />
+          <DayTransactionsSheet />
+          <ManualEntryModal />
+          <BudgetRecoveryModal />
+          <NotificationSettingsModal />
+          <VoiceCaptureModal />
+        </VoiceCaptureProvider>
       </NotificationProvider>
     </LedgerProvider>
   );

@@ -15,6 +15,15 @@ const config: ExpoConfig = {
     'expo-secure-store',
     './plugins/withCaptureShortcuts',
     'expo-notifications',
+    [
+      'expo-audio',
+      {
+        microphonePermission:
+          'CARENTA cần quyền truy cập micro để ghi âm khoản chi bằng giọng nói.',
+        recordAudioAndroid: true,
+        enableBackgroundRecording: false,
+      },
+    ],
   ],
 };
 
