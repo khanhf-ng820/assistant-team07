@@ -7,9 +7,9 @@ import hmac
 import logging
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Path, Query, Response, status
 from pydantic import BaseModel, Field, SecretStr
 
 from app.assistant_schemas import (
@@ -30,6 +30,7 @@ from app.auth import (
 )
 from app.errors import ApiHttpError, register_error_handlers
 from app.receipt_ocr import ReceiptExtractor, build_receipt_router
+from app.habits import HabitSuggestionResponse
 from app.reports import build_spending_report
 from app.orchestrator import AssistantOrchestrator, InsightProviderProtocol
 from app.validation import MAX_AMOUNT_VND, FinancialInputError
@@ -74,6 +75,9 @@ logger = logging.getLogger(__name__)
 class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
     service: Literal["carenta-api"] = "carenta-api"
+
+
+HabitId = Annotated[str, Path(pattern=r"^[a-f0-9]{64}$")]
 
 
 class BudgetConfigRequest(BaseModel):
@@ -197,6 +201,36 @@ def create_router(
         if not item:
             raise HTTPException(status_code=404, detail="Transaction not found")
         return item
+
+    @router.get("/habits/suggestion", response_model=HabitSuggestionResponse)
+    def get_habit_suggestion(
+        response: Response, identity: AuthIdentity = Depends(get_current_identity),
+    ) -> HabitSuggestionResponse:
+        response.headers["Cache-Control"] = "no-store"
+        return HabitSuggestionResponse(suggestion=repo.get_habit_suggestion(identity.user_id))
+
+    @router.post("/habits/{suggestion_id}/confirm", response_model=TransactionResponse)
+    def confirm_habit(
+        suggestion_id: HabitId, identity: AuthIdentity = Depends(get_current_identity),
+    ) -> TransactionResponse:
+        try:
+            transaction = repo.confirm_habit(identity.user_id, suggestion_id)
+        except IdempotencyConflictError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except FinancialInputError as error:
+            raise ApiHttpError(status.HTTP_422_UNPROCESSABLE_CONTENT, error.code, error.message) from error
+        if transaction is None:
+            raise ApiHttpError(409, "HABIT_STALE", "This suggestion is no longer available.")
+        active_orchestrator.on_transaction_recorded(identity.user_id, transaction)
+        return transaction
+
+    @router.post("/habits/{suggestion_id}/dismiss", response_model=HabitSuggestionResponse)
+    def dismiss_habit(
+        suggestion_id: HabitId, identity: AuthIdentity = Depends(get_current_identity),
+    ) -> HabitSuggestionResponse:
+        if not repo.dismiss_habit(identity.user_id, suggestion_id):
+            raise ApiHttpError(409, "HABIT_STALE", "This suggestion is no longer available.")
+        return HabitSuggestionResponse(suggestion=None)
 
     # --- Budget Summary (Safe-to-Spend & Recovery) ---
 

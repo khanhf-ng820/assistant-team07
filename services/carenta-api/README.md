@@ -22,6 +22,9 @@ Implements the 100% deterministic budget calculation engine (zero LLM math) and 
 - `GET /api/v1/transactions` (and `/v1/transactions`): List transactions with date and kind filtering.
 - `POST /api/v1/transactions`: Create a transaction (requires `idempotency_key`, returns 409 when the key is reused with a different amount, kind, category, date, or note); updates `ledger_revision`, resolves today's evening reminder on expense entry, and refreshes overspending alerts.
   Amounts are bounded and future dates are rejected; abnormally large entries need `confirm_large_amount: true` (see *Financial input validation* below).
+- `GET /api/v1/habits/suggestion`: Fetch today's recurring expense draft or `{"suggestion":null}`. The response is private and uncached.
+- `POST /api/v1/habits/{suggestion_id}/confirm`: Save the current draft as a transaction. Replaying a successful confirmation returns the original transaction.
+- `POST /api/v1/habits/{suggestion_id}/dismiss`: Hide the current draft and pause that habit for seven days. Confirming or dismissing a superseded draft returns `409 HABIT_STALE`.
 - `POST /api/v1/capture/voice` (alias `POST /v1/captures/voice`): Parse a base64 M4A or WAV clip (at most 2 MB and 30 seconds) into an unsaved Voice Capture draft. Raw audio is processed in memory and is not retained by default.
 - `GET /api/v1/budget/summary`: Budget summary including Safe-to-Spend, daily allowance, and recovered subsequent limits.
 - `GET /api/v1/goals`: List saving goals.
@@ -39,6 +42,12 @@ Implements the 100% deterministic budget calculation engine (zero LLM math) and 
 - `POST /api/v1/internal/jobs/{job_name}/run`: Internal cron sweep across all known Student Identities, guarded by constant-time `X-Scheduler-Secret` matching `CARENTA_SCHEDULER_SECRET` (fails closed with `503` when unset or `403` when missing/invalid).
 
 Interactive OpenAPI documentation is available at `http://localhost:8000/docs`.
+
+## Recurring expense evaluation (issue #58)
+
+The detector uses each student's own recorded expenses and the Asia/Ho_Chi_Minh date. A candidate needs the same normalized note, category, and amount on five distinct days out of the preceding seven, including a matching entry in the last two days. Days with more than one entry for that habit count against consistency. The score combines frequency (70%) and consistency (30%) and must reach 0.80. The score is a heuristic. The test cases in `tests/test_habits.py` exercise the threshold and suppression using synthetic histories.
+
+The endpoint offers one draft at a time and stops offering drafts for the day after confirmation or dismissal. An existing expense with the same category and normalized note suppresses that habit for today. History, confirmations and cooldowns use the service's per-student in-memory repository and reset when the service restarts.
 
 ## Run from repository root
 

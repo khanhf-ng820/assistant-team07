@@ -11,6 +11,7 @@ import { NotificationSettingsModal } from '../src/components/notifications/Notif
 import { VoiceCaptureModal } from '../src/components/voice/VoiceCaptureModal';
 import { SignInGate } from '../src/components/SignInGate';
 import { LedgerProvider } from '../src/context/LedgerContext';
+import { HabitNotificationLink } from '../src/habits/HabitNotificationLink';
 import { NotificationProvider } from '../src/context/NotificationContext';
 import { VoiceCaptureProvider } from '../src/context/VoiceCaptureContext';
 import { colors, type } from '../src/theme';
@@ -51,6 +52,7 @@ export default function RootLayout() {
       <StatusBar style="dark" />
       <AuthProvider>
         <AuthGate />
+        <HabitNotificationLink />
       </AuthProvider>
     </SafeAreaProvider>
   );
