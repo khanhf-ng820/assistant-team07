@@ -66,8 +66,7 @@ The wizard writes `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and the optional backend-
 Start the API first in a new terminal. From the repository root:
 
 ```bash
-uv run --project services/carenta-api --env-file services/carenta-api/.env \
-  uvicorn app.main:app --app-dir services/carenta-api --host 0.0.0.0 --port 8000
+uv run --project services/carenta-api --env-file services/carenta-api/.env uvicorn app.main:app --app-dir services/carenta-api --host 0.0.0.0 --port 8000
 ```
 
 Verify it in another terminal:
@@ -128,9 +127,7 @@ BROWSERSLIST=defaults npm test -- --runInBand
 Run the API tests from the repository root:
 
 ```bash
-uv run --project services/carenta-api python -m pytest \
-  -c services/carenta-api/pyproject.toml \
-  services/carenta-api/tests -q
+uv run --project services/carenta-api python -m pytest -c services/carenta-api/pyproject.toml services/carenta-api/tests -q
 ```
 
 Running `pytest` at the repository root targets the unrelated legacy assistant and fails with `ModuleNotFoundError: assistant`. Use the scoped commands above as the CARENTA baseline.
