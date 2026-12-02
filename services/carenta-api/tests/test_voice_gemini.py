@@ -168,7 +168,8 @@ def test_gemini_voice_parser_uses_inline_part_and_async_generate_content():
     config = call["config"]
     assert isinstance(config, types.GenerateContentConfig)
     assert config.response_mime_type == "application/json"
-    assert config.response_schema is VoiceCaptureDraft
+    assert config.response_schema is None
+    assert config.response_json_schema == VoiceCaptureDraft.model_json_schema()
     assert config.temperature == 0
 
 
@@ -519,3 +520,16 @@ def test_gemini_voice_parser_maps_httpx2_timeout_and_transport_errors():
     assert transport_exc.value.status_code == 502
     assert transport_exc.value.code == "VOICE_PROVIDER_ERROR"
     assert "AIza-secret" not in transport_exc.value.message
+
+
+def test_voice_schema_is_sent_as_json_schema_not_legacy_schema():
+    """Regression: a Pydantic model with extra="forbid" in `response_schema` makes the
+    SDK send `additional_properties`, which Gemini rejects with 400 INVALID_ARGUMENT
+    (every voice capture then failed with 502 VOICE_PROVIDER_ERROR)."""
+    schema = VoiceCaptureDraft.model_json_schema()
+    assert schema.get("additionalProperties") is False  # why the legacy field fails
+    config = types.GenerateContentConfig(
+        response_mime_type="application/json", response_json_schema=schema, temperature=0
+    )
+    assert config.response_schema is None
+    assert config.response_json_schema["additionalProperties"] is False
