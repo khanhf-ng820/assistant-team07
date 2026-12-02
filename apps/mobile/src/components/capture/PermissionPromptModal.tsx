@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CapturePermissionKind } from '../../capture/permissions';
 import { useCapture } from '../../context/CaptureContext';
 import { colors, radius, shadows, spacing, typography } from '../../theme';
+import { Button } from '../Button';
 
 const PERMISSION_COPY: Record<
   CapturePermissionKind,
@@ -94,48 +95,44 @@ export function PermissionPromptModal() {
 
           <View style={styles.actions}>
             {outcome === 'denied' ? (
-              <Pressable
-                accessibilityRole="button"
+              <Button
+                variant="primary"
+                title="Thử cấp quyền lại"
                 accessibilityLabel="Thử cấp quyền lại"
                 onPress={() => void retryPermission()}
-                style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
                 testID="permission-retry-button"
-              >
-                <Text style={styles.primaryButtonText}>Thử cấp quyền lại</Text>
-              </Pressable>
+              />
             ) : null}
 
             {outcome === 'blocked' ? (
-              <Pressable
-                accessibilityRole="button"
+              <Button
+                variant="primary"
+                title="Mở Cài đặt"
                 accessibilityLabel="Mở Cài đặt"
                 onPress={() => void openSettingsForPermission()}
-                style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
                 testID="permission-open-settings-button"
-              >
-                <Text style={styles.primaryButtonText}>Mở Cài đặt</Text>
-              </Pressable>
+              />
             ) : null}
 
-            <Pressable
-              accessibilityRole="button"
+            <Button
+              variant="outline"
+              title="Nhập thủ công thay thế"
               accessibilityLabel="Nhập thủ công thay thế"
               onPress={fallbackToManualEntry}
-              style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
+              style={styles.secondaryButton}
+              textStyle={styles.secondaryButtonText}
               testID="permission-fallback-manual-button"
-            >
-              <Text style={styles.secondaryButtonText}>Nhập thủ công thay thế</Text>
-            </Pressable>
+            />
 
-            <Pressable
-              accessibilityRole="button"
+            <Button
+              variant="ghost"
+              title="Đóng"
               accessibilityLabel="Đóng"
               onPress={dismissPermissionPrompt}
-              style={({ pressed }) => [styles.ghostButton, pressed && styles.pressed]}
+              style={styles.ghostButton}
+              textStyle={styles.ghostButtonText}
               testID="permission-close-button"
-            >
-              <Text style={styles.ghostButtonText}>Đóng</Text>
-            </Pressable>
+            />
           </View>
         </View>
       </SafeAreaView>
@@ -204,45 +201,17 @@ const styles = StyleSheet.create({
     gap: spacing.sm + 2,
     marginTop: spacing.xs,
   },
-  primaryButton: {
-    minHeight: 48,
-    borderRadius: radius.md + 2,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.lg,
-  },
-  primaryButtonText: {
-    ...typography.bodyBold,
-    color: colors.surface,
-  },
   secondaryButton: {
-    minHeight: 48,
-    borderRadius: radius.md + 2,
     backgroundColor: colors.primaryTint,
-    borderWidth: 1,
     borderColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.lg,
   },
   secondaryButtonText: {
-    ...typography.bodyBold,
     color: colors.primary,
   },
   ghostButton: {
-    minHeight: 48,
-    borderRadius: radius.md + 2,
     backgroundColor: colors.surfaceSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.lg,
   },
   ghostButtonText: {
-    ...typography.bodyBold,
     color: colors.muted,
-  },
-  pressed: {
-    opacity: 0.8,
   },
 });

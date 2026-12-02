@@ -3,6 +3,7 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCapture } from '../../context/CaptureContext';
 import { colors, radius, spacing, typography } from '../../theme';
+import { Button } from '../Button';
 
 interface VoiceRecorderShellModalProps {
   renderRecorder?: () => React.ReactNode;
@@ -63,25 +64,24 @@ export function VoiceRecorderShellModal({ renderRecorder }: VoiceRecorderShellMo
           )}
 
           <View style={styles.actionsRow}>
-            <Pressable
-              accessibilityRole="button"
+            <Button
+              variant="danger"
+              title="Hủy"
               accessibilityLabel="Hủy ghi âm"
               onPress={cancelCapture}
-              style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed]}
+              style={styles.cancelButton}
+              textStyle={styles.cancelButtonText}
               testID="voice-shell-cancel"
-            >
-              <Text style={styles.cancelButtonText}>Hủy</Text>
-            </Pressable>
+            />
 
-            <Pressable
-              accessibilityRole="button"
+            <Button
+              variant="primary"
+              title="Nhập thủ công"
               accessibilityLabel="Chuyển sang nhập thủ công"
               onPress={fallbackToManualEntry}
-              style={({ pressed }) => [styles.manualButton, pressed && styles.pressed]}
+              style={styles.manualButton}
               testID="voice-fallback-manual-button"
-            >
-              <Text style={styles.manualButtonText}>Nhập thủ công</Text>
-            </Pressable>
+            />
           </View>
         </SafeAreaView>
       </View>
@@ -152,27 +152,13 @@ const styles = StyleSheet.create({
   },
   cancelButton: {
     flex: 1,
-    minHeight: 48,
-    borderRadius: radius.md + 2,
     backgroundColor: colors.dangerSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   cancelButtonText: {
-    ...typography.bodyBold,
     color: colors.text,
   },
   manualButton: {
     flex: 2,
-    minHeight: 48,
-    borderRadius: radius.md + 2,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  manualButtonText: {
-    ...typography.bodyBold,
-    color: colors.surface,
   },
   pressed: {
     opacity: 0.8,
