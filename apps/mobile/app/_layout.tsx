@@ -6,10 +6,13 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../src/auth/AuthContext';
 import { DayTransactionsSheet } from '../src/components/calendar/DayTransactionsSheet';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
+import { BudgetRecoveryModal } from '../src/components/notifications/BudgetRecoveryModal';
+import { NotificationSettingsModal } from '../src/components/notifications/NotificationSettingsModal';
 import { VoiceCaptureModal } from '../src/components/voice/VoiceCaptureModal';
 import { SignInGate } from '../src/components/SignInGate';
 import { LedgerProvider } from '../src/context/LedgerContext';
 import { HabitNotificationLink } from '../src/habits/HabitNotificationLink';
+import { NotificationProvider } from '../src/context/NotificationContext';
 import { VoiceCaptureProvider } from '../src/context/VoiceCaptureContext';
 import { colors, type } from '../src/theme';
 
@@ -29,13 +32,16 @@ function AuthGate() {
   }
   return (
     <LedgerProvider>
-      <VoiceCaptureProvider>
-        <Slot />
-        {/* Mount shared modal sheets at root layout so they are accessible from all tabs and routes */}
-        <DayTransactionsSheet />
-        <ManualEntryModal />
-        <VoiceCaptureModal />
-      </VoiceCaptureProvider>
+      <NotificationProvider>
+        <VoiceCaptureProvider>
+          <Slot />
+          <DayTransactionsSheet />
+          <ManualEntryModal />
+          <BudgetRecoveryModal />
+          <NotificationSettingsModal />
+          <VoiceCaptureModal />
+        </VoiceCaptureProvider>
+      </NotificationProvider>
     </LedgerProvider>
   );
 }

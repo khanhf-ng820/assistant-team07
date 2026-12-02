@@ -107,3 +107,43 @@ class BudgetSummaryResponse(BaseModel):
         description="True if total safe-to-spend is completely depleted"
     )
     engine: str = Field(default="deterministic_zero_llm_math", description="Calculation engine")
+
+
+ReportPeriod = Literal["week", "month", "year"]
+
+
+class ReportBarItem(BaseModel):
+    label: str
+    start_date: dt.date
+    end_date: dt.date
+    total_expense: int
+    total_income: int
+
+
+class CategoryBreakdownItem(BaseModel):
+    category: str
+    amount: int
+    percentage: float
+
+
+class CoachingNudgeItem(BaseModel):
+    id: str
+    title: str
+    message: str
+    severity: Literal["info", "warning", "positive"]
+    category: str | None = None
+    suggested_daily_cut: int = 0
+
+
+class SpendingReportResponse(BaseModel):
+    period: ReportPeriod
+    start_date: dt.date
+    end_date: dt.date
+    total_expense: int
+    total_income: int
+    previous_total_expense: int
+    change_percent: float | None = None
+    bars: list[ReportBarItem]
+    categories: list[CategoryBreakdownItem]
+    coaching_nudges: list[CoachingNudgeItem]
+    engine: str = "deterministic_zero_llm_math"
