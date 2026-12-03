@@ -183,7 +183,10 @@ class GeminiVoiceParser:
                     contents=[prompt, audio_part],
                     config=types.GenerateContentConfig(
                         response_mime_type="application/json",
-                        response_schema=VoiceCaptureDraft,
+                        # JSON Schema form: VoiceCaptureDraft forbids extra fields, so its schema
+                        # carries additionalProperties=false, which the legacy `response_schema`
+                        # field rejects with 400 INVALID_ARGUMENT ("additional_properties").
+                        response_json_schema=VoiceCaptureDraft.model_json_schema(),
                         temperature=0,
                     ),
                 )
