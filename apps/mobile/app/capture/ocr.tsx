@@ -11,8 +11,10 @@ import { isApiError } from '../../src/api/errors';
 import { useAuth } from '../../src/auth/AuthContext';
 import { Button } from '../../src/components/Button';
 import { Header } from '../../src/components/Header';
+import { useLedger } from '../../src/context/LedgerContext';
 import { formatVnd } from '../../src/format';
 import { colors, radius, spacing, typography } from '../../src/theme';
+import { fromReceiptOcrDraft, type AiExpenseDraft } from '../../src/types/aiDraft';
 import { CATEGORIES, formatVietnameseDate } from '../../src/types/transaction';
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -63,11 +65,12 @@ function DraftResult({ draft }: { draft: ReceiptOcrDraft }) {
 export default function ReceiptCaptureScreen() {
   const router = useRouter();
   const { apiClient } = useAuth();
+  const { openAiConfirmation, openManualEntry } = useLedger();
   const [permission, requestPermission] = useCameraPermissions();
   const [cameraOpen, setCameraOpen] = useState(false);
   const [ready, setReady] = useState(false);
   const [photo, setPhoto] = useState<string | null>(null);
-  const [draft, setDraft] = useState<ReceiptOcrDraft | null>(null);
+  const [draft, setDraft] = useState<{ receipt: ReceiptOcrDraft; review: AiExpenseDraft } | null>(null);
   const [busy, setBusy] = useState<'photo' | 'ocr' | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const camera = useRef<CameraView>(null);
@@ -198,7 +201,9 @@ export default function ReceiptCaptureScreen() {
       const result = await apiClient.extractReceipt(encoded, { signal });
       if (signal.aborted) return;
       setSelectedImage(null);
-      setDraft(result);
+      const review = fromReceiptOcrDraft(result);
+      setDraft({ receipt: result, review });
+      openAiConfirmation(review);
     });
   }
 
@@ -211,7 +216,8 @@ export default function ReceiptCaptureScreen() {
       <ScrollView contentContainerStyle={styles.content}>
         {draft ? (
           <>
-            <DraftResult draft={draft} />
+            <DraftResult draft={draft.receipt} />
+            <Button title="Kiểm tra và xác nhận" onPress={() => openAiConfirmation(draft.review)} />
             <Button title="Quét ảnh khác" variant="outline" onPress={() => setDraft(null)} />
           </>
         ) : (
@@ -250,6 +256,9 @@ export default function ReceiptCaptureScreen() {
               <>
                 <Text style={styles.detail}>Ảnh sẽ được gửi đến Google Gemini để đọc thông tin.</Text>
                 <Button title={busy === 'ocr' ? 'Đang đọc ảnh…' : 'Đọc ảnh bằng AI'} onPress={readPhoto} disabled={!!busy} loading={busy === 'ocr'} />
+                {message ? (
+                  <Button title="Nhập thủ công" variant="outline" onPress={() => openManualEntry()} />
+                ) : null}
                 <Button title="Bỏ ảnh" variant="outline" disabled={!!busy} onPress={() => {
                   setSelectedImage(null);
                   setMessage(null);
