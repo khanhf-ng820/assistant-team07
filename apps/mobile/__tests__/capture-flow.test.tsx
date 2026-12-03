@@ -9,6 +9,12 @@ import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModa
 import { CaptureProvider, useCapture } from '../src/context/CaptureContext';
 import { LedgerProvider } from '../src/context/LedgerContext';
 import { colors } from '../src/theme';
+import { selectCaptureChooserOption } from './helpers/captureChooser';
+
+async function selectChooserOption(optionTestId: string) {
+  await fireEvent.press(screen.getByTestId('open-chooser'));
+  await selectCaptureChooserOption(screen.getByTestId(optionTestId));
+}
 
 function CaptureHarness({
   adapters,
@@ -74,8 +80,7 @@ describe('Phase 2 capture flow & hardware permissions', () => {
     };
 
     await render(<CaptureHarness adapters={adapters} />);
-    await fireEvent.press(screen.getByTestId('open-chooser'));
-    await fireEvent.press(screen.getByTestId('capture-option-ocr'));
+    await selectChooserOption('capture-option-ocr');
 
     await waitFor(() => {
       expect(screen.getByTestId('capture-flow-state')).toHaveTextContent('camera_preview');
@@ -110,8 +115,7 @@ describe('Phase 2 capture flow & hardware permissions', () => {
     };
 
     await render(<CaptureHarness adapters={adapters} />);
-    await fireEvent.press(screen.getByTestId('open-chooser'));
-    await fireEvent.press(screen.getByTestId('capture-option-ocr'));
+    await selectChooserOption('capture-option-ocr');
 
     await waitFor(() => {
       expect(screen.getByTestId('permission-retry-button')).toBeTruthy();
@@ -153,8 +157,7 @@ describe('Phase 2 capture flow & hardware permissions', () => {
     };
 
     await render(<CaptureHarness adapters={adapters} />);
-    await fireEvent.press(screen.getByTestId('open-chooser'));
-    await fireEvent.press(screen.getByTestId('capture-option-voice'));
+    await selectChooserOption('capture-option-voice');
 
     await waitFor(() => {
       expect(screen.getByTestId('permission-open-settings-button')).toBeTruthy();
@@ -195,8 +198,7 @@ describe('Phase 2 capture flow & hardware permissions', () => {
     };
 
     await render(<CaptureHarness adapters={adapters} />);
-    await fireEvent.press(screen.getByTestId('open-chooser'));
-    await fireEvent.press(screen.getByTestId('capture-option-ocr'));
+    await selectChooserOption('capture-option-ocr');
 
     await waitFor(() => {
       expect(screen.getByTestId('capture-flow-state')).toHaveTextContent('camera_preview');
@@ -215,8 +217,7 @@ describe('Phase 2 capture flow & hardware permissions', () => {
     };
 
     await render(<CaptureHarness adapters={adapters} />);
-    await fireEvent.press(screen.getByTestId('open-chooser'));
-    await fireEvent.press(screen.getByTestId('capture-option-voice'));
+    await selectChooserOption('capture-option-voice');
 
     await waitFor(() => {
       expect(screen.getByTestId('capture-flow-state')).toHaveTextContent('recording');
@@ -242,8 +243,7 @@ describe('Phase 2 capture flow & hardware permissions', () => {
         onVoiceGranted={onVoiceGranted}
       />
     );
-    await fireEvent.press(screen.getByTestId('open-chooser'));
-    await fireEvent.press(screen.getByTestId('capture-option-ocr'));
+    await selectChooserOption('capture-option-ocr');
 
     await waitFor(() => {
       expect(onOcrGranted).toHaveBeenCalledTimes(1);
@@ -261,8 +261,7 @@ describe('Phase 2 capture flow & hardware permissions', () => {
   it('tracks manual_entry state via CaptureChooser and resets to idle on close', async () => {
     await render(<CaptureHarness />);
 
-    await fireEvent.press(screen.getByTestId('open-chooser'));
-    await fireEvent.press(screen.getByTestId('capture-option-manual'));
+    await selectChooserOption('capture-option-manual');
 
     expect(screen.getByTestId('capture-flow-state')).toHaveTextContent('manual_entry');
     expect(screen.getByText('Thêm khoản chi')).toBeVisible();
@@ -299,8 +298,7 @@ describe('Phase 2 capture flow & hardware permissions', () => {
     };
 
     await render(<CaptureHarness adapters={adapters} />);
-    await fireEvent.press(screen.getByTestId('open-chooser'));
-    await fireEvent.press(screen.getByTestId('capture-option-ocr'));
+    await selectChooserOption('capture-option-ocr');
 
     await waitFor(() => {
       expect(screen.getByTestId('capture-flow-state')).toHaveTextContent('camera_preview');

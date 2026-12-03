@@ -6,6 +6,7 @@ import { Card } from '../src/components/Card';
 import { CaptureChooser } from '../src/components/CaptureChooser';
 import { Header } from '../src/components/Header';
 import { Toast } from '../src/components/Toast';
+import { selectCaptureChooserOption } from './helpers/captureChooser';
 import { colors, radius, shadows, spacing, theme, typography } from '../src/theme';
 
 describe('Theme and Figma Design Tokens', () => {
@@ -245,7 +246,7 @@ describe('CaptureChooser Integration', () => {
     expect(screen.getByText('Chọn phương thức để ghi nhận khoản chi tiêu mới.')).toBeDefined();
     const manualBtn = screen.getByRole('button', { name: 'Nhập thủ công' });
     expect(manualBtn).toBeEnabled();
-    await fireEvent.press(manualBtn);
+    await selectCaptureChooserOption(manualBtn);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onSelectManual).toHaveBeenCalledTimes(1);
   });
@@ -262,7 +263,7 @@ describe('CaptureChooser Integration', () => {
     );
     const manualBtn = screen.getByRole('button', { name: 'Nhập thủ công' });
     expect(manualBtn).toBeEnabled();
-    await fireEvent.press(manualBtn);
+    await selectCaptureChooserOption(manualBtn);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onSelectMethod).toHaveBeenCalledWith('manual');
   });

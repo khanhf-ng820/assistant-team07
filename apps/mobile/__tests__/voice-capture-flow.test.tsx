@@ -5,6 +5,7 @@ import { ApiError, normalizeHttpError } from '../src/api/errors';
 import { createFetchTransport, type HttpTransport } from '../src/api/transport';
 import { AuthProvider } from '../src/auth/AuthContext';
 import { CaptureChooser } from '../src/components/CaptureChooser';
+import { selectCaptureChooserOption } from './helpers/captureChooser';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
 import { VoiceCaptureModal } from '../src/components/voice/VoiceCaptureModal';
 import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
@@ -110,7 +111,7 @@ describe('Voice Capture end-to-end upload, reveal & review flow (#115)', () => {
     expect(screen.getByTestId('flow-state')).toHaveTextContent('idle');
 
     // Open Voice Capture from CaptureChooser
-    await fireEvent.press(screen.getByRole('button', { name: 'Ghi âm' }));
+    await selectCaptureChooserOption(screen.getByRole('button', { name: 'Ghi âm' }));
     await waitFor(() => {
       expect(screen.getByTestId('voice-recording-bar')).toBeTruthy();
       expect(screen.getByTestId('flow-state')).toHaveTextContent('recording');
@@ -209,7 +210,7 @@ describe('Voice Capture end-to-end upload, reveal & review flow (#115)', () => {
     const initialTxCount = Number(screen.getByTestId('tx-count').props.children);
     const initialBalance = Number(screen.getByTestId('balance').props.children);
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Ghi âm' }));
+    await selectCaptureChooserOption(screen.getByRole('button', { name: 'Ghi âm' }));
     await waitFor(() => expect(screen.getByTestId('voice-recording-bar')).toBeTruthy());
     await fireEvent.press(screen.getByRole('button', { name: 'Dừng ghi âm' }));
 
@@ -276,7 +277,7 @@ describe('Voice Capture end-to-end upload, reveal & review flow (#115)', () => {
       </AuthProvider>
     );
     const initial = Number(screen.getByTestId('tx-count').props.children);
-    await fireEvent.press(screen.getByRole('button', { name: 'Ghi âm' }));
+    await selectCaptureChooserOption(screen.getByRole('button', { name: 'Ghi âm' }));
     await fireEvent.press(await screen.findByRole('button', { name: 'Dừng ghi âm' }));
     await act(async () => { jest.advanceTimersByTime(1000); });
     const confirm = await screen.findByRole('button', { name: 'Xác nhận' });

@@ -1,4 +1,5 @@
 import { fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+import { selectCaptureChooserOption } from './helpers/captureChooser';
 import StatsScreen from '../app/(tabs)/index';
 import TabsLayout from '../app/(tabs)/_layout';
 import SavingsScreen from '../app/(tabs)/savings';
@@ -15,7 +16,7 @@ const routes = {
 
 async function openManualEntry() {
   await fireEvent.press(screen.getByRole('button', { name: 'Thêm giao dịch' }));
-  await fireEvent.press(screen.getByRole('button', { name: 'Nhập thủ công' }));
+  await selectCaptureChooserOption(screen.getByRole('button', { name: 'Nhập thủ công' }));
 }
 
 async function clearDefaultAmount() {

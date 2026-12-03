@@ -1,6 +1,7 @@
 import React from 'react';
 import { Linking } from 'react-native';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
+import { selectCaptureChooserOption } from './helpers/captureChooser';
 import { CaptureChooser } from '../src/components/CaptureChooser';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
 import { VoiceCaptureModal } from '../src/components/voice/VoiceCaptureModal';
@@ -79,7 +80,7 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
 
     const voiceOption = screen.getByRole('button', { name: 'Ghi âm' });
     expect(voiceOption).toBeEnabled();
-    await fireEvent.press(voiceOption);
+    await selectCaptureChooserOption(voiceOption);
 
     await waitFor(() => {
       expect(screen.getByTestId('voice-recording-bar')).toBeTruthy();
@@ -140,7 +141,7 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
         </LedgerProvider>
       );
 
-      await fireEvent.press(screen.getByRole('button', { name: 'Ghi âm' }));
+      await selectCaptureChooserOption(screen.getByRole('button', { name: 'Ghi âm' }));
       await waitFor(() => {
         expect(screen.getByText('Quyền micro đã bị chặn')).toBeVisible();
       });

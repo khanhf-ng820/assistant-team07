@@ -65,13 +65,33 @@ export function CaptureChooser({
   const openManualFromLedger = ledger?.openManualEntry;
 
   const [rendered, setRendered] = useState(visible);
-  if (visible && !rendered) {
-    setRendered(true);
+  const [prevVisible, setPrevVisible] = useState(visible);
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (visible) {
+      setRendered(true);
+    }
   }
 
   const fadeAnim = useRef(new Animated.Value(visible ? 1 : 0)).current;
   const slideAnim = useRef(new Animated.Value(visible ? 0 : 20)).current;
   const reduceMotionRef = useRef(false);
+  const pendingMethodRef = useRef<CaptureMethodId | null>(null);
+  const selectionLockedRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      pendingMethodRef.current = null;
+      selectionLockedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (visible) {
+      pendingMethodRef.current = null;
+      selectionLockedRef.current = false;
+    }
+  }, [visible]);
 
   useEffect(() => {
     let cancelled = false;
@@ -169,9 +189,7 @@ export function CaptureChooser({
     };
   }, [fadeAnim, rendered, slideAnim, visible]);
 
-  const handleSelect = (method: CaptureMethodId) => {
-    onClose();
-
+  const dispatchMethod = (method: CaptureMethodId) => {
     if (method === 'manual') {
       const manualCallback = onSelectManual ?? onManualSelect;
       if (manualCallback) {
@@ -202,6 +220,31 @@ export function CaptureChooser({
     onSelectMethod?.(method);
   };
 
+  const handleSelect = (method: CaptureMethodId) => {
+    if (selectionLockedRef.current) return;
+    selectionLockedRef.current = true;
+
+    fadeAnim.setValue(0);
+    slideAnim.setValue(20);
+    setRendered(false);
+    onClose();
+
+    if (Platform.OS === 'ios') {
+      // Wait for iOS UIKit Modal dismissal before presenting a follow-up Modal
+      pendingMethodRef.current = method;
+      return;
+    }
+
+    dispatchMethod(method);
+  };
+
+  const handleModalDismiss = () => {
+    const pending = pendingMethodRef.current;
+    if (!pending) return;
+    pendingMethodRef.current = null;
+    dispatchMethod(pending);
+  };
+
   return (
     <Modal
       testID="capture-modal"
@@ -209,6 +252,7 @@ export function CaptureChooser({
       transparent
       animationType="none"
       onRequestClose={onClose}
+      onDismiss={handleModalDismiss}
     >
       <Animated.View style={[styles.backdropContainer, { opacity: fadeAnim }]}>
         <SafeAreaView

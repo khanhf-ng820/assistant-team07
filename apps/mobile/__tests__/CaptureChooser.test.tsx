@@ -1,6 +1,15 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { AccessibilityInfo } from 'react-native';
-import { CaptureChooser } from '../src/components/CaptureChooser';
+import { AccessibilityInfo, Platform } from 'react-native';
+import { CaptureChooser, type CaptureChooserProps } from '../src/components/CaptureChooser';
+import { selectCaptureChooserOption } from './helpers/captureChooser';
+
+async function reopenChooser(
+  rerender: (element: React.ReactElement) => Promise<void>,
+  props: Omit<CaptureChooserProps, 'visible'>
+) {
+  await rerender(<CaptureChooser {...props} visible={false} />);
+  await rerender(<CaptureChooser {...props} visible />);
+}
 
 describe('CaptureChooser', () => {
   it('handles the native Back request without selecting a capture method', async () => {
@@ -23,15 +32,8 @@ describe('CaptureChooser', () => {
     const onSelectOcr = jest.fn();
     const onSelectVoice = jest.fn();
 
-    await render(
-      <CaptureChooser
-        visible
-        onClose={onClose}
-        onSelectManual={onSelectManual}
-        onSelectOcr={onSelectOcr}
-        onSelectVoice={onSelectVoice}
-      />
-    );
+    const props = { onClose, onSelectManual, onSelectOcr, onSelectVoice };
+    const { rerender } = await render(<CaptureChooser visible {...props} />);
 
     const manualBtn = screen.getByRole('button', { name: 'Nhập thủ công' });
     const ocrBtn = screen.getByRole('button', { name: 'Quét hóa đơn' });
@@ -41,16 +43,33 @@ describe('CaptureChooser', () => {
     expect(ocrBtn).toBeEnabled();
     expect(voiceBtn).toBeEnabled();
 
+    let captureModal = screen.getByTestId('capture-modal');
     await fireEvent.press(ocrBtn);
     expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onSelectOcr).not.toHaveBeenCalled();
+    await act(async () => {
+      captureModal.props.onDismiss?.();
+    });
     expect(onSelectOcr).toHaveBeenCalledTimes(1);
 
-    await fireEvent.press(voiceBtn);
+    await reopenChooser(rerender, props);
+    captureModal = screen.getByTestId('capture-modal');
+    await fireEvent.press(screen.getByRole('button', { name: 'Ghi âm' }));
     expect(onClose).toHaveBeenCalledTimes(2);
+    expect(onSelectVoice).not.toHaveBeenCalled();
+    await act(async () => {
+      captureModal.props.onDismiss?.();
+    });
     expect(onSelectVoice).toHaveBeenCalledTimes(1);
 
-    await fireEvent.press(manualBtn);
+    await reopenChooser(rerender, props);
+    captureModal = screen.getByTestId('capture-modal');
+    await fireEvent.press(screen.getByRole('button', { name: 'Nhập thủ công' }));
     expect(onClose).toHaveBeenCalledTimes(3);
+    expect(onSelectManual).not.toHaveBeenCalled();
+    await act(async () => {
+      captureModal.props.onDismiss?.();
+    });
     expect(onSelectManual).toHaveBeenCalledTimes(1);
   });
 
@@ -61,20 +80,20 @@ describe('CaptureChooser', () => {
     const onSelectVoice = jest.fn();
     const onSelectMethod = jest.fn();
 
-    await render(
-      <CaptureChooser
-        visible
-        onClose={onClose}
-        onSelectManual={onSelectManual}
-        onSelectOcr={onSelectOcr}
-        onSelectVoice={onSelectVoice}
-        onSelectMethod={onSelectMethod}
-      />
-    );
+    const props = {
+      onClose,
+      onSelectManual,
+      onSelectOcr,
+      onSelectVoice,
+      onSelectMethod,
+    };
+    const { rerender } = await render(<CaptureChooser visible {...props} />);
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Nhập thủ công' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Quét hóa đơn' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Ghi âm' }));
+    await selectCaptureChooserOption(screen.getByRole('button', { name: 'Nhập thủ công' }));
+    await reopenChooser(rerender, props);
+    await selectCaptureChooserOption(screen.getByRole('button', { name: 'Quét hóa đơn' }));
+    await reopenChooser(rerender, props);
+    await selectCaptureChooserOption(screen.getByRole('button', { name: 'Ghi âm' }));
 
     expect(onSelectManual).toHaveBeenCalledTimes(1);
     expect(onSelectOcr).toHaveBeenCalledTimes(1);
@@ -123,5 +142,79 @@ describe('CaptureChooser', () => {
       reduceMotionSpy.mockRestore();
       jest.useRealTimers();
     }
+  });
+
+  it('dispatches immediately on non-iOS platforms and guards against double-taps', async () => {
+    const originalOS = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+    const onClose = jest.fn();
+    const onSelectManual = jest.fn();
+
+    try {
+      await render(<CaptureChooser visible onClose={onClose} onSelectManual={onSelectManual} />);
+
+      const manualBtn = screen.getByRole('button', { name: 'Nhập thủ công' });
+      await fireEvent.press(manualBtn);
+      await fireEvent.press(manualBtn);
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(onSelectManual).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { value: originalOS, configurable: true });
+    }
+  });
+
+  it('guards against rapid double-taps and duplicate onDismiss on iOS', async () => {
+    const onClose = jest.fn();
+    const onSelectManual = jest.fn();
+
+    await render(<CaptureChooser visible onClose={onClose} onSelectManual={onSelectManual} />);
+
+    const captureModal = screen.getByTestId('capture-modal');
+    const manualBtn = screen.getByRole('button', { name: 'Nhập thủ công' });
+    await fireEvent.press(manualBtn);
+    await fireEvent.press(manualBtn);
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onSelectManual).not.toHaveBeenCalled();
+
+    await act(async () => {
+      captureModal.props.onDismiss?.();
+      captureModal.props.onDismiss?.();
+    });
+
+    expect(onSelectManual).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not dispatch any method when onDismiss fires after closing without selection', async () => {
+    const onClose = jest.fn();
+    const onSelectManual = jest.fn();
+    const onSelectOcr = jest.fn();
+    const onSelectVoice = jest.fn();
+    const onSelectMethod = jest.fn();
+
+    await render(
+      <CaptureChooser
+        visible
+        onClose={onClose}
+        onSelectManual={onSelectManual}
+        onSelectOcr={onSelectOcr}
+        onSelectVoice={onSelectVoice}
+        onSelectMethod={onSelectMethod}
+      />
+    );
+
+    const captureModal = screen.getByTestId('capture-modal');
+    await fireEvent.press(screen.getByRole('button', { name: 'Đóng lựa chọn' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      captureModal.props.onDismiss?.();
+    });
+
+    expect(onSelectManual).not.toHaveBeenCalled();
+    expect(onSelectOcr).not.toHaveBeenCalled();
+    expect(onSelectVoice).not.toHaveBeenCalled();
+    expect(onSelectMethod).not.toHaveBeenCalled();
   });
 });
