@@ -1,9 +1,10 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useLedger } from '../../context/LedgerContext';
 import { todayInVietnam } from '../../savings/goal';
 import { colors, type } from '../../theme';
 import { formatCompactK, formatIsoDate, formatVND, parseIsoDate } from '../../types/transaction';
+import { PressableScale } from '../PressableScale';
 
 interface MonthCalendarProps {
   mode?: 'compact' | 'detailed';
@@ -151,7 +152,7 @@ export function MonthCalendar({
       {/* Detailed Mode Top Navigation Header */}
       {mode === 'detailed' ? (
         <View style={styles.detailedHeaderRow}>
-          <Pressable
+          <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Quay lại"
             onPress={onBackPress}
@@ -160,7 +161,7 @@ export function MonthCalendar({
             testID="calendar-back-button"
           >
             <Text style={styles.backChevron}>‹</Text>
-          </Pressable>
+          </PressableScale>
           <Text accessibilityRole="header" style={styles.detailedHeaderTitle}>
             Lịch chi tiêu tháng
           </Text>
@@ -169,7 +170,7 @@ export function MonthCalendar({
 
       {/* Month Title & Arrow Controls */}
       <View style={styles.monthSelectorRow}>
-        <Pressable
+        <PressableScale
           accessibilityRole={mode === 'compact' ? 'button' : 'header'}
           accessibilityLabel={
             mode === 'compact'
@@ -177,6 +178,7 @@ export function MonthCalendar({
               : `Tháng ${activeMonth} năm ${activeYear}`
           }
           onPress={mode === 'compact' ? onOpenDetailed : undefined}
+          disabled={mode !== 'compact'}
           hitSlop={8}
           style={({ pressed }) => [
             styles.monthTitleButton,
@@ -187,11 +189,11 @@ export function MonthCalendar({
           <Text style={styles.monthTitleText}>
             Tháng {activeMonth} năm {activeYear}
           </Text>
-        </Pressable>
+        </PressableScale>
 
         <View style={styles.monthControls}>
           {!isViewingCurrentMonth ? (
-            <Pressable
+            <PressableScale
               accessibilityRole="button"
               accessibilityLabel="Quay về hôm nay"
               onPress={handleJumpToToday}
@@ -200,9 +202,9 @@ export function MonthCalendar({
               testID="today-month-button"
             >
               <Text style={styles.todayButtonText}>Hôm nay</Text>
-            </Pressable>
+            </PressableScale>
           ) : null}
-          <Pressable
+          <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Tháng trước"
             onPress={handlePrevMonth}
@@ -211,8 +213,8 @@ export function MonthCalendar({
             testID="prev-month-button"
           >
             <Text style={styles.arrowIcon}>‹</Text>
-          </Pressable>
-          <Pressable
+          </PressableScale>
+          <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Tháng sau"
             onPress={handleNextMonth}
@@ -221,7 +223,7 @@ export function MonthCalendar({
             testID="next-month-button"
           >
             <Text style={styles.arrowIcon}>›</Text>
-          </Pressable>
+          </PressableScale>
         </View>
       </View>
 
@@ -247,7 +249,7 @@ export function MonthCalendar({
             : 'chưa có chi tiêu';
 
           return (
-            <Pressable
+            <PressableScale
               key={cell.dateKey}
               accessibilityRole="button"
               accessibilityLabel={`Ngày ${cell.dayNumber} tháng ${cell.month}, ${
@@ -260,6 +262,7 @@ export function MonthCalendar({
               onPress={() => handleDayPress(cell)}
               disabled={!cell.isCurrentMonth}
               hitSlop={4}
+              activeScale={0.93}
               style={({ pressed }) => [
                 styles.cell,
                 mode === 'detailed' && styles.detailedCell,
@@ -306,7 +309,7 @@ export function MonthCalendar({
               ) : (
                 <View style={styles.statusDotPlaceholder} />
               )}
-            </Pressable>
+            </PressableScale>
           );
         })}
       </View>

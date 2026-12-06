@@ -1,8 +1,9 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import type { ReportPeriod, SpendingReportResponse } from '../../api/contracts';
 import { formatVnd } from '../../format';
 import { colors, type } from '../../theme';
+import { PressableScale } from '../PressableScale';
 
 const PERIOD_OPTIONS: { key: ReportPeriod; label: string }[] = [
   { key: 'week', label: 'Tuần' },
@@ -61,19 +62,20 @@ export function SpendingChartsCard({
         {PERIOD_OPTIONS.map((opt) => {
           const active = opt.key === period;
           return (
-            <Pressable
+            <PressableScale
               key={opt.key}
               accessibilityRole="button"
               accessibilityLabel={`Xem theo ${opt.label}`}
               accessibilityState={{ selected: active }}
               onPress={() => onChangePeriod(opt.key)}
+              activeScale={0.95}
               style={[styles.togglePill, active && styles.togglePillActive]}
               testID={`period-toggle-${opt.key}`}
             >
               <Text style={[styles.toggleText, active && styles.toggleTextActive]}>
                 {opt.label}
               </Text>
-            </Pressable>
+            </PressableScale>
           );
         })}
       </View>

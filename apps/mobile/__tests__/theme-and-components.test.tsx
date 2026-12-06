@@ -5,6 +5,7 @@ import { Button } from '../src/components/Button';
 import { Card } from '../src/components/Card';
 import { CaptureChooser } from '../src/components/CaptureChooser';
 import { Header } from '../src/components/Header';
+import { PressableScale } from '../src/components/PressableScale';
 import { Toast } from '../src/components/Toast';
 import { selectCaptureChooserOption } from './helpers/captureChooser';
 import { colors, radius, shadows, spacing, theme, typography } from '../src/theme';
@@ -275,5 +276,42 @@ describe('CaptureChooser Integration', () => {
     expect(sheet.props.onStartShouldSetResponder()).toBe(true);
     await fireEvent.press(screen.getByTestId('capture-backdrop'));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('PressableScale Component', () => {
+  it('handles pressIn/pressOut spring feedback, callback styles, and disabled state', async () => {
+    const onPress = jest.fn();
+    const onPressIn = jest.fn();
+    const onPressOut = jest.fn();
+
+    await render(
+      <PressableScale
+        testID="pressable-scale-btn"
+        onPress={onPress}
+        onPressIn={onPressIn}
+        onPressOut={onPressOut}
+        style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
+      >
+        <Text>Nhấn thử</Text>
+      </PressableScale>
+    );
+
+    const btn = screen.getByTestId('pressable-scale-btn');
+    await fireEvent(btn, 'pressIn');
+    await fireEvent(btn, 'pressOut');
+    await fireEvent.press(btn);
+    expect(onPressIn).toHaveBeenCalledTimes(1);
+    expect(onPressOut).toHaveBeenCalledTimes(1);
+    expect(onPress).toHaveBeenCalledTimes(1);
+
+    const disabledPress = jest.fn();
+    await render(
+      <PressableScale testID="pressable-scale-disabled" disabled onPress={disabledPress}>
+        <Text>Bị khóa</Text>
+      </PressableScale>
+    );
+    await fireEvent.press(screen.getByTestId('pressable-scale-disabled'));
+    expect(disabledPress).not.toHaveBeenCalled();
   });
 });

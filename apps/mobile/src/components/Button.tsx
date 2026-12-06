@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Pressable,
   StyleProp,
   StyleSheet,
@@ -9,6 +10,7 @@ import {
   ViewStyle,
 } from 'react-native';
 import { colors, radius, spacing, typography } from '../theme';
+import { usePressScaleAnimation } from './PressableScale';
 
 export interface ButtonProps {
   title: string;
@@ -41,6 +43,11 @@ export function Button({
   testID,
 }: ButtonProps) {
   const isInteractive = !disabled && !loading;
+  const { onPressIn, onPressOut, animatedStyle } = usePressScaleAnimation({
+    activeScale: 0.96,
+    activeOpacity: 0.85,
+    disabled: !isInteractive,
+  });
 
   // Sizing maps (maintaining >= 48x48dp touch target)
   const sizeStyles: Record<ButtonSize, ViewStyle> = {
@@ -70,44 +77,48 @@ export function Button({
   };
 
   return (
-    <Pressable
-      testID={testID}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? title}
-      accessibilityState={{ disabled: !isInteractive, busy: loading }}
-      disabled={!isInteractive}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.base,
-        sizeStyles[size],
-        variantStyles[variant],
-        disabled && styles.disabled,
-        pressed && isInteractive && styles.pressed,
-        style,
-      ]}
-    >
-      {loading ? (
-        <ActivityIndicator
-          size="small"
-          color={textColors[variant] ?? colors.surface}
-          testID={`${testID ?? 'button'}-loading`}
-        />
-      ) : (
-        <>
-          {icon}
-          <Text
-            style={[
-              typography.bodyBold,
-              { color: textColors[variant] },
-              disabled && styles.disabledText,
-              textStyle,
-            ]}
-          >
-            {title}
-          </Text>
-        </>
-      )}
-    </Pressable>
+    <Animated.View style={animatedStyle}>
+      <Pressable
+        testID={testID}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel ?? title}
+        accessibilityState={{ disabled: !isInteractive, busy: loading }}
+        disabled={!isInteractive}
+        onPress={onPress}
+        onPressIn={onPressIn}
+        onPressOut={onPressOut}
+        style={({ pressed }) => [
+          styles.base,
+          sizeStyles[size],
+          variantStyles[variant],
+          disabled && styles.disabled,
+          pressed && isInteractive && styles.pressed,
+          style,
+        ]}
+      >
+        {loading ? (
+          <ActivityIndicator
+            size="small"
+            color={textColors[variant] ?? colors.surface}
+            testID={`${testID ?? 'button'}-loading`}
+          />
+        ) : (
+          <>
+            {icon}
+            <Text
+              style={[
+                typography.bodyBold,
+                { color: textColors[variant] },
+                disabled && styles.disabledText,
+                textStyle,
+              ]}
+            >
+              {title}
+            </Text>
+          </>
+        )}
+      </Pressable>
+    </Animated.View>
   );
 }
 
