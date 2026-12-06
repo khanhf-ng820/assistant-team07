@@ -143,6 +143,12 @@ export default function TransportResultsScreen() {
                   ))}
                 </View>
 
+                {opt.savings_vs_fastest_vnd > 0 ? (
+                  <Text style={styles.savingsText}>
+                    Tiết kiệm {formatVnd(opt.savings_vs_fastest_vnd)} so với nhanh nhất
+                  </Text>
+                ) : null}
+
                 {opt.warnings.map((warning, index) => (
                   <View key={index} style={styles.warningBox}>
                     <Text style={styles.warningText}>{warning}</Text>
@@ -251,6 +257,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primarySoft,
   },
   rankBadgeText: { ...typography.captionBold, color: colors.primaryDark },
+  savingsText: { ...typography.captionBold, color: colors.successText },
   warningBox: {
     backgroundColor: colors.warningLight,
     borderColor: colors.warningBorder,

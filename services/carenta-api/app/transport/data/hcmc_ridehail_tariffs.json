@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "region": "TP.HCM",
+  "providers": {
+    "grabbike": {
+      "title": "GrabBike",
+      "provider": "Grab",
+      "effective_date": "2026-11-10",
+      "source": "https://www.grab.com/vn/bike",
+      "base_km": 2.0,
+      "base_fare_vnd": 12500,
+      "per_km_vnd": 4300,
+      "per_min_vnd": 350,
+      "night_surcharge_vnd": 10000,
+      "night_start_hour": 22,
+      "night_end_hour": 6,
+      "platform_fee": {
+        "transition_date": "2027-02-26",
+        "before_transition_tiers": [
+          { "max_km": 2.0, "fee_vnd": 1000 },
+          { "max_km": 6.0, "fee_vnd": 2000 },
+          { "max_km": null, "fee_vnd": 3000 }
+        ],
+        "on_or_after_transition_rate": 0.07
+      }
+    },
+    "bebike": {
+      "title": "BeBike",
+      "provider": "Be",
+      "effective_date": "2023-07-01",
+      "source": "https://be.com.vn/",
+      "base_km": 2.0,
+      "base_fare_vnd": 13817,
+      "per_km_vnd": 4633,
+      "per_min_vnd": 0,
+      "night_surcharge_vnd": 10000,
+      "night_start_hour": 22,
+      "night_end_hour": 6,
+      "platform_fee": null
+    },
+    "xanhsm_bike": {
+      "title": "Xanh SM Bike",
+      "provider": "Xanh SM",
+      "effective_date": "2026-01-01",
+      "source": "https://www.greensm.com/",
+      "base_km": 2.0,
+      "base_fare_vnd": 13200,
+      "per_km_vnd": 4200,
+      "per_min_vnd": 275,
+      "night_surcharge_vnd": 10000,
+      "night_start_hour": 22,
+      "night_end_hour": 6,
+      "platform_fee": null
+    }
+  }
+}

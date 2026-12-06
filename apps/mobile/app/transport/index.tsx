@@ -275,6 +275,7 @@ export default function TransportInputScreen() {
   });
 
   const [isRaining, setIsRaining] = useState(false);
+  const [isUrgent, setIsUrgent] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const handleSubmit = async () => {
@@ -300,6 +301,7 @@ export default function TransportInputScreen() {
         destination,
         is_student: true,
         is_raining: isRaining,
+        is_urgent: isUrgent,
       });
       router.push('/transport/results');
     } catch {
@@ -361,6 +363,22 @@ export default function TransportInputScreen() {
             trackColor={{ false: colors.borderStrong, true: colors.primary }}
             thumbColor={colors.surface}
             testID="transport-rain-toggle"
+          />
+        </View>
+
+        <View style={[styles.card, styles.toggleRow]}>
+          <View style={styles.toggleTextGroup}>
+            <Text style={styles.toggleTitle}>Cần đi gấp</Text>
+            <Text style={styles.toggleSubtitle}>
+              Ưu tiên phương án nhanh nhất trong hạn mức
+            </Text>
+          </View>
+          <Switch
+            value={isUrgent}
+            onValueChange={setIsUrgent}
+            trackColor={{ false: colors.borderStrong, true: colors.primary }}
+            thumbColor={colors.surface}
+            testID="transport-urgent-toggle"
           />
         </View>
 

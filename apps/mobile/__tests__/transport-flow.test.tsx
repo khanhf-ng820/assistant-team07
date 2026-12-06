@@ -300,4 +300,77 @@ describe('Transport Recommendation flow (#128)', () => {
     expect(screen.getByTestId('origin-lat-input').props.value).toBe('10.7725');
     expect(screen.getByTestId('origin-lng-input').props.value).toBe('106.698');
   });
+
+  it('submits urgent toggle and renders ride-hail comparison cards with [min, max] ranges, budget fit, and savings', async () => {
+    const rideHailResponse: TransportRecommendResponse = {
+      ...MOCK_RESPONSE,
+      budget_context: {
+        safe_to_spend_vnd: 25000,
+        remaining_today_vnd: 25000,
+        daily_budget_vnd: 25000,
+        is_period_exhausted: false,
+      },
+      options: [
+        {
+          id: 'bebike',
+          mode: 'ride_hail',
+          provider: 'Be',
+          title: 'BeBike',
+          distance_meters: 5000,
+          duration_minutes: 12,
+          fare: { min_vnd: 28000, max_vnd: 30000, is_exact: false, currency: 'VND' },
+          budget_fit: 'over_budget',
+          budget_impact_percent: 120,
+          savings_vs_fastest_vnd: 3000,
+          badges: ['cheapest', 'fastest', 'recommended'],
+          warnings: [],
+          legs: [],
+        },
+        {
+          id: 'grabbike',
+          mode: 'ride_hail',
+          provider: 'Grab',
+          title: 'GrabBike',
+          distance_meters: 5000,
+          duration_minutes: 12,
+          fare: { min_vnd: 30000, max_vnd: 33000, is_exact: false, currency: 'VND' },
+          budget_fit: 'over_budget',
+          budget_impact_percent: 132,
+          savings_vs_fastest_vnd: 0,
+          badges: [],
+          warnings: [],
+          legs: [],
+        },
+      ],
+      recommendation: {
+        summary: 'Gợi ý BeBike (~12 phút, ước tính 28.000 đ – 30.000 đ) so với Safe-to-Spend 25.000 đ.',
+        fallback_used: true,
+        recommended_option_id: 'bebike',
+      },
+    };
+    const recommendTransport = jest.fn(async () => rideHailResponse);
+    jest
+      .spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime')
+      .mockReturnValue(makeMockRuntime(recommendTransport));
+
+    await renderRouter(routes, { initialUrl: '/transport' });
+
+    await fireEvent(screen.getByTestId('transport-urgent-toggle'), 'valueChange', true);
+    await fireEvent.press(screen.getByTestId('transport-submit-button'));
+
+    await waitFor(() => {
+      expect(recommendTransport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          is_urgent: true,
+        })
+      );
+    });
+
+    expect(await screen.findByTestId('transport-option-card-bebike')).toBeVisible();
+    expect(screen.getByTestId('transport-option-card-grabbike')).toBeVisible();
+    expect(screen.getByText('28.000 ₫ – 30.000 ₫')).toBeVisible();
+    expect(screen.getAllByText('Vượt hạn mức')).toHaveLength(2);
+    expect(screen.getByText(/Tiết kiệm 3\.000 ₫/)).toBeVisible();
+    expect(screen.getByTestId('transport-pricing-disclaimer')).toBeVisible();
+  });
 });

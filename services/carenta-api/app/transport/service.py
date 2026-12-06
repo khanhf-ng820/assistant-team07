@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import Literal
 
 from app.repository import InMemoryRepository
 from app.transport.cache import Clock, RouteMetricCache
 from app.transport.provider import MockProvider, RoutingProvider
+from app.transport.ridehail import estimate_ridehail_options
 from app.transport.schemas import (
     TransportAiRecommendation,
     TransportAutocompleteResponse,
@@ -31,13 +33,17 @@ def _format_vnd(amount: int) -> str:
 def _apply_budget_and_badges(
     options: list[TransportOption],
     safe_to_spend_vnd: int,
+    *,
+    is_urgent: bool = False,
+    is_raining: bool = False,
 ) -> None:
     if not options:
         return
 
-    fastest_max_fare = min(options, key=lambda opt: opt.duration_minutes).fare.max_vnd
+    fastest_opt = min(options, key=lambda opt: (opt.duration_minutes, opt.fare.min_vnd))
+    fastest_max_fare = fastest_opt.fare.max_vnd
     cheapest_id = min(options, key=lambda opt: (opt.fare.min_vnd, opt.duration_minutes)).id
-    fastest_id = min(options, key=lambda opt: (opt.duration_minutes, opt.fare.min_vnd)).id
+    fastest_id = fastest_opt.id
 
     for opt in options:
         opt.budget_fit = (
@@ -51,14 +57,42 @@ def _apply_budget_and_badges(
             opt.budget_impact_percent = 0 if opt.fare.max_vnd == 0 else 100
         opt.savings_vs_fastest_vnd = max(0, fastest_max_fare - opt.fare.max_vnd)
 
+    within_budget = [opt for opt in options if opt.budget_fit == "within_budget"]
+    recommended_id: str | None = None
+    if is_urgent:
+        pool = within_budget or options
+        recommended_id = min(pool, key=lambda opt: (opt.duration_minutes, opt.fare.min_vnd)).id
+    elif is_raining:
+        dry_within = [opt for opt in within_budget if opt.mode != "walk"]
+        pool = dry_within or within_budget or options
+        recommended_id = min(pool, key=lambda opt: (opt.fare.min_vnd, opt.duration_minutes)).id
+    else:
+        pool = within_budget or options
+        recommended_id = min(pool, key=lambda opt: (opt.fare.min_vnd, opt.duration_minutes)).id
+
+    for opt in options:
         badges: list[Literal["cheapest", "fastest", "recommended"]] = []
         if opt.id == cheapest_id:
             badges.append("cheapest")
         if opt.id == fastest_id:
             badges.append("fastest")
-        if opt.id == cheapest_id and opt.budget_fit == "within_budget":
+        if opt.id == recommended_id:
             badges.append("recommended")
         opt.badges = badges
+
+    options.sort(
+        key=lambda opt: (
+            0 if "recommended" in opt.badges else 1,
+            opt.fare.min_vnd,
+            opt.duration_minutes,
+        )
+    )
+
+
+def _format_fare_label(opt: TransportOption) -> str:
+    if opt.fare.min_vnd == opt.fare.max_vnd:
+        return _format_vnd(opt.fare.min_vnd)
+    return f"{_format_vnd(opt.fare.min_vnd)} – {_format_vnd(opt.fare.max_vnd)}"
 
 
 def _build_template_recommendation(
@@ -70,25 +104,29 @@ def _build_template_recommendation(
     if not options:
         return TransportAiRecommendation(
             summary=(
-                "Quãng đường từ 2 km trở lên nên không phù hợp đi bộ. "
-                f"Ngân sách Safe-to-Spend hiện tại của bạn là {_format_vnd(safe_to_spend_vnd)}; "
-                "các lựa chọn xe buýt, Metro và xe ôm công nghệ sẽ được bổ sung ở bước tiếp theo."
+                "Chưa tìm thấy phương án di chuyển phù hợp. "
+                f"Ngân sách Safe-to-Spend hiện tại của bạn là {_format_vnd(safe_to_spend_vnd)}."
             ),
             fallback_used=True,
             recommended_option_id=None,
         )
 
-    best = options[0]
+    best = next((opt for opt in options if "recommended" in opt.badges), options[0])
+    fare_label = _format_fare_label(best)
+    savings_note = (
+        f" (tiết kiệm {_format_vnd(best.savings_vs_fastest_vnd)} so với phương án nhanh nhất)"
+        if best.savings_vs_fastest_vnd > 0
+        else ""
+    )
     rain_note = (
-        " Lưu ý trời đang mưa, nhớ chuẩn bị áo mưa nếu đi bộ."
+        " Lưu ý trời đang mưa, giá xe ôm công nghệ có thể biến động và đi bộ sẽ bất tiện."
         if is_raining
         else ""
     )
     return TransportAiRecommendation(
         summary=(
-            f"Quãng đường ngắn ({best.distance_meters} m, khoảng {best.duration_minutes} phút): "
-            f"{best.title} miễn phí (0 đ), giữ nguyên Safe-to-Spend {_format_vnd(safe_to_spend_vnd)}."
-            f"{rain_note}"
+            f"Gợi ý {best.title} (~{best.duration_minutes} phút, ước tính {fare_label}){savings_note} "
+            f"so với Safe-to-Spend {_format_vnd(safe_to_spend_vnd)}.{rain_note}"
         ),
         fallback_used=True,
         recommended_option_id=best.id,
@@ -108,7 +146,8 @@ class TransportService:
     ) -> None:
         self._repo = repo
         self._routing_provider: RoutingProvider = routing_provider or MockProvider()
-        self._route_cache = route_cache or RouteMetricCache(clock=clock)
+        self._clock: Clock = clock or (lambda: dt.datetime.now(dt.timezone.utc))
+        self._route_cache = route_cache or RouteMetricCache(clock=self._clock)
 
     async def autocomplete(self, query: str) -> TransportAutocompleteResponse:
         items = await self._routing_provider.autocomplete(query)
@@ -135,23 +174,24 @@ class TransportService:
 
         # Serve repeated lookups within the same ~100 m grid + 15-min bucket from TTL cache.
         provider_mode = self._routing_provider.provider_mode
-        cached_metric = self._route_cache.get(
+        effective_departure = payload.departure_time or self._clock()
+        metric = self._route_cache.get(
             provider_mode,
             payload.origin,
             payload.destination,
-            payload.departure_time,
+            effective_departure,
         )
-        if cached_metric is None:
+        if metric is None:
             metric = await self._routing_provider.route_motorcycle(
                 payload.origin,
                 payload.destination,
-                departure_time=payload.departure_time,
+                departure_time=effective_departure,
             )
             self._route_cache.set(
                 provider_mode,
                 payload.origin,
                 payload.destination,
-                payload.departure_time,
+                effective_departure,
                 metric,
             )
 
@@ -160,8 +200,22 @@ class TransportService:
             payload.destination,
             is_raining=payload.is_raining,
         )
-        options: list[TransportOption] = [walking_option] if walking_option is not None else []
-        _apply_budget_and_badges(options, budget_context.safe_to_spend_vnd)
+        ridehail_options = estimate_ridehail_options(
+            metric,
+            departure_time=effective_departure,
+            is_raining=payload.is_raining,
+        )
+        options: list[TransportOption] = []
+        if walking_option is not None:
+            options.append(walking_option)
+        options.extend(ridehail_options)
+
+        _apply_budget_and_badges(
+            options,
+            budget_context.safe_to_spend_vnd,
+            is_urgent=payload.is_urgent,
+            is_raining=payload.is_raining,
+        )
 
         recommendation = _build_template_recommendation(
             options,

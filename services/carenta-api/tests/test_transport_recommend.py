@@ -100,8 +100,8 @@ def test_short_walk_under_2km_returns_deterministic_option_and_fallback_recommen
     assert body["budget_context"]["safe_to_spend_vnd"] == 500_000
     assert body["budget_context"]["is_period_exhausted"] is False
 
-    assert len(body["options"]) == 1
-    walk = body["options"][0]
+    assert len(body["options"]) == 4
+    walk = next(opt for opt in body["options"] if opt["id"] == "walk")
     assert walk["mode"] == "walk"
     assert 1730 <= walk["distance_meters"] <= 1750
     assert walk["duration_minutes"] == 23
@@ -113,8 +113,9 @@ def test_short_walk_under_2km_returns_deterministic_option_and_fallback_recommen
     }
     assert walk["budget_fit"] == "within_budget"
     assert walk["budget_impact_percent"] == 0
-    assert walk["savings_vs_fastest_vnd"] == 0
-    assert set(walk["badges"]) == {"cheapest", "fastest", "recommended"}
+    assert walk["savings_vs_fastest_vnd"] > 0
+    assert "cheapest" in walk["badges"]
+    assert "recommended" in walk["badges"]
     assert walk["warnings"] == []
     assert len(walk["legs"]) == 1
     assert walk["legs"][0]["mode"] == "walk"
@@ -145,9 +146,10 @@ def test_long_trip_at_or_above_2km_omits_walking_option():
     assert res.status_code == 200
     body = res.json()
 
-    assert body["options"] == []
+    assert all(opt["mode"] != "walk" for opt in body["options"])
+    assert {opt["id"] for opt in body["options"]} == {"grabbike", "bebike", "xanhsm_bike"}
     assert body["recommendation"]["fallback_used"] is True
-    assert body["recommendation"]["recommended_option_id"] is None
+    assert body["recommendation"]["recommended_option_id"] is not None
     assert len(body["recommendation"]["summary"]) > 0
     assert len(body["pricing_disclaimer"]) > 0
 
@@ -168,7 +170,7 @@ def test_rain_toggle_adds_vietnamese_rain_warning_to_walking_option():
         headers=headers,
     )
     assert res.status_code == 200
-    walk = res.json()["options"][0]
+    walk = next(opt for opt in res.json()["options"] if opt["id"] == "walk")
     assert len(walk["warnings"]) >= 1
     assert any("mưa" in w.lower() for w in walk["warnings"])
 
