@@ -56,6 +56,10 @@ export type AiDraftPersistFn = (
   idempotencyKey: string
 ) => Promise<void> | void;
 
+export type DeleteTransactionResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly error: string };
+
 interface LedgerDataContextType {
   availableBalance: number;
   isBalanceVisible: boolean;
@@ -68,6 +72,7 @@ interface LedgerDataContextType {
   transactions: Transaction[];
   addTransaction: (tx: Omit<Transaction, 'id' | 'createdAt'>) => void;
   addConfirmedExpense: (tx: TransactionResponse) => void;
+  deleteTransaction: (id: string) => Promise<DeleteTransactionResult>;
   monthlySummary: MonthlyBudgetSummary;
   dailySummaries: Record<string, DailyExpenseSummary>;
   getSummaryForDate: (date: string) => DailyExpenseSummary;
@@ -584,6 +589,37 @@ export function LedgerProvider({
     });
   }, []);
 
+  const deleteTransaction = useCallback(
+    async (id: string): Promise<DeleteTransactionResult> => {
+      if (auth?.isApiConfigured) {
+        if (!isApiSessionReady) {
+          return {
+            ok: false,
+            error: 'Phiên đăng nhập chưa sẵn sàng. Vui lòng đăng nhập lại trước khi xóa giao dịch.',
+          };
+        }
+        try {
+          await auth.apiClient.deleteTransaction(id);
+        } catch (error) {
+          const message = isApiError(error)
+            ? error.userMessage
+            : error instanceof Error && error.message
+              ? error.message
+              : 'Không thể xóa giao dịch. Vui lòng thử lại.';
+          return { ok: false, error: message };
+        }
+      }
+
+      setLedger((previous) => ({
+        ...previous,
+        transactions: previous.transactions.filter((tx) => tx.id !== id),
+      }));
+      setToastMessage('Đã xóa giao dịch');
+      return { ok: true };
+    },
+    [auth, isApiSessionReady]
+  );
+
   // Recorded balance may go negative when spending exceeds current funds.
   const availableBalance = useMemo(
     () => balanceBeforeRecordedExpenses - sumExpenses(transactions),
@@ -628,6 +664,7 @@ export function LedgerProvider({
       transactions,
       addTransaction,
       addConfirmedExpense,
+      deleteTransaction,
       monthlySummary,
       dailySummaries,
       getSummaryForDate,
@@ -647,6 +684,7 @@ export function LedgerProvider({
     transactions,
     addTransaction,
     addConfirmedExpense,
+    deleteTransaction,
     monthlySummary,
     dailySummaries,
     getSummaryForDate,

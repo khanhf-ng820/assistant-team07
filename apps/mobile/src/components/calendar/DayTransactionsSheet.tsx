@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Alert,
   Modal,
   Pressable,
   ScrollView,
@@ -23,6 +24,7 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
     closeDaySheet,
     selectedDate,
     getSummaryForDate,
+    deleteTransaction,
   } = useLedger();
 
   const isSheetVisible = visible !== undefined ? visible : isDaySheetOpen;
@@ -31,6 +33,27 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
   const daySummary = getSummaryForDate(selectedDate);
   const transactions = daySummary.transactions;
   const totalAmount = daySummary.totalSpent;
+
+  const handleConfirmDelete = (id: string, label: string, amount: number) => {
+    Alert.alert(
+      'Xóa giao dịch',
+      `Bạn có chắc muốn xóa "${label}" (${formatVND(amount)})?`,
+      [
+        { text: 'Hủy', style: 'cancel' },
+        {
+          text: 'Xóa',
+          style: 'destructive',
+          onPress: () => {
+            void deleteTransaction(id).then((res) => {
+              if (!res.ok) {
+                Alert.alert('Không thể xóa', res.error);
+              }
+            });
+          },
+        },
+      ]
+    );
+  };
 
   return (
     <Modal
@@ -135,6 +158,19 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
                       <Text style={styles.txAmountText}>{formatVND(tx.amount)}</Text>
                       <Text style={styles.txTimeText}>{tx.time}</Text>
                     </View>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Xóa giao dịch ${tx.note || category.name}`}
+                      onPress={() =>
+                        handleConfirmDelete(tx.id, tx.note || category.name, tx.amount)
+                      }
+                      hitSlop={6}
+                      style={({ pressed }) => [styles.deleteButton, pressed && styles.pressed]}
+                      testID={`delete-transaction-${tx.id}`}
+                    >
+                      <Text style={styles.deleteButtonText}>Xóa</Text>
+                    </Pressable>
                   </View>
                 );
               })
@@ -323,6 +359,21 @@ const styles = StyleSheet.create({
     ...type.caption,
     color: colors.subtle,
     fontSize: 12,
+  },
+  deleteButton: {
+    minWidth: 48,
+    minHeight: 48,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: colors.dangerSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteButtonText: {
+    ...type.captionBold,
+    color: colors.dangerText,
+    fontSize: 12,
+    fontWeight: '700',
   },
   emptyState: {
     paddingVertical: 32,

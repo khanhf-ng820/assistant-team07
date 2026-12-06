@@ -410,6 +410,19 @@ class InMemoryRepository:
             return TransactionResponse(**snapshot)
         return None
 
+    def delete_transaction(self, user_id: str, tx_id: str) -> bool:
+        owner_id = _require_owner_id(user_id)
+        with self._lock:
+            ledger = self._ledgers.get(owner_id)
+            if ledger is None or tx_id not in ledger.transactions:
+                return False
+            record = ledger.transactions.pop(tx_id)
+            idem_key = record.get("idempotency_key")
+            if isinstance(idem_key, str) and ledger.idempotency_map.get(idem_key) == tx_id:
+                ledger.idempotency_map.pop(idem_key, None)
+            ledger.revision += 1
+        return True
+
     # --- Recurring expenses ---
 
     def _habit_locked(

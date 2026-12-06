@@ -113,6 +113,7 @@ export interface CarentaApiClient {
     options?: RequestOptions
   ) => Promise<TransactionResponse>;
   getTransaction: (id: string, options?: RequestOptions) => Promise<TransactionResponse>;
+  deleteTransaction: (id: string, options?: RequestOptions) => Promise<void>;
   getHabitSuggestion: (options?: RequestOptions) => Promise<HabitSuggestionResponse>;
   confirmHabit: (id: string, options?: RequestOptions) => Promise<TransactionResponse>;
   dismissHabit: (id: string, options?: RequestOptions) => Promise<HabitSuggestionResponse>;
@@ -700,6 +701,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       authenticated?: boolean;
       timeoutMs?: number;
       allowRetryOn401?: boolean;
+      allowEmptyBody?: boolean;
     } = {}
   ): Promise<T> {
     if (!cleanBaseUrl) {
@@ -812,6 +814,10 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       );
     }
 
+    if (config.allowEmptyBody && (response.status === 204 || !response.body.ok)) {
+      return parse(response.body.ok ? response.body.data : undefined);
+    }
+
     if (!response.body.ok) {
       throw new ApiError({
         code: 'UNEXPECTED_RESPONSE',
@@ -921,6 +927,12 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       }),
     getTransaction: (id, reqOptions) =>
       requestJson(`/api/v1/transactions/${encodeURIComponent(id)}`, parseTransaction, {
+        signal: reqOptions?.signal,
+      }),
+    deleteTransaction: (id, reqOptions) =>
+      requestJson(`/api/v1/transactions/${encodeURIComponent(id)}`, () => undefined, {
+        method: 'DELETE',
+        allowEmptyBody: true,
         signal: reqOptions?.signal,
       }),
     getHabitSuggestion: (reqOptions) =>

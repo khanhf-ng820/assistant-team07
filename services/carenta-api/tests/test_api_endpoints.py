@@ -84,6 +84,19 @@ def test_transaction_crud_and_idempotency_conflict():
     list_res = client_request("GET", "/api/v1/transactions")
     assert list_res.json()["total"] == 1
 
+    # 5. Delete transaction returns 204 and updates list & budget summary
+    del_res = client_request("DELETE", f"/api/v1/transactions/{created_tx['id']}")
+    assert del_res.status_code == 204
+
+    after_list = client_request("GET", "/api/v1/transactions")
+    assert after_list.status_code == 200
+    assert after_list.json()["total"] == 0
+    assert after_list.json()["total_expense"] == 0
+
+    # Deleting again returns 404
+    missing_res = client_request("DELETE", f"/api/v1/transactions/{created_tx['id']}")
+    assert missing_res.status_code == 404
+
 
 def test_dynamic_days_remaining_to_month_end():
     """Review item #1: days_remaining must dynamically adjust based on today's date."""

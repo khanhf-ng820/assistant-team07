@@ -202,6 +202,14 @@ def create_router(
             raise HTTPException(status_code=404, detail="Transaction not found")
         return item
 
+    @router.delete("/transactions/{transaction_id}", status_code=status.HTTP_204_NO_CONTENT)
+    def delete_transaction(
+        transaction_id: str,
+        identity: AuthIdentity = Depends(get_current_identity),
+    ) -> None:
+        if not repo.delete_transaction(identity.user_id, transaction_id):
+            raise HTTPException(status_code=404, detail="Transaction not found")
+
     @router.get("/habits/suggestion", response_model=HabitSuggestionResponse)
     def get_habit_suggestion(
         response: Response, identity: AuthIdentity = Depends(get_current_identity),

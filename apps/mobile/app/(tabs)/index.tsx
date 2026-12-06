@@ -99,6 +99,17 @@ export default function StatsScreen() {
             <Text style={styles.viewDetailButtonText}>Xem báo cáo & gợi ý AI</Text>
             <Text style={styles.viewDetailChevron}>›</Text>
           </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Xem lịch sử giao dịch"
+            onPress={() => router.push('/transactions')}
+            hitSlop={8}
+            style={({ pressed }) => [styles.viewReportsButton, pressed && styles.pressed]}
+            testID="view-transactions-button"
+          >
+            <Text style={styles.viewDetailButtonText}>Lịch sử giao dịch</Text>
+            <Text style={styles.viewDetailChevron}>›</Text>
+          </Pressable>
         </View>
 
         {/* Monthly Budget Summary Card */}
