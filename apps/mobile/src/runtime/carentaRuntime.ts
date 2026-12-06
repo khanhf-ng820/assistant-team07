@@ -16,7 +16,9 @@ import {
   type JobStatusResponse,
   type ProactiveTriggerListResponse,
   type ReadinessResponse,
+  type ReportPeriod,
   type ScheduledJobRunResponse,
+  type SpendingReportResponse,
   type TransactionCreate,
   type TransactionListQuery,
   type TransactionListResponse,
@@ -37,6 +39,7 @@ import {
   parseProactiveTriggerListResponse,
   parseReadinessResponse,
   parseScheduledJobRunResponse,
+  parseSpendingReport,
   parseTransaction,
   parseTransactionList,
   parseTriggerDismissResponse,
@@ -100,6 +103,10 @@ export interface CarentaApiClient {
     query?: BudgetSummaryQuery,
     options?: FallbackReadOptions
   ) => Promise<ReadResult<BudgetSummaryResponse>>;
+  getSpendingReport: (
+    query?: { period?: ReportPeriod; today?: string },
+    options?: FallbackReadOptions
+  ) => Promise<ReadResult<SpendingReportResponse>>;
   configureBudget: (
     payload: BudgetConfigRequest,
     options?: RequestOptions
@@ -893,6 +900,17 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
         `budget:summary:${qs ? qs.slice(1) : 'default'}`,
         () =>
           requestJson(`/api/v1/budget/summary${qs}`, parseBudgetSummary, {
+            signal: readOptions?.signal,
+          }),
+        readOptions
+      );
+    },
+    getSpendingReport: (query, readOptions) => {
+      const qs = buildQuery({ period: query?.period, today: query?.today });
+      return readWithFallback(
+        `reports:${qs ? qs.slice(1) : 'default'}`,
+        () =>
+          requestJson(`/api/v1/reports${qs}`, parseSpendingReport, {
             signal: readOptions?.signal,
           }),
         readOptions

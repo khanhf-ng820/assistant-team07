@@ -1,23 +1,70 @@
 import { useRouter } from 'expo-router';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import type { ReportPeriod } from '../src/api/contracts';
+import type { ReportPeriod, SpendingReportResponse } from '../src/api/contracts';
+import { useOptionalAuth } from '../src/auth/AuthContext';
 import { AiCoachingCard } from '../src/components/reports/AiCoachingCard';
 import { SpendingChartsCard } from '../src/components/reports/SpendingChartsCard';
 import { useLedger } from '../src/context/LedgerContext';
 import { buildLocalSpendingReport } from '../src/reports/spendingReport';
+import { todayInVietnam } from '../src/savings/goal';
 import { colors, type } from '../src/theme';
 
 export default function ReportsScreen() {
   const router = useRouter();
-  const { transactions, selectedDate } = useLedger();
+  const auth = useOptionalAuth();
+  const { transactions } = useLedger();
   const [period, setPeriod] = useState<ReportPeriod>('week');
+  const [serverReport, setServerReport] = useState<SpendingReportResponse | null>(null);
+  const [loadingAi, setLoadingAi] = useState(false);
 
-  const report = useMemo(
-    () => buildLocalSpendingReport(transactions, period, selectedDate),
-    [transactions, period, selectedDate]
+  const referenceToday = todayInVietnam();
+  const txFingerprint = useMemo(
+    () => transactions.map((t) => `${t.id}:${t.amount}:${t.date}:${t.categoryId}`).join('|'),
+    [transactions]
   );
+
+  const localReport = useMemo(
+    () => buildLocalSpendingReport(transactions, period, referenceToday),
+    [transactions, period, referenceToday]
+  );
+
+  const isApiSessionReady = Boolean(
+    auth?.isApiConfigured && (auth.status === 'authenticated' || auth.status === 'local_dev')
+  );
+
+  useEffect(() => {
+    setServerReport(null);
+    if (!isApiSessionReady || !auth) {
+      setLoadingAi(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingAi(true);
+    void auth.apiClient
+      .getSpendingReport({ period, today: referenceToday }, { allowOfflineFallback: true })
+      .then((res) => {
+        if (!cancelled) {
+          setServerReport(res.data);
+        }
+      })
+      .catch(() => {
+        // Keep local deterministic report when backend reports endpoint is temporarily unavailable
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingAi(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [auth, isApiSessionReady, period, referenceToday, txFingerprint]);
+
+  const activeReport = serverReport ?? localReport;
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -40,8 +87,12 @@ export default function ReportsScreen() {
         showsVerticalScrollIndicator={false}
         testID="reports-screen-scroll"
       >
-        <SpendingChartsCard period={period} onChangePeriod={setPeriod} report={report} />
-        <AiCoachingCard nudges={report.coaching_nudges} />
+        <SpendingChartsCard period={period} onChangePeriod={setPeriod} report={activeReport} />
+        <AiCoachingCard
+          nudges={activeReport.coaching_nudges}
+          engine={activeReport.engine}
+          loading={loadingAi}
+        />
       </ScrollView>
     </SafeAreaView>
   );

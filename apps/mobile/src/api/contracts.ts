@@ -159,7 +159,9 @@ export interface CoachingNudgeItem {
   id: string;
   title: string;
   message: string;
+  advice: string;
   severity: 'info' | 'warning' | 'positive';
+  badge_label?: string | null;
   category?: string | null;
   suggested_daily_cut: number;
 }
@@ -808,6 +810,84 @@ export function parseReadinessResponse(body: unknown): ReadinessResponse {
 const VALID_VOICE_CATEGORIES = new Set<string>(Object.keys(CATEGORIES));
 
 const MAX_VND_AMOUNT = 1_000_000_000_000;
+
+export function parseSpendingReport(body: unknown): SpendingReportResponse {
+  const obj = asRecord(body, 'SpendingReportResponse');
+  const period = asString(obj, 'period', 'SpendingReportResponse');
+  if (period !== 'week' && period !== 'month' && period !== 'year') {
+    unexpected('Expected valid SpendingReportResponse.period');
+  }
+  if (!Array.isArray(obj.bars)) {
+    unexpected('Expected array SpendingReportResponse.bars');
+  }
+  if (!Array.isArray(obj.categories)) {
+    unexpected('Expected array SpendingReportResponse.categories');
+  }
+  if (!Array.isArray(obj.coaching_nudges)) {
+    unexpected('Expected array SpendingReportResponse.coaching_nudges');
+  }
+
+  let changePercent: number | null = null;
+  if (obj.change_percent !== undefined && obj.change_percent !== null) {
+    changePercent = asFiniteNumber(obj, 'change_percent', 'SpendingReportResponse');
+  }
+
+  const bars: ReportBarItem[] = obj.bars.map((raw) => {
+    const b = asRecord(raw, 'ReportBarItem');
+    return {
+      label: asString(b, 'label', 'ReportBarItem'),
+      start_date: asString(b, 'start_date', 'ReportBarItem'),
+      end_date: asString(b, 'end_date', 'ReportBarItem'),
+      total_expense: asSafeInteger(b, 'total_expense', 'ReportBarItem'),
+      total_income: asSafeInteger(b, 'total_income', 'ReportBarItem'),
+    };
+  });
+
+  const categories: CategoryBreakdownItem[] = obj.categories.map((raw) => {
+    const c = asRecord(raw, 'CategoryBreakdownItem');
+    return {
+      category: asString(c, 'category', 'CategoryBreakdownItem'),
+      amount: asSafeInteger(c, 'amount', 'CategoryBreakdownItem'),
+      percentage: asFiniteNumber(c, 'percentage', 'CategoryBreakdownItem'),
+    };
+  });
+
+  const nudges: CoachingNudgeItem[] = obj.coaching_nudges.map((raw) => {
+    const n = asRecord(raw, 'CoachingNudgeItem');
+    const severity = asString(n, 'severity', 'CoachingNudgeItem');
+    if (severity !== 'info' && severity !== 'warning' && severity !== 'positive') {
+      unexpected('Expected valid CoachingNudgeItem.severity');
+    }
+    return {
+      id: asString(n, 'id', 'CoachingNudgeItem'),
+      title: asString(n, 'title', 'CoachingNudgeItem'),
+      message: asString(n, 'message', 'CoachingNudgeItem'),
+      advice: typeof n.advice === 'string' ? n.advice : '',
+      severity,
+      badge_label: asNullableString(n, 'badge_label', 'CoachingNudgeItem') ?? null,
+      category: asNullableString(n, 'category', 'CoachingNudgeItem') ?? null,
+      suggested_daily_cut: asSafeInteger(n, 'suggested_daily_cut', 'CoachingNudgeItem'),
+    };
+  });
+
+  return {
+    period,
+    start_date: asString(obj, 'start_date', 'SpendingReportResponse'),
+    end_date: asString(obj, 'end_date', 'SpendingReportResponse'),
+    total_expense: asSafeInteger(obj, 'total_expense', 'SpendingReportResponse'),
+    total_income: asSafeInteger(obj, 'total_income', 'SpendingReportResponse'),
+    previous_total_expense: asSafeInteger(
+      obj,
+      'previous_total_expense',
+      'SpendingReportResponse'
+    ),
+    change_percent: changePercent,
+    bars,
+    categories,
+    coaching_nudges: nudges,
+    engine: asString(obj, 'engine', 'SpendingReportResponse'),
+  };
+}
 
 export function parseVoiceCaptureDraft(body: unknown): VoiceCaptureDraft {
   const obj = asRecord(body, 'VoiceCaptureDraft');

@@ -130,7 +130,9 @@ class CoachingNudgeItem(BaseModel):
     id: str
     title: str
     message: str
+    advice: str = ""
     severity: Literal["info", "warning", "positive"]
+    badge_label: str | None = None
     category: str | None = None
     suggested_daily_cut: int = 0
 

@@ -92,9 +92,11 @@ def test_weekly_report_bars_categories_and_coaching_spike() -> None:
     assert cats["Ăn uống"]["percentage"] == 32.5
 
     nudges = data["coaching_nudges"]
-    assert len(nudges) == 1
+    assert len(nudges) >= 2
     assert nudges[0]["severity"] == "warning"
+    assert nudges[0]["badge_label"] == "Cần điều chỉnh gấp"
     assert "35%" in nudges[0]["message"]
+    assert len(nudges[0]["advice"]) > 0
     assert nudges[0]["suggested_daily_cut"] >= 5000
 
 
@@ -135,3 +137,96 @@ def test_reports_isolate_users_and_reject_invalid_period() -> None:
     bad = client.get("/v1/reports?period=quarter", headers={"Authorization": "Bearer user-a"})
     assert bad.status_code == 422
     assert dt.date.fromisoformat(res_a.json()["start_date"]) <= dt.date.fromisoformat(res_a.json()["end_date"])
+
+
+def test_reports_use_gemini_coach_with_revision_cache_and_fallback() -> None:
+    class _FakeAioModels:
+        def __init__(self, payloads: list[str]) -> None:
+            self.payloads = payloads
+            self.calls = 0
+
+        async def generate_content(self, **_kwargs):
+            idx = min(self.calls, len(self.payloads) - 1)
+            self.calls += 1
+            text = self.payloads[idx]
+            if text == "RAISE_ERROR":
+                raise TimeoutError("timed out")
+            return type("Resp", (), {"text": text})()
+
+    class _FakeClient:
+        def __init__(self, payloads: list[str]) -> None:
+            self.aio = type("Aio", (), {"models": _FakeAioModels(payloads)})()
+
+    from app.reports_gemini import GeminiReportCoach
+
+    valid_json = """{
+      "cards": [
+        {
+          "title": "Ăn uống đang ổn định",
+          "message": "Tuần này bạn chi 120.000 ₫ cho Ăn uống, thấp hơn tuần trước.",
+          "advice": "Tiếp tục duy trì và chuyển 30.000 ₫ vào Hũ tiết kiệm.",
+          "severity": "positive",
+          "badge_label": "Tiếp tục phát huy",
+          "category": "Ăn uống",
+          "suggested_daily_cut": 0
+        },
+        {
+          "title": "Giải trí tăng cao",
+          "message": "Bạn chi 200.000 ₫ cho Giải trí trong 1 ngày.",
+          "advice": "Giảm 25.000 ₫/ngày các khoản giải trí cuối tuần.",
+          "severity": "warning",
+          "badge_label": "Cần điều chỉnh gấp",
+          "category": "Giải trí",
+          "suggested_daily_cut": 25000
+        }
+      ]
+    }"""
+
+    fake_client = _FakeClient([valid_json, valid_json])
+    coach = GeminiReportCoach(client=fake_client, model="gemini-2.5-flash")
+    app = create_app(
+        auth_config=AuthConfig(local_dev_auth=True),
+        repository=InMemoryRepository(),
+        report_coach=coach,
+    )
+    client = TestClient(app)
+
+    _create_tx(client, amount=120_000, kind="expense", category="Ăn uống", date="2026-11-24", key="g1")
+    _create_tx(client, amount=200_000, kind="expense", category="Giải trí", date="2026-11-25", key="g2")
+
+    res1 = client.get("/api/v1/reports?period=week&today=2026-11-25")
+    assert res1.status_code == 200
+    body1 = res1.json()
+    assert body1["engine"] == "gemini_report_coach"
+    assert len(body1["coaching_nudges"]) == 2
+    assert body1["coaching_nudges"][0]["badge_label"] == "Tiếp tục phát huy"
+    assert body1["coaching_nudges"][1]["badge_label"] == "Cần điều chỉnh gấp"
+    assert "Hũ tiết kiệm" in body1["coaching_nudges"][0]["advice"]
+    assert fake_client.aio.models.calls == 1
+
+    # Second call with same ledger_revision must hit cache
+    res2 = client.get("/api/v1/reports?period=week&today=2026-11-25")
+    assert res2.status_code == 200
+    assert fake_client.aio.models.calls == 1
+
+    # Adding a transaction bumps ledger_revision and triggers fresh Gemini call
+    _create_tx(client, amount=50_000, kind="expense", category="Di chuyển", date="2026-11-25", key="g3")
+    res3 = client.get("/api/v1/reports?period=week&today=2026-11-25")
+    assert res3.status_code == 200
+    assert fake_client.aio.models.calls == 2
+
+    # Failing Gemini coach falls back gracefully to deterministic_zero_llm_math
+    failing_client = _FakeClient(["RAISE_ERROR"])
+    failing_app = create_app(
+        auth_config=AuthConfig(local_dev_auth=True),
+        repository=InMemoryRepository(),
+        report_coach=GeminiReportCoach(client=failing_client, model="gemini-2.5-flash"),
+    )
+    f_client = TestClient(failing_app)
+    _create_tx(f_client, amount=150_000, kind="expense", category="Ăn uống", date="2026-11-25", key="f1")
+    f_res = f_client.get("/api/v1/reports?period=week&today=2026-11-25")
+    assert f_res.status_code == 200
+    f_body = f_res.json()
+    assert f_body["engine"] == "deterministic_zero_llm_math"
+    assert len(f_body["coaching_nudges"]) >= 1
+    assert len(f_body["coaching_nudges"][0]["advice"]) > 0

@@ -26,6 +26,28 @@ interface SpendingChartsCardProps {
   report: SpendingReportResponse;
 }
 
+function formatDdMmYyyy(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-');
+  if (!y || !m || !d) return isoDate;
+  return `${d}/${m}/${y}`;
+}
+
+function formatPeriodRangeText(
+  period: ReportPeriod,
+  startDate: string,
+  endDate: string
+): string {
+  if (period === 'month') {
+    const [y, m] = startDate.split('-');
+    return `Kỳ thống kê: Tháng ${Number(m)}/${y} (${formatDdMmYyyy(startDate)} – ${formatDdMmYyyy(endDate)})`;
+  }
+  if (period === 'year') {
+    const [y] = startDate.split('-');
+    return `Kỳ thống kê: Năm ${y} (${formatDdMmYyyy(startDate)} – ${formatDdMmYyyy(endDate)})`;
+  }
+  return `Kỳ thống kê: ${formatDdMmYyyy(startDate)} – ${formatDdMmYyyy(endDate)}`;
+}
+
 export function SpendingChartsCard({
   period,
   onChangePeriod,
@@ -54,6 +76,12 @@ export function SpendingChartsCard({
             </Pressable>
           );
         })}
+      </View>
+
+      <View style={styles.rangeBanner}>
+        <Text style={styles.rangeText} testID="report-date-range">
+          {formatPeriodRangeText(period, report.start_date, report.end_date)}
+        </Text>
       </View>
 
       <View style={styles.card} testID="spending-bar-chart">
@@ -167,6 +195,21 @@ const styles = StyleSheet.create({
   },
   toggleText: { ...type.bodyBold, color: colors.muted, fontSize: 13 },
   toggleTextActive: { color: colors.primary },
+  rangeBanner: {
+    backgroundColor: colors.primaryTint,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: colors.primaryLight,
+    alignItems: 'center',
+  },
+  rangeText: {
+    ...type.captionBold,
+    color: colors.primaryDark,
+    fontSize: 12,
+    fontWeight: '600',
+  },
   card: {
     backgroundColor: colors.surface,
     borderRadius: 20,

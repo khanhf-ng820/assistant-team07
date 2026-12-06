@@ -32,6 +32,11 @@ from app.errors import ApiHttpError, register_error_handlers
 from app.receipt_ocr import ReceiptExtractor, build_receipt_router
 from app.habits import HabitSuggestionResponse
 from app.reports import build_spending_report
+from app.reports_gemini import (
+    GeminiReportCoach,
+    ReportCoachProtocol,
+    SpendingReportService,
+)
 from app.orchestrator import AssistantOrchestrator, InsightProviderProtocol
 from app.validation import MAX_AMOUNT_VND, FinancialInputError
 from app.repository import (
@@ -133,6 +138,7 @@ def create_router(
     scheduler: BackgroundJobScheduler | None = None,
     orchestrator: AssistantOrchestrator | None = None,
     voice_service: VoiceCaptureService | None = None,
+    report_service: SpendingReportService | None = None,
 ) -> APIRouter:
     router = APIRouter()
     if scheduler is not None:
@@ -147,6 +153,7 @@ def create_router(
         scheduler=active_scheduler,
     )
     active_voice_service = voice_service or VoiceCaptureService()
+    active_report_service = report_service or SpendingReportService()
 
     def _create_active_goal(
         user_id: str, payload: GoalCreate, today: Optional[dt.date]
@@ -251,13 +258,20 @@ def create_router(
         return repo.get_budget_summary(identity.user_id, today=today, days_remaining=days_remaining)
 
     @router.get("/reports", response_model=SpendingReportResponse)
-    def get_spending_report(
+    async def get_spending_report(
         period: ReportPeriod = Query("week", description="Aggregation window: week, month, or year"),
         today: Optional[dt.date] = Query(None, description="Reference date (defaults to UTC+7 today)"),
         identity: AuthIdentity = Depends(get_current_identity),
     ) -> SpendingReportResponse:
         items = repo.list_transactions(identity.user_id)
-        return build_spending_report(items, period=period, today=today)
+        revision = repo.get_ledger_revision(identity.user_id)
+        return await active_report_service.build_report(
+            user_id=identity.user_id,
+            transactions=items,
+            ledger_revision=revision,
+            period=period,
+            today=today,
+        )
 
     @router.post("/budget/config", status_code=status.HTTP_200_OK)
     def configure_budget(
@@ -407,6 +421,7 @@ def create_app(
     voice_parser: VoiceParserProtocol | None = None,
     voice_quota_tracker: VoiceQuotaTracker | None = None,
     voice_storage_hook: VoiceStorageHook | None = None,
+    report_coach: ReportCoachProtocol | None = None,
     *,
     receipt_extractor: ReceiptExtractor | None = None,
 ) -> FastAPI:
@@ -447,32 +462,45 @@ def create_app(
         quota_tracker=voice_quota_tracker,
         storage_hook=voice_storage_hook,
     )
+    active_report_service = SpendingReportService(coach=report_coach)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         await active_scheduler.start()
         gemini_client = None
-        if voice_parser is None:
+        if voice_parser is None or report_coach is None:
             try:
                 gemini_settings = load_gemini_settings()
                 if gemini_settings is not None:
                     gemini_client = build_gemini_client(gemini_settings)
-                    active_voice_service.set_parser(
-                        GeminiVoiceParser(
-                            client=gemini_client,
-                            model=gemini_settings.model,
-                            timeout_seconds=gemini_settings.timeout_ms / 1000.0,
+                    if voice_parser is None:
+                        active_voice_service.set_parser(
+                            GeminiVoiceParser(
+                                client=gemini_client,
+                                model=gemini_settings.model,
+                                timeout_seconds=gemini_settings.timeout_ms / 1000.0,
+                            )
                         )
-                    )
+                    if report_coach is None:
+                        active_report_service.set_coach(
+                            GeminiReportCoach(
+                                client=gemini_client,
+                                model=gemini_settings.model,
+                                timeout_seconds=min(15.0, gemini_settings.timeout_ms / 1000.0),
+                            )
+                        )
             except Exception as exc:
-                logger.error("%s: voice parser configuration failed (%s)", type(exc).__name__, exc)
+                logger.error("%s: Gemini configuration failed (%s)", type(exc).__name__, exc)
 
         try:
             yield
         finally:
             try:
                 if gemini_client is not None:
-                    active_voice_service.set_parser(UnavailableVoiceParser())
+                    if voice_parser is None:
+                        active_voice_service.set_parser(UnavailableVoiceParser())
+                    if report_coach is None:
+                        active_report_service.set_coach(None)
                     try:
                         await gemini_client.aio.aclose()
                     finally:
@@ -511,6 +539,7 @@ def create_app(
         scheduler=active_scheduler,
         orchestrator=active_orchestrator,
         voice_service=active_voice_service,
+        report_service=active_report_service,
     )
     receipt_router = build_receipt_router(get_current_identity, receipt_extractor)
     application.include_router(auth_router, prefix="/api/v1", tags=["auth"])
