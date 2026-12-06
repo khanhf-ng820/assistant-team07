@@ -385,4 +385,67 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
       expect(screen.getByTestId('ledger-tx-count')).toHaveTextContent('2');
     });
   });
+
+  test('VoiceDraftReviewSheet shows saved badge, locks saved items, and enforces inline amount cap', async () => {
+    const onConfirmMultiple = jest.fn();
+    await render(
+      <VoiceDraftReviewSheet
+        draft={{
+          amount: 40000,
+          currency: 'VND',
+          category: 'food',
+          merchant: null,
+          description: 'Bún chả',
+          recognized_text: 'Bún chả 40k và gửi xe 10k',
+          occurred_on: '2026-12-06',
+          timestamp: null,
+          uncertain_fields: [],
+          has_low_confidence: false,
+          items: [
+            {
+              amount: 40000,
+              currency: 'VND',
+              category: 'food',
+              merchant: null,
+              description: 'Bún chả',
+              occurred_on: '2026-12-06',
+              timestamp: null,
+              uncertain_fields: [],
+              has_low_confidence: false,
+            },
+            {
+              amount: 10000,
+              currency: 'VND',
+              category: 'transport',
+              merchant: null,
+              description: 'Gửi xe',
+              occurred_on: '2026-12-06',
+              timestamp: null,
+              uncertain_fields: [],
+              has_low_confidence: false,
+            },
+          ],
+        }}
+        savedIndices={[0]}
+        onConfirm={jest.fn()}
+        onConfirmMultiple={onConfirmMultiple}
+        onCancel={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('voice-draft-item-saved-0')).toHaveTextContent('Đã lưu');
+    expect(screen.queryByTestId('voice-draft-item-saved-1')).toBeNull();
+    expect(screen.getByTestId('voice-draft-item-edit-0')).toBeDisabled();
+    expect(screen.getByTestId('voice-draft-item-toggle-0')).toBeDisabled();
+    expect(screen.getByTestId('voice-draft-item-edit-1')).not.toBeDisabled();
+
+    // Tapping edit on unsaved item opens inline editor with maxLength=12 and upper cap validation
+    await fireEvent.press(screen.getByTestId('voice-draft-item-edit-1'));
+    const amountInput = screen.getByTestId('voice-draft-item-amount-input-1');
+    expect(amountInput.props.maxLength).toBe(12);
+
+    await fireEvent.changeText(amountInput, '1000000000001');
+    await fireEvent.press(screen.getByTestId('voice-draft-item-save-1'));
+    expect(within(screen.getByTestId('voice-draft-item-1')).getByText('Chưa rõ số tiền')).toBeTruthy();
+  });
 });

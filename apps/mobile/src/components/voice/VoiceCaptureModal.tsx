@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -242,6 +244,7 @@ function VoiceCaptureModalBody({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [needsLargeConfirmation, setNeedsLargeConfirmation] = useState(false);
   const [draftVersion, setDraftVersion] = useState(0);
+  const [savedMultiIndices, setSavedMultiIndices] = useState<number[]>([]);
   const draftSaveKey = useRef<string | null>(null);
   const savedMultiIndicesRef = useRef<Set<number>>(new Set());
 
@@ -365,6 +368,7 @@ function VoiceCaptureModalBody({
       clearRevealTimer();
       draftSaveKey.current = null;
       savedMultiIndicesRef.current.clear();
+      setSavedMultiIndices([]);
       setSaveError(null);
       setNeedsLargeConfirmation(false);
       setDraftVersion((v) => v + 1);
@@ -516,6 +520,7 @@ function VoiceCaptureModalBody({
     clearRevealTimer();
     draftSaveKey.current = null;
     savedMultiIndicesRef.current.clear();
+    setSavedMultiIndices([]);
     setSaveError(null);
     setNeedsLargeConfirmation(false);
     setIsCapturedFallback(false);
@@ -649,6 +654,9 @@ function VoiceCaptureModalBody({
             ledger?.addTransaction(entry);
           }
           savedMultiIndicesRef.current.add(origIdx);
+          if (isMountedRef.current) {
+            setSavedMultiIndices((prev) => (prev.includes(origIdx) ? prev : [...prev, origIdx]));
+          }
           savedCount += 1;
         }
         ledger?.showSuccessToast(`Đã lưu ${savedCount} khoản chi vào sổ chi tiêu`);
@@ -685,8 +693,9 @@ function VoiceCaptureModalBody({
         onPress={handleClose}
       />
 
-      <View
+      <KeyboardAvoidingView
         testID="voice-capture-sheet"
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         onStartShouldSetResponder={() => true}
         style={styles.sheetWrapper}
       >
@@ -778,6 +787,7 @@ function VoiceCaptureModalBody({
                   saving={isSavingDraft}
                   saveError={saveError}
                   needsLargeConfirmation={needsLargeConfirmation}
+                  savedIndices={savedMultiIndices}
                   onConfirm={(draft) => void handleConfirmDraft(draft)}
                   onConfirmMultiple={(items, indices) => void handleConfirmMultiple(items, indices)}
                   onEditManual={manualEntryHandler ? handleManualFallback : undefined}
@@ -870,7 +880,7 @@ function VoiceCaptureModalBody({
             </View>
           </ScrollView>
         )}
-      </View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

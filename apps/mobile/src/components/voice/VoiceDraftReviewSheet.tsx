@@ -17,11 +17,14 @@ export interface VoiceDraftReviewSheetProps {
   saving?: boolean;
   saveError?: string | null;
   needsLargeConfirmation?: boolean;
+  savedIndices?: number[];
   onConfirm: (draft: VoiceDraftLike) => void;
   onConfirmMultiple?: (items: VoiceCaptureDraftItem[], originalIndices?: number[]) => void;
   onEditManual?: (prefill: ManualEntryPrefill) => void;
   onCancel: () => void;
 }
+
+const MAX_INLINE_AMOUNT_VND = 1_000_000_000_000;
 
 const UNCERTAIN_FIELD_LABELS: Record<string, string> = {
   amount: 'Số tiền',
@@ -54,6 +57,7 @@ export function VoiceDraftReviewSheet({
   saving = false,
   saveError,
   needsLargeConfirmation = false,
+  savedIndices = [],
   onConfirm,
   onConfirmMultiple,
   onEditManual,
@@ -91,12 +95,14 @@ export function VoiceDraftReviewSheet({
   );
 
   const toggleItem = (idx: number) => {
+    if (savedIndices.includes(idx)) return;
     setExcludedIndices((prev) =>
       prev.includes(idx) ? prev.filter((item) => item !== idx) : [...prev, idx]
     );
   };
 
   const openInlineEdit = (idx: number, item: VoiceCaptureDraftItem) => {
+    if (savedIndices.includes(idx)) return;
     setEditingIndex(idx);
     setEditAmountText(
       item.amount !== null && Number.isSafeInteger(item.amount) && item.amount > 0
@@ -109,7 +115,12 @@ export function VoiceDraftReviewSheet({
 
   const saveInlineEdit = (idx: number, original: VoiceCaptureDraftItem) => {
     const parsedAmount = parseInt(editAmountText.replace(/[^\d]/g, ''), 10);
-    const nextAmount = Number.isSafeInteger(parsedAmount) && parsedAmount > 0 ? parsedAmount : null;
+    const nextAmount =
+      Number.isSafeInteger(parsedAmount) &&
+      parsedAmount > 0 &&
+      parsedAmount <= MAX_INLINE_AMOUNT_VND
+        ? parsedAmount
+        : null;
     const trimmedNote = editNoteText.trim();
     setEditedItems((prev) => ({
       ...prev,
@@ -145,10 +156,11 @@ export function VoiceDraftReviewSheet({
         <View style={styles.multiList} testID="voice-draft-multi-list">
           {resolvedItems.map((item, idx) => {
             const isExcluded = excludedIndices.includes(idx);
+            const isSaved = savedIndices.includes(idx);
             const itemValid = hasValidConfirmableDraft(item);
             const catInfo = item.category ? CATEGORIES[item.category] : null;
             const itemNote = item.description?.trim() || item.merchant?.trim() || 'Chưa có ghi chú';
-            const isEditing = editingIndex === idx;
+            const isEditing = !isSaved && editingIndex === idx;
 
             return (
               <View
@@ -159,17 +171,24 @@ export function VoiceDraftReviewSheet({
                 <View style={styles.multiItemHeader}>
                   <Text style={styles.multiItemIndex}>Khoản #{idx + 1}</Text>
                   <View style={styles.multiItemHeaderActions}>
-                    {!itemValid || item.has_low_confidence ? (
+                    {isSaved ? (
+                      <Text
+                        style={styles.multiItemSavedBadge}
+                        testID={`voice-draft-item-saved-${idx}`}
+                      >
+                        Đã lưu
+                      </Text>
+                    ) : !itemValid || item.has_low_confidence ? (
                       <Text style={styles.multiItemWarnBadge}>Cần kiểm tra</Text>
                     ) : null}
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`Sửa khoản ${idx + 1}`}
-                      disabled={saving}
+                      disabled={saving || isSaved}
                       onPress={() =>
                         isEditing ? setEditingIndex(null) : openInlineEdit(idx, item)
                       }
-                      style={styles.miniButton}
+                      style={[styles.miniButton, (saving || isSaved) && styles.miniButtonDisabled]}
                       testID={`voice-draft-item-edit-${idx}`}
                     >
                       <Text style={styles.miniButtonText}>{isEditing ? 'Đóng' : 'Sửa'}</Text>
@@ -177,9 +196,13 @@ export function VoiceDraftReviewSheet({
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={isExcluded ? `Giữ lại khoản ${idx + 1}` : `Bỏ khoản ${idx + 1}`}
-                      disabled={saving}
+                      disabled={saving || isSaved}
                       onPress={() => toggleItem(idx)}
-                      style={[styles.miniButton, isExcluded && styles.miniButtonKeep]}
+                      style={[
+                        styles.miniButton,
+                        isExcluded && styles.miniButtonKeep,
+                        (saving || isSaved) && styles.miniButtonDisabled,
+                      ]}
                       testID={`voice-draft-item-toggle-${idx}`}
                     >
                       <Text style={styles.miniButtonText}>{isExcluded ? 'Giữ lại' : 'Bỏ'}</Text>
@@ -193,6 +216,7 @@ export function VoiceDraftReviewSheet({
                       value={editAmountText}
                       onChangeText={setEditAmountText}
                       keyboardType="numeric"
+                      maxLength={12}
                       placeholder="Số tiền (VND)"
                       placeholderTextColor={colors.subtle}
                       style={styles.inlineInput}
@@ -541,6 +565,14 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 6,
   },
+  multiItemSavedBadge: {
+    ...typography.captionBold,
+    color: colors.successText,
+    backgroundColor: colors.successSoft,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
   miniButton: {
     paddingHorizontal: 8,
     paddingVertical: 4,
@@ -552,6 +584,9 @@ const styles = StyleSheet.create({
   miniButtonKeep: {
     backgroundColor: colors.primaryTint,
     borderColor: colors.primaryLight,
+  },
+  miniButtonDisabled: {
+    opacity: 0.45,
   },
   miniButtonText: {
     ...typography.captionBold,
