@@ -1,14 +1,19 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
 import { StyleSheet } from 'react-native';
+import type { BudgetSummaryResponse, TransactionResponse } from '../src/api/contracts';
+import { AuthProvider } from '../src/auth/AuthContext';
 import { MonthCalendar } from '../src/components/calendar/MonthCalendar';
 import { LedgerProvider } from '../src/context/LedgerContext';
+import type { CarentaApiClient, CarentaRuntime } from '../src/runtime/carentaRuntime';
+import { todayInVietnam } from '../src/savings/goal';
 import { colors } from '../src/theme';
+import { parseIsoDate } from '../src/types/transaction';
 
 describe('MonthCalendar', () => {
   it('renders July 2024 header, weekdays, and preserves overspent dot color on selected day', async () => {
     await render(
-      <LedgerProvider>
+      <LedgerProvider initialDate="2024-07-10">
         <MonthCalendar mode="compact" />
       </LedgerProvider>
     );
@@ -39,7 +44,7 @@ describe('MonthCalendar', () => {
 
   it('renders per-day amounts in detailed mode', async () => {
     await render(
-      <LedgerProvider>
+      <LedgerProvider initialDate="2024-07-10">
         <MonthCalendar mode="detailed" />
       </LedgerProvider>
     );
@@ -52,7 +57,7 @@ describe('MonthCalendar', () => {
 
   it('labels leading previous-month and trailing next-month cells with their true month', async () => {
     await render(
-      <LedgerProvider>
+      <LedgerProvider initialDate="2024-07-10">
         <MonthCalendar mode="compact" />
       </LedgerProvider>
     );
@@ -70,7 +75,7 @@ describe('MonthCalendar', () => {
 
   it('navigates dynamically across months and recalculates grid geometry', async () => {
     await render(
-      <LedgerProvider>
+      <LedgerProvider initialDate="2024-07-10">
         <MonthCalendar mode="compact" />
       </LedgerProvider>
     );
@@ -91,7 +96,7 @@ describe('MonthCalendar', () => {
 
   it('navigates across year boundaries (December to January)', async () => {
     await render(
-      <LedgerProvider>
+      <LedgerProvider initialDate="2024-07-10">
         <MonthCalendar mode="compact" />
       </LedgerProvider>
     );
@@ -114,7 +119,7 @@ describe('MonthCalendar', () => {
     const onBackPress = jest.fn();
 
     await render(
-      <LedgerProvider>
+      <LedgerProvider initialDate="2024-07-10">
         <MonthCalendar mode="detailed" onBackPress={onBackPress} />
       </LedgerProvider>
     );
@@ -125,5 +130,110 @@ describe('MonthCalendar', () => {
 
     const day10Cell = screen.getByTestId('calendar-cell-2024-07-10');
     await fireEvent.press(day10Cell);
+  });
+
+  it('defaults to todayInVietnam and lets user jump back via the Hôm nay button', async () => {
+    const todayKey = todayInVietnam();
+    const { year, month } = parseIsoDate(todayKey);
+
+    await render(
+      <LedgerProvider>
+        <MonthCalendar mode="compact" />
+      </LedgerProvider>
+    );
+
+    expect(screen.getByText(`Tháng ${month} năm ${year}`)).toBeTruthy();
+    const todayCell = screen.getByTestId(`calendar-cell-${todayKey}`);
+    expect(todayCell.props.accessibilityHint).toBe('Hôm nay');
+    expect(screen.queryByTestId('today-month-button')).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('prev-month-button'));
+    expect(screen.getByTestId('today-month-button')).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('today-month-button'));
+    expect(screen.getByText(`Tháng ${month} năm ${year}`)).toBeTruthy();
+    expect(screen.getByTestId(`calendar-cell-${todayKey}`).props.accessibilityState.selected).toBe(
+      true
+    );
+  });
+
+  it('hydrates server transactions into the current month calendar when API is configured', async () => {
+    const todayKey = todayInVietnam();
+    const serverTx: TransactionResponse = {
+      id: 'srv-tx-1',
+      amount: 120000,
+      kind: 'expense',
+      category: 'food',
+      date: todayKey,
+      note: 'Phở bò',
+      idempotency_key: 'k-srv-1',
+      created_at: `${todayKey}T02:00:00Z`,
+    };
+    const summary: BudgetSummaryResponse = {
+      cash: 880000,
+      total_income: 0,
+      total_expense: 120000,
+      unpaid_commitments: 0,
+      savings_allocated: 0,
+      savings_reserved: 0,
+      protected: 0,
+      safe_to_spend: 880000,
+      funding_shortfall: 0,
+      days_remaining: 10,
+      daily_budget: 200000,
+      spent_today: 120000,
+      remaining_today: 80000,
+      is_overspent_today: false,
+      overspent_amount_today: 0,
+      subsequent_daily_budget: 88000,
+      is_period_exhausted: false,
+      engine: 'deterministic_zero_llm_math',
+    };
+    const apiClient = {
+      getBudgetSummary: jest.fn(async () => ({
+        data: summary,
+        source: 'network' as const,
+        stale: false,
+      })),
+      getActiveGoal: jest.fn(async () => {
+        throw new Error('no goal');
+      }),
+      listTransactions: jest.fn(async () => ({
+        data: { items: [serverTx], total: 1, total_income: 0, total_expense: 120000 },
+        source: 'network' as const,
+        stale: false,
+      })),
+    } as unknown as CarentaApiClient;
+
+    const snapshot = {
+      status: 'local_dev' as const,
+      isApiConfigured: true,
+      authMode: { kind: 'local_dev' as const },
+      student: null,
+      error: null,
+      canRetryRestore: false,
+      apiBaseUrl: 'http://localhost:8000',
+    };
+    const runtime: CarentaRuntime = {
+      getSnapshot: () => snapshot,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient,
+    };
+
+    await render(
+      <AuthProvider runtime={runtime}>
+        <LedgerProvider>
+          <MonthCalendar mode="detailed" />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId(`status-dot-${todayKey}`)).toBeTruthy();
+    });
+    expect(screen.getByText('120k')).toBeTruthy();
   });
 });

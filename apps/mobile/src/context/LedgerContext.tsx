@@ -35,6 +35,7 @@ import {
   DailyExpenseSummary,
   formatVND,
   MonthlyBudgetSummary,
+  parseIsoDate,
   Transaction,
 } from '../types/transaction';
 
@@ -114,16 +115,53 @@ export type LedgerContextType = LedgerDataContextType & LedgerUIContextType;
 const LedgerDataContext = createContext<LedgerDataContextType | undefined>(undefined);
 const LedgerUIContext = createContext<LedgerUIContextType | undefined>(undefined);
 
-export function LedgerProvider({ children }: { children: React.ReactNode }) {
+export function mapApiTransactionToLocal(tx: TransactionResponse): Transaction {
+  const categoryId = Object.hasOwn(CATEGORIES, tx.category)
+    ? (tx.category as CategoryId)
+    : 'other';
+  const time = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Asia/Ho_Chi_Minh',
+  }).format(new Date(tx.created_at));
+  return {
+    id: tx.id,
+    amount: tx.amount,
+    categoryId,
+    date: tx.date,
+    note: tx.note ?? CATEGORIES[categoryId].name,
+    time,
+    createdAt: tx.created_at,
+  };
+}
+
+export interface LedgerProviderProps {
+  children: React.ReactNode;
+  initialDate?: string;
+  initialTransactions?: Transaction[];
+}
+
+export function LedgerProvider({
+  children,
+  initialDate,
+  initialTransactions,
+}: LedgerProviderProps) {
   const auth = useOptionalAuth();
+  const defaultDate = initialDate ?? todayInVietnam();
+  const parsedDefault = parseIsoDate(defaultDate);
   const [isBalanceVisible, setIsBalanceVisible] = useState<boolean>(true);
-  const [selectedDate, setSelectedDate] = useState<string>('2024-07-10');
-  const [activeYear, setActiveYear] = useState<number>(2024);
-  const [activeMonth, setActiveMonth] = useState<number>(7);
-  const [{ transactions, balanceBeforeRecordedExpenses }, setLedger] = useState(() => ({
-    transactions: INITIAL_TRANSACTIONS,
-    balanceBeforeRecordedExpenses: INITIAL_AVAILABLE_BALANCE + sumExpenses(INITIAL_TRANSACTIONS),
-  }));
+  const [selectedDate, setSelectedDate] = useState<string>(defaultDate);
+  const [activeYear, setActiveYear] = useState<number>(parsedDefault.year);
+  const [activeMonth, setActiveMonth] = useState<number>(parsedDefault.month);
+  const [{ transactions, balanceBeforeRecordedExpenses }, setLedger] = useState(() => {
+    const seedTransactions =
+      initialTransactions ?? (auth?.isApiConfigured ? [] : INITIAL_TRANSACTIONS);
+    const seedCash = auth?.isApiConfigured ? 0 : INITIAL_AVAILABLE_BALANCE;
+    return {
+      transactions: seedTransactions,
+      balanceBeforeRecordedExpenses: seedCash + sumExpenses(seedTransactions),
+    };
+  });
   const [dailyBudgetLimit, setDailyBudgetLimit] = useState<number>(DAILY_BUDGET_LIMIT);
   const [onboardingProfile, setOnboardingProfile] = useState<OnboardingProfile | null>(null);
   const [isDaySheetOpen, setIsDaySheetOpen] = useState<boolean>(false);
@@ -158,10 +196,13 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
     const hydrateFromApi = async () => {
       try {
-        const [summaryResult, goalResult] = await Promise.all([
+        const [summaryResult, goalResult, txListResult] = await Promise.all([
           auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: true }),
           auth.apiClient
             .getActiveGoal(undefined, { allowOfflineFallback: true })
+            .catch(() => null),
+          auth.apiClient
+            .listTransactions(undefined, { allowOfflineFallback: true })
             .catch(() => null),
         ]);
 
@@ -170,19 +211,35 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         }
 
         const summary = summaryResult.data;
+        const mappedTransactions = txListResult
+          ? txListResult.data.items
+              .filter((item) => item.kind === 'expense')
+              .map(mapApiTransactionToLocal)
+          : null;
+
+        if (mappedTransactions !== null) {
+          setLedger({
+            transactions: mappedTransactions,
+            balanceBeforeRecordedExpenses: summary.cash + sumExpenses(mappedTransactions),
+          });
+        }
+
         const hasServerState =
           summary.cash !== 0 ||
           summary.unpaid_commitments !== 0 ||
           summary.savings_reserved !== 0 ||
           summary.total_income !== 0 ||
           summary.total_expense !== 0 ||
-          goalResult !== null;
+          goalResult !== null ||
+          (mappedTransactions !== null && mappedTransactions.length > 0);
 
         if (!hasServerState) {
           return;
         }
 
-        reconcileBalance(summary.cash);
+        if (mappedTransactions === null) {
+          reconcileBalance(summary.cash);
+        }
         setDailyBudgetLimit(Math.max(0, summary.daily_budget));
 
         if (goalResult) {
@@ -520,19 +577,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
   const addConfirmedExpense = useCallback((tx: TransactionResponse) => {
     if (tx.kind !== 'expense') return;
-    const categoryId = Object.hasOwn(CATEGORIES, tx.category) ? tx.category as CategoryId : 'other';
-    const time = new Intl.DateTimeFormat('en-GB', {
-      hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
-    }).format(new Date(tx.created_at));
-    const entry: Transaction = {
-      id: tx.id,
-      amount: tx.amount,
-      categoryId,
-      date: tx.date,
-      note: tx.note ?? CATEGORIES[categoryId].name,
-      time,
-      createdAt: tx.created_at,
-    };
+    const entry = mapApiTransactionToLocal(tx);
     setLedger((previous) => {
       if (previous.transactions.some((item) => item.id === tx.id)) return previous;
       return { ...previous, transactions: [entry, ...previous.transactions] };

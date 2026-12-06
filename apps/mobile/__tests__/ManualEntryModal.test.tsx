@@ -9,7 +9,7 @@ describe('ManualEntryModal', () => {
     const onClose = jest.fn();
 
     await render(
-      <LedgerProvider>
+      <LedgerProvider initialDate="2024-07-10">
         <ManualEntryModal visible onClose={onClose} />
       </LedgerProvider>
     );
@@ -35,7 +35,7 @@ describe('ManualEntryModal', () => {
 
   it('updates amount display and remaining budget when typing on virtual numpad', async () => {
     await render(
-      <LedgerProvider>
+      <LedgerProvider initialDate="2024-07-10">
         <ManualEntryModal visible />
       </LedgerProvider>
     );
@@ -63,7 +63,7 @@ describe('ManualEntryModal', () => {
     const onClose = jest.fn();
 
     await render(
-      <LedgerProvider>
+      <LedgerProvider initialDate="2024-07-10">
         <GreetingHeader userName="Minh" />
         <ManualEntryModal visible onClose={onClose} />
       </LedgerProvider>
@@ -88,7 +88,7 @@ describe('ManualEntryModal', () => {
     const onClose = jest.fn();
 
     await render(
-      <LedgerProvider>
+      <LedgerProvider initialDate="2024-07-10">
         <ManualEntryModal visible onClose={onClose} />
       </LedgerProvider>
     );
@@ -107,7 +107,7 @@ describe('ManualEntryModal', () => {
 
   it('allows opening category picker and selecting a category', async () => {
     await render(
-      <LedgerProvider>
+      <LedgerProvider initialDate="2024-07-10">
         <ManualEntryModal visible />
       </LedgerProvider>
     );

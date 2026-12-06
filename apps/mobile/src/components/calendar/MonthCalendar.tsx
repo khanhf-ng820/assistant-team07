@@ -1,8 +1,9 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLedger } from '../../context/LedgerContext';
+import { todayInVietnam } from '../../savings/goal';
 import { colors, type } from '../../theme';
-import { formatCompactK, formatIsoDate, formatVND } from '../../types/transaction';
+import { formatCompactK, formatIsoDate, formatVND, parseIsoDate } from '../../types/transaction';
 
 interface MonthCalendarProps {
   mode?: 'compact' | 'detailed';
@@ -126,6 +127,15 @@ export function MonthCalendar({
   };
 
   const calendarCells = buildCalendarMatrix(activeYear, activeMonth, dailySummaries);
+  const todayKey = todayInVietnam();
+  const parsedToday = parseIsoDate(todayKey);
+  const isViewingCurrentMonth =
+    activeYear === parsedToday.year && activeMonth === parsedToday.month;
+
+  const handleJumpToToday = () => {
+    setActiveYearMonth(parsedToday.year, parsedToday.month);
+    setSelectedDate(todayKey);
+  };
 
   const handleDayPress = (cell: CalendarCellData) => {
     if (!cell.isCurrentMonth) return;
@@ -180,6 +190,18 @@ export function MonthCalendar({
         </Pressable>
 
         <View style={styles.monthControls}>
+          {!isViewingCurrentMonth ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Quay về hôm nay"
+              onPress={handleJumpToToday}
+              hitSlop={8}
+              style={({ pressed }) => [styles.todayButton, pressed && styles.pressed]}
+              testID="today-month-button"
+            >
+              <Text style={styles.todayButtonText}>Hôm nay</Text>
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Tháng trước"
@@ -216,6 +238,7 @@ export function MonthCalendar({
       <View style={styles.gridContainer}>
         {calendarCells.map((cell) => {
           const isSelected = cell.dateKey === selectedDate && cell.isCurrentMonth;
+          const isToday = cell.dateKey === todayKey && cell.isCurrentMonth;
           const hasSpending = cell.amount > 0 && cell.isCurrentMonth;
           const statusText = hasSpending
             ? cell.isOverBudget
@@ -232,6 +255,7 @@ export function MonthCalendar({
                   ? `${formatVND(cell.amount)}, trạng thái: ${statusText}`
                   : 'chưa có chi tiêu'
               }`}
+              accessibilityHint={isToday ? 'Hôm nay' : undefined}
               accessibilityState={{ selected: isSelected }}
               onPress={() => handleDayPress(cell)}
               disabled={!cell.isCurrentMonth}
@@ -239,6 +263,7 @@ export function MonthCalendar({
               style={({ pressed }) => [
                 styles.cell,
                 mode === 'detailed' && styles.detailedCell,
+                isToday && !isSelected && styles.cellToday,
                 isSelected && styles.cellSelected,
                 pressed && styles.pressed,
               ]}
@@ -248,6 +273,7 @@ export function MonthCalendar({
                 style={[
                   styles.dayNumberText,
                   !cell.isCurrentMonth && styles.dayNumberDimmed,
+                  isToday && !isSelected && styles.dayNumberToday,
                   isSelected && styles.dayNumberSelected,
                 ]}
               >
@@ -355,7 +381,24 @@ const styles = StyleSheet.create({
   },
   monthControls: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
+  },
+  todayButton: {
+    minHeight: 48,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: colors.primaryTint,
+    borderWidth: 1,
+    borderColor: colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  todayButtonText: {
+    ...type.captionBold,
+    color: colors.primaryDark,
+    fontSize: 12,
+    fontWeight: '700',
   },
   arrowButton: {
     minWidth: 48,
@@ -412,6 +455,11 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     justifyContent: 'space-between',
   },
+  cellToday: {
+    backgroundColor: colors.surface,
+    borderWidth: 1.5,
+    borderColor: colors.primary,
+  },
   cellSelected: {
     backgroundColor: colors.primaryTint,
     borderWidth: 2,
@@ -424,6 +472,10 @@ const styles = StyleSheet.create({
   },
   dayNumberDimmed: {
     color: colors.borderStrong,
+  },
+  dayNumberToday: {
+    color: colors.primary,
+    fontWeight: '800',
   },
   dayNumberSelected: {
     color: colors.primaryDark,

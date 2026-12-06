@@ -8,7 +8,7 @@ describe('DayTransactionsSheet', () => {
     const onClose = jest.fn();
 
     await render(
-      <LedgerProvider>
+      <LedgerProvider initialDate="2024-07-10">
         <DayTransactionsSheet visible onClose={onClose} />
       </LedgerProvider>
     );
