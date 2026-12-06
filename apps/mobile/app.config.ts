@@ -25,6 +25,13 @@ const config: ExpoConfig = {
     './plugins/withCaptureShortcuts',
     'expo-notifications',
     [
+      'expo-location',
+      {
+        locationWhenInUsePermission:
+          'CARENTA cần vị trí hiện tại để tự điền điểm xuất phát tìm đường tiết kiệm.',
+      },
+    ],
+    [
       'expo-audio',
       {
         microphonePermission: 'CARENTA cần quyền truy cập micro để ghi âm khoản chi tiêu.',

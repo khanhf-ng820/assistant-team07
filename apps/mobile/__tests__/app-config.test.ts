@@ -19,6 +19,7 @@ it('enables iOS development, Android export, and required capture and notificati
       'expo-image-picker',
       'expo-audio',
       'expo-notifications',
+      'expo-location',
     ])
   );
 });

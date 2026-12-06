@@ -15,6 +15,26 @@ jest.mock('expo-notifications', () => ({
   cancelScheduledNotificationAsync: jest.fn(async () => {}),
 }));
 
+const mockSecureStore = new Map<string, string>();
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: jest.fn(async (key: string) => mockSecureStore.get(key) ?? null),
+  setItemAsync: jest.fn(async (key: string, value: string) => {
+    mockSecureStore.set(key, value);
+  }),
+  deleteItemAsync: jest.fn(async (key: string) => {
+    mockSecureStore.delete(key);
+  }),
+}));
+
+const mockRequestForegroundPermissions = jest.fn();
+const mockGetCurrentPosition = jest.fn();
+jest.mock('expo-location', () => ({
+  Accuracy: { Balanced: 3 },
+  requestForegroundPermissionsAsync: (...args: unknown[]) =>
+    mockRequestForegroundPermissions(...args),
+  getCurrentPositionAsync: (...args: unknown[]) => mockGetCurrentPosition(...args),
+}));
+
 const MOCK_RESPONSE: TransportRecommendResponse = {
   origin: { lat: 10.7629, lng: 106.6822, label: 'ĐH KHTN CS1' },
   destination: { lat: 10.7689, lng: 106.6928, label: 'Công viên 23/9' },
@@ -152,6 +172,12 @@ const routes = {
 };
 
 describe('Transport Recommendation flow (#128)', () => {
+  beforeEach(() => {
+    mockSecureStore.clear();
+    mockRequestForegroundPermissions.mockReset();
+    mockGetCurrentPosition.mockReset();
+  });
+
   afterEach(() => {
     jest.useRealTimers();
     jest.restoreAllMocks();
@@ -482,5 +508,104 @@ describe('Transport Recommendation flow (#128)', () => {
     await fireEvent.press(screen.getByTestId('transport-results-back'));
     await fireEvent.press(await screen.findByTestId('transport-submit-button'));
     expect(await screen.findByTestId('transport-recommendation-badge')).toHaveTextContent('Mẫu chuẩn');
+  });
+
+  it('fills origin from GPS when granted and degrades to a non-blocking notice when denied (#133)', async () => {
+    const recommendTransport = jest.fn(async () => MOCK_RESPONSE);
+    jest
+      .spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime')
+      .mockReturnValue(makeMockRuntime(recommendTransport));
+
+    mockRequestForegroundPermissions.mockResolvedValueOnce({ status: 'granted' });
+    mockGetCurrentPosition.mockResolvedValueOnce({
+      coords: { latitude: 10.7755, longitude: 106.7011 },
+    });
+
+    await renderRouter(routes, { initialUrl: '/transport' });
+
+    await fireEvent.press(screen.getByTestId('origin-gps-button'));
+    await waitFor(() => {
+      expect(screen.getByTestId('origin-lat-input').props.value).toBe('10.7755');
+    });
+    expect(screen.getByTestId('origin-lng-input').props.value).toBe('106.7011');
+
+    // Denied: manual flow stays available and submit still works
+    mockRequestForegroundPermissions.mockResolvedValueOnce({ status: 'denied' });
+    await fireEvent.press(screen.getByTestId('origin-gps-button'));
+    expect(await screen.findByTestId('origin-gps-notice')).toBeVisible();
+
+    await fireEvent.press(screen.getByTestId('transport-submit-button'));
+    await waitFor(() => {
+      expect(recommendTransport).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('adds, edits, fills from, deletes, and caps saved places at 5 (#133)', async () => {
+    jest
+      .spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime')
+      .mockReturnValue(makeMockRuntime(jest.fn(async () => MOCK_RESPONSE)));
+
+    await renderRouter(routes, { initialUrl: '/transport' });
+
+    // Save the current origin as "Trường"
+    await fireEvent.changeText(screen.getByTestId('saved-place-label-input'), 'Trường');
+    await fireEvent.press(screen.getByTestId('saved-place-save-button'));
+    expect(await screen.findByTestId('saved-place-origin-place-1')).toBeVisible();
+    expect(screen.getByText('Trường')).toBeVisible();
+
+    // Tap to fill destination with the saved place coordinates
+    await fireEvent.press(screen.getByTestId('saved-place-dest-place-1'));
+    expect(screen.getByTestId('destination-lat-input').props.value).toBe('10.7629');
+    expect(screen.getByTestId('destination-lng-input').props.value).toBe('106.6822');
+
+    // Edit label while origin has different coords; saved coords must be preserved
+    await fireEvent.changeText(screen.getByTestId('origin-lat-input'), '10.8000');
+    await fireEvent.press(screen.getByTestId('saved-place-edit-place-1'));
+    await fireEvent.changeText(screen.getByTestId('saved-place-label-input'), 'Trường KHTN');
+    await fireEvent.press(screen.getByTestId('saved-place-save-button'));
+    expect(await screen.findByText('Trường KHTN')).toBeVisible();
+    expect(screen.queryByTestId('saved-place-origin-place-2')).toBeNull();
+
+    // Tap to fill origin with the saved place (verifying preserved coords)
+    await fireEvent.press(screen.getByTestId('saved-place-origin-place-1'));
+    expect(screen.getByTestId('origin-lat-input').props.value).toBe('10.7629');
+    expect(screen.getByTestId('origin-lng-input').props.value).toBe('106.6822');
+
+    // Delete
+    await fireEvent.press(screen.getByTestId('saved-place-delete-place-1'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('saved-place-origin-place-1')).toBeNull();
+    });
+
+    // Cap at 5
+    for (const label of ['A', 'B', 'C', 'D', 'E', 'F']) {
+      await fireEvent.changeText(screen.getByTestId('saved-place-label-input'), label);
+      await fireEvent.press(screen.getByTestId('saved-place-save-button'));
+    }
+    expect(await screen.findByTestId('saved-places-limit-notice')).toBeVisible();
+    expect(screen.queryByText('F')).toBeNull();
+    expect(screen.getAllByTestId(/^saved-place-origin-/)).toHaveLength(5);
+  });
+
+  it('persists student and monthly-pass toggle defaults across remounts (#133)', async () => {
+    jest
+      .spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime')
+      .mockReturnValue(makeMockRuntime(jest.fn(async () => MOCK_RESPONSE)));
+
+    const first = await renderRouter(routes, { initialUrl: '/transport' });
+    await fireEvent(screen.getByTestId('transport-student-toggle'), 'valueChange', false);
+    await fireEvent(screen.getByTestId('transport-bus-pass-toggle'), 'valueChange', true);
+    await fireEvent(screen.getByTestId('transport-metro-pass-toggle'), 'valueChange', true);
+    await waitFor(() => {
+      expect(mockSecureStore.size).toBeGreaterThan(0);
+    });
+    first.unmount();
+
+    await renderRouter(routes, { initialUrl: '/transport' });
+    await waitFor(() => {
+      expect(screen.getByTestId('transport-student-toggle').props.value).toBe(false);
+    });
+    expect(screen.getByTestId('transport-bus-pass-toggle').props.value).toBe(true);
+    expect(screen.getByTestId('transport-metro-pass-toggle').props.value).toBe(true);
   });
 });

@@ -15,6 +15,7 @@ import type { TransportPlaceSuggestion } from '../../src/api/contracts';
 import { ApiError } from '../../src/api/errors';
 import { useAuth } from '../../src/auth/AuthContext';
 import { useTransport } from '../../src/context/TransportContext';
+import type { SavedPlaceInput } from '../../src/transport/localStorage';
 import { colors, radius, shadows, spacing, typography } from '../../src/theme';
 import {
   TRANSPORT_PRESETS,
@@ -37,6 +38,7 @@ interface PlaceInputSectionProps {
   readonly pointState: PlacePointState;
   readonly onChangePointState: (next: PlacePointState) => void;
   readonly onClearValidationError: () => void;
+  readonly showGpsButton?: boolean;
 }
 
 function toErrorMessage(err: unknown): string {
@@ -56,8 +58,12 @@ function PlaceInputSection({
   pointState,
   onChangePointState,
   onClearValidationError,
+  showGpsButton = false,
 }: PlaceInputSectionProps) {
   const { apiClient } = useAuth();
+  const { fetchCurrentGpsOrigin } = useTransport();
+  const [gpsNotice, setGpsNotice] = useState<string | null>(null);
+  const [isLocating, setIsLocating] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [suggestions, setSuggestions] = useState<TransportPlaceSuggestion[]>([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -140,6 +146,30 @@ function PlaceInputSection({
     }
   };
 
+  const handleUseGps = async () => {
+    setGpsNotice(null);
+    setIsLocating(true);
+    const result = await fetchCurrentGpsOrigin();
+    setIsLocating(false);
+    if (result.status === 'granted') {
+      requestSeqRef.current += 1;
+      onChangePointState({
+        label: 'Vị trí hiện tại',
+        latText: String(result.lat),
+        lngText: String(result.lng),
+      });
+      onClearValidationError();
+      setSuggestions([]);
+      setSearchError(null);
+      return;
+    }
+    setGpsNotice(
+      result.status === 'denied'
+        ? 'Chưa được cấp quyền vị trí. Bạn có thể tìm địa chỉ thủ công bên dưới.'
+        : 'Không lấy được vị trí hiện tại. Hãy tìm địa chỉ thủ công bên dưới.'
+    );
+  };
+
   const handleSelectPreset = (preset: TransportPreset) => {
     requestSeqRef.current += 1;
     onChangePointState({
@@ -155,6 +185,29 @@ function PlaceInputSection({
   return (
     <View style={styles.card}>
       <Text style={styles.sectionLabel}>{title}</Text>
+
+      {showGpsButton ? (
+        <>
+          <Pressable
+            accessibilityRole="button"
+            disabled={isLocating}
+            onPress={() => {
+              void handleUseGps();
+            }}
+            style={({ pressed }) => [styles.gpsButton, pressed && styles.pressed]}
+            testID="origin-gps-button"
+          >
+            <Text style={styles.gpsButtonText}>
+              {isLocating ? 'Đang lấy vị trí…' : 'Dùng vị trí hiện tại (GPS)'}
+            </Text>
+          </Pressable>
+          {gpsNotice ? (
+            <View style={styles.noticeBox} testID="origin-gps-notice">
+              <Text style={styles.noticeText}>{gpsNotice}</Text>
+            </View>
+          ) : null}
+        </>
+      ) : null}
 
       <TextInput
         value={searchQuery}
@@ -258,7 +311,16 @@ function PlaceInputSection({
 
 export default function TransportInputScreen() {
   const router = useRouter();
-  const { requestRecommendation, isLoading, error } = useTransport();
+  const {
+    requestRecommendation,
+    isLoading,
+    error,
+    savedPlaces,
+    savePlace,
+    deletePlace,
+    commuterPreferences,
+    updateCommuterPreferences,
+  } = useTransport();
 
   const defaultOrigin = TRANSPORT_PRESETS[0];
   const defaultDestination = TRANSPORT_PRESETS[1];
@@ -274,12 +336,47 @@ export default function TransportInputScreen() {
     lngText: String(defaultDestination.point.lng),
   });
 
-  const [isStudent, setIsStudent] = useState(true);
-  const [hasBusMonthlyPass, setHasBusMonthlyPass] = useState(false);
-  const [hasMetroMonthlyPass, setHasMetroMonthlyPass] = useState(false);
   const [isRaining, setIsRaining] = useState(false);
   const [isUrgent, setIsUrgent] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [placeLabelInput, setPlaceLabelInput] = useState('');
+  const [editingPlaceId, setEditingPlaceId] = useState<string | null>(null);
+  const [placeNotice, setPlaceNotice] = useState<string | null>(null);
+
+  const handleSavePlace = () => {
+    const existing = editingPlaceId
+      ? savedPlaces.find((p) => p.id === editingPlaceId)
+      : undefined;
+    const coords = existing
+      ? { lat: existing.lat, lng: existing.lng }
+      : parseCoordinateInput(originState.latText, originState.lngText, null);
+    if (!coords) {
+      setPlaceNotice('Nhập tọa độ điểm đi hợp lệ trước khi lưu địa điểm.');
+      return;
+    }
+    const result = savePlace(
+      { label: placeLabelInput, lat: coords.lat, lng: coords.lng },
+      editingPlaceId
+    );
+    if (!result.ok) {
+      setPlaceNotice(
+        result.reason === 'limit_reached'
+          ? 'Bạn chỉ lưu tối đa 5 địa điểm. Hãy xóa bớt để thêm mới.'
+          : 'Hãy nhập tên cho địa điểm.'
+      );
+      return;
+    }
+    setPlaceNotice(null);
+    setPlaceLabelInput('');
+    setEditingPlaceId(null);
+  };
+
+  const fillFromSavedPlace = (place: SavedPlaceInput, target: 'origin' | 'dest') => {
+    const next = { label: place.label, latText: String(place.lat), lngText: String(place.lng) };
+    if (target === 'origin') setOriginState(next);
+    else setDestState(next);
+    setValidationError(null);
+  };
 
   const handleSubmit = async () => {
     const origin = parseCoordinateInput(
@@ -302,9 +399,9 @@ export default function TransportInputScreen() {
       await requestRecommendation({
         origin,
         destination,
-        is_student: isStudent,
-        has_bus_monthly_pass: hasBusMonthlyPass,
-        has_metro_monthly_pass: hasMetroMonthlyPass,
+        is_student: commuterPreferences.isStudent,
+        has_bus_monthly_pass: commuterPreferences.hasBusMonthlyPass,
+        has_metro_monthly_pass: commuterPreferences.hasMetroMonthlyPass,
         is_raining: isRaining,
         is_urgent: isUrgent,
       });
@@ -344,6 +441,7 @@ export default function TransportInputScreen() {
           pointState={originState}
           onChangePointState={setOriginState}
           onClearValidationError={() => setValidationError(null)}
+          showGpsButton
         />
 
         <PlaceInputSection
@@ -355,6 +453,94 @@ export default function TransportInputScreen() {
           onClearValidationError={() => setValidationError(null)}
         />
 
+        <View style={styles.card} testID="saved-places-section">
+          <Text style={styles.sectionLabel}>Địa điểm đã lưu (tối đa 5)</Text>
+          <View style={styles.savedPlaceFormRow}>
+            <TextInput
+              value={placeLabelInput}
+              onChangeText={setPlaceLabelInput}
+              placeholder="Tên địa điểm (VD: Trường, Nhà trọ)"
+              placeholderTextColor={colors.subtle}
+              style={styles.savedPlaceInput}
+              testID="saved-place-label-input"
+            />
+            <Pressable
+              accessibilityRole="button"
+              onPress={handleSavePlace}
+              style={({ pressed }) => [styles.savedPlaceSaveBtn, pressed && styles.pressed]}
+              testID="saved-place-save-button"
+            >
+              <Text style={styles.savedPlaceSaveBtnText}>
+                {editingPlaceId ? 'Cập nhật' : 'Lưu điểm đi'}
+              </Text>
+            </Pressable>
+          </View>
+          {placeNotice ? (
+            <View style={styles.noticeBox} testID="saved-places-limit-notice">
+              <Text style={styles.noticeText}>{placeNotice}</Text>
+            </View>
+          ) : null}
+          {savedPlaces.length === 0 ? (
+            <Text style={styles.savedPlaceEmpty}>
+              Chưa có địa điểm đã lưu. Chọn điểm đi rồi nhập tên để lưu cục bộ trên máy.
+            </Text>
+          ) : (
+            <View style={styles.savedPlaceList}>
+              {savedPlaces.map((place) => (
+                <View key={place.id} style={styles.savedPlaceRow}>
+                  <Text style={styles.savedPlaceLabel}>{place.label}</Text>
+                  <View style={styles.savedPlaceActions}>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => fillFromSavedPlace(place, 'origin')}
+                      style={styles.savedPlaceActionBtn}
+                      testID={`saved-place-origin-${place.id}`}
+                    >
+                      <Text style={styles.savedPlaceActionText}>Điểm đi</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => fillFromSavedPlace(place, 'dest')}
+                      style={styles.savedPlaceActionBtn}
+                      testID={`saved-place-dest-${place.id}`}
+                    >
+                      <Text style={styles.savedPlaceActionText}>Điểm đến</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        setEditingPlaceId(place.id);
+                        setPlaceLabelInput(place.label);
+                        setPlaceNotice(null);
+                      }}
+                      style={styles.savedPlaceActionBtn}
+                      testID={`saved-place-edit-${place.id}`}
+                    >
+                      <Text style={styles.savedPlaceActionText}>Sửa</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        deletePlace(place.id);
+                        if (editingPlaceId === place.id) {
+                          setEditingPlaceId(null);
+                          setPlaceLabelInput('');
+                        }
+                      }}
+                      style={styles.savedPlaceActionBtn}
+                      testID={`saved-place-delete-${place.id}`}
+                    >
+                      <Text style={[styles.savedPlaceActionText, styles.savedPlaceDeleteText]}>
+                        Xóa
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
+
         <View style={styles.card}>
           <Text style={styles.sectionLabel}>Tùy chọn sinh viên &amp; vé tháng</Text>
           <View style={styles.toggleRow}>
@@ -363,8 +549,8 @@ export default function TransportInputScreen() {
               <Text style={styles.toggleSubtitle}>Áp dụng giá vé 3.000 ₫ tuyến trợ giá</Text>
             </View>
             <Switch
-              value={isStudent}
-              onValueChange={setIsStudent}
+              value={commuterPreferences.isStudent}
+              onValueChange={(value) => updateCommuterPreferences({ isStudent: value })}
               trackColor={{ false: colors.borderStrong, true: colors.primary }}
               thumbColor={colors.surface}
               testID="transport-student-toggle"
@@ -376,8 +562,8 @@ export default function TransportInputScreen() {
               <Text style={styles.toggleSubtitle}>0 ₫ cho tuyến xe buýt trợ giá</Text>
             </View>
             <Switch
-              value={hasBusMonthlyPass}
-              onValueChange={setHasBusMonthlyPass}
+              value={commuterPreferences.hasBusMonthlyPass}
+              onValueChange={(value) => updateCommuterPreferences({ hasBusMonthlyPass: value })}
               trackColor={{ false: colors.borderStrong, true: colors.primary }}
               thumbColor={colors.surface}
               testID="transport-bus-pass-toggle"
@@ -389,8 +575,8 @@ export default function TransportInputScreen() {
               <Text style={styles.toggleSubtitle}>0 ₫ cho lượt đi Metro M1</Text>
             </View>
             <Switch
-              value={hasMetroMonthlyPass}
-              onValueChange={setHasMetroMonthlyPass}
+              value={commuterPreferences.hasMetroMonthlyPass}
+              onValueChange={(value) => updateCommuterPreferences({ hasMetroMonthlyPass: value })}
               trackColor={{ false: colors.borderStrong, true: colors.primary }}
               thumbColor={colors.surface}
               testID="transport-metro-pass-toggle"
@@ -590,5 +776,64 @@ const styles = StyleSheet.create({
   },
   submitButtonDisabled: { opacity: 0.6 },
   submitButtonText: { ...typography.subheading, color: colors.surface },
+  gpsButton: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.primaryTint,
+    borderWidth: 1,
+    borderColor: colors.primary,
+  },
+  gpsButtonText: { ...typography.captionBold, color: colors.primary },
+  noticeBox: {
+    backgroundColor: colors.surfaceAlt,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: radius.sm,
+    padding: spacing.sm,
+  },
+  noticeText: { ...typography.caption, color: colors.textSecondary },
+  savedPlaceFormRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  savedPlaceInput: {
+    flex: 1,
+    ...typography.body,
+    color: colors.text,
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  savedPlaceSaveBtn: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.primary,
+    minHeight: 40,
+    justifyContent: 'center',
+  },
+  savedPlaceSaveBtnText: { ...typography.captionBold, color: colors.surface },
+  savedPlaceEmpty: { ...typography.caption, color: colors.textSecondary },
+  savedPlaceList: { gap: spacing.sm },
+  savedPlaceRow: {
+    paddingTop: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderSubtle,
+    gap: spacing.xs,
+  },
+  savedPlaceLabel: { ...typography.bodyBold, color: colors.text },
+  savedPlaceActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  savedPlaceActionBtn: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.sm,
+    backgroundColor: colors.pillBg,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  savedPlaceActionText: { ...typography.captionBold, color: colors.primary },
+  savedPlaceDeleteText: { color: colors.dangerText },
   pressed: { opacity: 0.85 },
 });
