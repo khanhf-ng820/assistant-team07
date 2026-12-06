@@ -1,0 +1,263 @@
+import { useRouter } from 'expo-router';
+import React from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import type { FareEstimate, TransportOption } from '../../src/api/contracts';
+import { useTransport } from '../../src/context/TransportContext';
+import { formatVnd } from '../../src/format';
+import { colors, radius, shadows, spacing, typography } from '../../src/theme';
+
+function formatFare(fare: FareEstimate): string {
+  if (fare.min_vnd === fare.max_vnd) {
+    return formatVnd(fare.min_vnd);
+  }
+  return `${formatVnd(fare.min_vnd)} – ${formatVnd(fare.max_vnd)}`;
+}
+
+function badgeLabel(badge: TransportOption['badges'][number]): string {
+  if (badge === 'cheapest') return 'Rẻ nhất';
+  if (badge === 'fastest') return 'Nhanh nhất';
+  return 'Gợi ý';
+}
+
+export default function TransportResultsScreen() {
+  const router = useRouter();
+  const { recommendation } = useTransport();
+
+  if (!recommendation) {
+    return (
+      <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
+        <View style={styles.topBar}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Quay lại"
+            onPress={() => router.back()}
+            style={styles.backButton}
+            testID="transport-results-back"
+          >
+            <Text style={styles.backText}>‹ Quay lại</Text>
+          </Pressable>
+          <Text style={styles.screenTitle}>Gợi ý di chuyển</Text>
+          <View style={styles.spacer} />
+        </View>
+        <View style={styles.emptyContainer}>
+          <Text style={styles.emptyText}>Chưa có dữ liệu tuyến đường.</Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.replace('/transport')}
+            style={styles.retryButton}
+          >
+            <Text style={styles.retryButtonText}>Chọn điểm đi & điểm đến</Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
+      <View style={styles.topBar}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Quay lại"
+          onPress={() => router.back()}
+          style={styles.backButton}
+          testID="transport-results-back"
+        >
+          <Text style={styles.backText}>‹ Quay lại</Text>
+        </Pressable>
+        <Text style={styles.screenTitle}>Gợi ý di chuyển</Text>
+        <View style={styles.spacer} />
+      </View>
+
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.budgetBanner}>
+          <Text style={styles.budgetLabel}>Safe-to-Spend hiện tại</Text>
+          <Text style={styles.budgetAmount}>
+            {formatVnd(recommendation.budget_context.safe_to_spend_vnd)}
+          </Text>
+        </View>
+
+        <View style={styles.recommendationCard} testID="transport-recommendation-card">
+          <View style={styles.recommendationHeader}>
+            <Text style={styles.recommendationTitle}>Lời khuyên theo ngân sách</Text>
+            {recommendation.recommendation.fallback_used ? (
+              <Text style={styles.fallbackTag}>Mẫu chuẩn</Text>
+            ) : null}
+          </View>
+          <Text style={styles.recommendationSummary}>
+            {recommendation.recommendation.summary}
+          </Text>
+        </View>
+
+        {recommendation.options.length === 0 ? (
+          <View style={styles.optionCard}>
+            <Text style={styles.optionTitle}>Không có lựa chọn đi bộ (≥ 2 km)</Text>
+            <Text style={styles.optionMeta}>
+              Quãng đường thẳng {recommendation.straight_line_distance_meters} m. Các tuyến xe buýt,
+              Metro và xe ôm công nghệ sẽ hiển thị khi được kích hoạt.
+            </Text>
+          </View>
+        ) : (
+          recommendation.options.map((opt) => {
+            const isWithinBudget = opt.budget_fit === 'within_budget';
+            return (
+              <View
+                key={opt.id}
+                style={styles.optionCard}
+                testID={`transport-option-card-${opt.id}`}
+              >
+                <View style={styles.optionHeader}>
+                  <View>
+                    <Text style={styles.optionTitle}>{opt.title}</Text>
+                    <Text style={styles.optionMeta}>
+                      {opt.distance_meters} m · {opt.duration_minutes} phút
+                    </Text>
+                  </View>
+                  <Text style={styles.optionFare}>{formatFare(opt.fare)}</Text>
+                </View>
+
+                <View style={styles.badgeRow}>
+                  <View
+                    style={[
+                      styles.fitBadge,
+                      isWithinBudget ? styles.fitWithin : styles.fitOver,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.fitBadgeText,
+                        isWithinBudget ? styles.fitWithinText : styles.fitOverText,
+                      ]}
+                    >
+                      {isWithinBudget ? 'Trong hạn mức' : 'Vượt hạn mức'}
+                    </Text>
+                  </View>
+                  {opt.badges.map((badge) => (
+                    <View key={badge} style={styles.rankBadge}>
+                      <Text style={styles.rankBadgeText}>{badgeLabel(badge)}</Text>
+                    </View>
+                  ))}
+                </View>
+
+                {opt.warnings.map((warning, index) => (
+                  <View key={index} style={styles.warningBox}>
+                    <Text style={styles.warningText}>{warning}</Text>
+                  </View>
+                ))}
+              </View>
+            );
+          })
+        )}
+
+        <Text style={styles.disclaimer} testID="transport-pricing-disclaimer">
+          {recommendation.pricing_disclaimer}
+        </Text>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: colors.background },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderSubtle,
+    backgroundColor: colors.surface,
+  },
+  backButton: { minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.xs },
+  backText: { ...typography.bodyBold, color: colors.primary, fontSize: 15 },
+  screenTitle: { ...typography.subheading, color: colors.text },
+  spacer: { width: 64 },
+  scrollContent: { padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxl },
+  emptyContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, gap: spacing.lg },
+  emptyText: { ...typography.body, color: colors.textSecondary },
+  retryButton: {
+    backgroundColor: colors.primary,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    borderRadius: radius.md,
+  },
+  retryButtonText: { ...typography.bodyBold, color: colors.surface },
+  budgetBanner: {
+    backgroundColor: colors.primaryTint,
+    borderColor: colors.primaryLight,
+    borderWidth: 1,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  budgetLabel: { ...typography.bodyBold, color: colors.primaryDark },
+  budgetAmount: { ...typography.heading, color: colors.primary },
+  recommendationCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.lg,
+    gap: spacing.sm,
+    ...shadows.sm,
+  },
+  recommendationHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  recommendationTitle: { ...typography.subheading, color: colors.text },
+  fallbackTag: {
+    ...typography.captionBold,
+    color: colors.textSecondary,
+    backgroundColor: colors.surfaceAlt,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderRadius: radius.sm,
+  },
+  recommendationSummary: { ...typography.body, color: colors.text },
+  optionCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.lg,
+    gap: spacing.md,
+    ...shadows.sm,
+  },
+  optionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
+  optionTitle: { ...typography.subheading, color: colors.text },
+  optionMeta: { ...typography.caption, color: colors.textSecondary, marginTop: 2 },
+  optionFare: { ...typography.heading, color: colors.primary },
+  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  fitBadge: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+  },
+  fitWithin: { backgroundColor: colors.successLight, borderColor: colors.successBorder },
+  fitOver: { backgroundColor: colors.dangerLight, borderColor: colors.danger },
+  fitBadgeText: { ...typography.captionBold },
+  fitWithinText: { color: colors.successText },
+  fitOverText: { color: colors.dangerText },
+  rankBadge: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.sm,
+    backgroundColor: colors.primarySoft,
+  },
+  rankBadgeText: { ...typography.captionBold, color: colors.primaryDark },
+  warningBox: {
+    backgroundColor: colors.warningLight,
+    borderColor: colors.warningBorder,
+    borderWidth: 1,
+    borderRadius: radius.sm,
+    padding: spacing.sm,
+  },
+  warningText: { ...typography.caption, color: colors.warningText },
+  disclaimer: { ...typography.caption, color: colors.textSecondary, textAlign: 'center' },
+});

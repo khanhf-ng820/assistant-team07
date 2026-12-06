@@ -17,6 +17,7 @@ import { SignInGate } from '../src/components/SignInGate';
 import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
 import { HabitNotificationLink } from '../src/habits/HabitNotificationLink';
 import { NotificationProvider } from '../src/context/NotificationContext';
+import { TransportProvider } from '../src/context/TransportContext';
 import { VoiceCaptureProvider } from '../src/context/VoiceCaptureContext';
 import { colors, type } from '../src/theme';
 
@@ -63,12 +64,14 @@ function AuthGate() {
             onOcrGranted={() => router.push('/capture/ocr')}
             onVoiceGranted={() => router.push('/capture/voice')}
           >
-            <Slot />
-            <RootOverlays />
-            <PermissionPromptModal />
-            <BudgetRecoveryModal />
-            <NotificationSettingsModal />
-            <VoiceCaptureModal />
+            <TransportProvider>
+              <Slot />
+              <RootOverlays />
+              <PermissionPromptModal />
+              <BudgetRecoveryModal />
+              <NotificationSettingsModal />
+              <VoiceCaptureModal />
+            </TransportProvider>
           </CaptureProvider>
         </VoiceCaptureProvider>
       </NotificationProvider>

@@ -21,6 +21,8 @@ import {
   type TransactionListQuery,
   type TransactionListResponse,
   type TransactionResponse,
+  type TransportRecommendRequest,
+  type TransportRecommendResponse,
   type TriggerDismissResponse,
   type VoiceCaptureDraft,
   type VoiceCaptureRequest,
@@ -39,6 +41,7 @@ import {
   parseScheduledJobRunResponse,
   parseTransaction,
   parseTransactionList,
+  parseTransportRecommendResponse,
   parseTriggerDismissResponse,
   parseVoiceCaptureDraft,
 } from '../api/contracts';
@@ -161,6 +164,10 @@ export interface CarentaApiClient {
     payload: VoiceCaptureRequest,
     options?: RequestOptions
   ) => Promise<VoiceCaptureDraft>;
+  recommendTransport: (
+    payload: TransportRecommendRequest,
+    options?: RequestOptions
+  ) => Promise<TransportRecommendResponse>;
 }
 
 export type RuntimeAuthMode =
@@ -1028,6 +1035,12 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
         method: 'POST',
         body: payload,
         timeoutMs: VOICE_CAPTURE_TIMEOUT_MS,
+        signal: reqOptions?.signal,
+      }),
+    recommendTransport: (payload, reqOptions) =>
+      requestJson('/api/v1/transport/recommend', parseTransportRecommendResponse, {
+        method: 'POST',
+        body: payload,
         signal: reqOptions?.signal,
       }),
   };

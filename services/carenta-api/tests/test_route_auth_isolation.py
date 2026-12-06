@@ -93,6 +93,14 @@ _BASE_FINANCIAL_ROUTES = [
     ("PATCH", "/goal", {"title": "Updated"}),
     ("POST", "/goal/allocate", {"amount": 10000}),
     ("POST", "/capture/voice", {"audio_base64": "AAAA", "mime_type": "audio/m4a"}),
+    (
+        "POST",
+        "/transport/recommend",
+        {
+            "origin": {"lat": 10.7629, "lng": 106.6822},
+            "destination": {"lat": 10.7689, "lng": 106.6928},
+        },
+    ),
 ]
 
 FINANCIAL_ROUTES = [

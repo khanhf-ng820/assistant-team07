@@ -58,6 +58,7 @@ from app.schemas import (
     TransactionResponse,
 )
 from app.settings import SchedulerSettings, load_gemini_settings, load_scheduler_settings
+from app.transport import RoutingProvider, TransportService, build_transport_router
 from app.voice_capture import (
     UnavailableVoiceParser,
     VoiceCaptureDraft,
@@ -401,6 +402,7 @@ def create_app(
     voice_storage_hook: VoiceStorageHook | None = None,
     *,
     receipt_extractor: ReceiptExtractor | None = None,
+    routing_provider: RoutingProvider | None = None,
 ) -> FastAPI:
     resolved_config = auth_config or load_auth_config()
     get_current_identity = make_current_identity_dependency(
@@ -505,12 +507,19 @@ def create_app(
         voice_service=active_voice_service,
     )
     receipt_router = build_receipt_router(get_current_identity, receipt_extractor)
+    active_transport_service = TransportService(
+        repo=active_repo,
+        routing_provider=routing_provider,
+    )
+    transport_router = build_transport_router(get_current_identity, active_transport_service)
     application.include_router(auth_router, prefix="/api/v1", tags=["auth"])
     application.include_router(auth_router, prefix="/v1", tags=["auth"])
     application.include_router(api_v1_router, prefix="/api/v1", tags=["API v1"])
     application.include_router(api_v1_router, prefix="/v1", tags=["v1"])
     application.include_router(receipt_router, prefix="/api/v1", tags=["capture"])
     application.include_router(receipt_router, prefix="/v1", tags=["capture"])
+    application.include_router(transport_router, prefix="/api/v1", tags=["transport"])
+    application.include_router(transport_router, prefix="/v1", tags=["transport"])
 
     application.add_api_route(
         "/v1/captures/voice",
