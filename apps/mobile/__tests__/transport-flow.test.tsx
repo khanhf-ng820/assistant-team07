@@ -457,4 +457,30 @@ describe('Transport Recommendation flow (#128)', () => {
     await fireEvent.press(screen.getByTestId('transport-legs-toggle-bus_01_metro_m1'));
     expect(screen.queryByTestId('transport-legs-timeline-bus_01_metro_m1')).toBeNull();
   });
+
+  it('displays Trợ lý AI badge when fallback_used is false and Mẫu chuẩn when true', async () => {
+    const aiResponse: TransportRecommendResponse = {
+      ...MOCK_RESPONSE,
+      recommendation: {
+        summary: 'Đi bộ giúp giữ nguyên 500.000 đ Safe-to-Spend hôm nay.',
+        fallback_used: false,
+        recommended_option_id: 'walk',
+      },
+    };
+    const recommendTransport = jest
+      .fn()
+      .mockResolvedValueOnce(aiResponse)
+      .mockResolvedValueOnce(MOCK_RESPONSE);
+    jest
+      .spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime')
+      .mockReturnValue(makeMockRuntime(recommendTransport));
+
+    await renderRouter(routes, { initialUrl: '/transport' });
+    await fireEvent.press(screen.getByTestId('transport-submit-button'));
+    expect(await screen.findByTestId('transport-recommendation-badge')).toHaveTextContent('Trợ lý AI');
+
+    await fireEvent.press(screen.getByTestId('transport-results-back'));
+    await fireEvent.press(await screen.findByTestId('transport-submit-button'));
+    expect(await screen.findByTestId('transport-recommendation-badge')).toHaveTextContent('Mẫu chuẩn');
+  });
 });

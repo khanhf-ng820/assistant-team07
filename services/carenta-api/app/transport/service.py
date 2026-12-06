@@ -6,6 +6,11 @@ import datetime as dt
 from typing import Literal
 
 from app.repository import InMemoryRepository
+from app.transport.advisor import (
+    ADVISOR_TIMEOUT_SECONDS,
+    TransportAdvisorProtocol,
+    phrase_with_fallback,
+)
 from app.transport.cache import Clock, RouteMetricCache
 from app.transport.provider import MockProvider, RoutingProvider
 from app.transport.ridehail import estimate_ridehail_options
@@ -144,11 +149,18 @@ class TransportService:
         *,
         clock: Clock | None = None,
         route_cache: RouteMetricCache | None = None,
+        advisor: TransportAdvisorProtocol | None = None,
+        advisor_timeout_seconds: float = ADVISOR_TIMEOUT_SECONDS,
     ) -> None:
         self._repo = repo
         self._routing_provider: RoutingProvider = routing_provider or MockProvider()
         self._clock: Clock = clock or (lambda: dt.datetime.now(dt.timezone.utc))
         self._route_cache = route_cache or RouteMetricCache(clock=self._clock)
+        self._advisor: TransportAdvisorProtocol | None = advisor
+        self._advisor_timeout_seconds = advisor_timeout_seconds
+
+    def set_advisor(self, advisor: TransportAdvisorProtocol | None) -> None:
+        self._advisor = advisor
 
     async def autocomplete(self, query: str) -> TransportAutocompleteResponse:
         items = await self._routing_provider.autocomplete(query)
@@ -227,10 +239,20 @@ class TransportService:
             is_raining=payload.is_raining,
         )
 
-        recommendation = _build_template_recommendation(
+        fallback_recommendation = _build_template_recommendation(
             options,
             budget_context.safe_to_spend_vnd,
             is_raining=payload.is_raining,
+        )
+        recommendation = await phrase_with_fallback(
+            self._advisor,
+            options=options,
+            budget_context=budget_context,
+            fallback=fallback_recommendation,
+            is_raining=payload.is_raining,
+            is_urgent=payload.is_urgent,
+            transit_notice=transit_notice,
+            timeout_seconds=self._advisor_timeout_seconds,
         )
 
         return TransportRecommendResponse(

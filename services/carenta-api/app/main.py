@@ -64,8 +64,11 @@ from app.settings import (
     load_vietmap_settings,
 )
 from app.transport import (
+    ADVISOR_TIMEOUT_SECONDS,
+    GeminiTransportAdvisor,
     MockProvider,
     RoutingProvider,
+    TransportAdvisorProtocol,
     TransportService,
     VietMapProvider,
     build_transport_router,
@@ -414,6 +417,8 @@ def create_app(
     *,
     receipt_extractor: ReceiptExtractor | None = None,
     routing_provider: RoutingProvider | None = None,
+    transport_advisor: TransportAdvisorProtocol | None = None,
+    transport_advisor_timeout_seconds: float = ADVISOR_TIMEOUT_SECONDS,
 ) -> FastAPI:
     resolved_config = auth_config or load_auth_config()
     get_current_identity = make_current_identity_dependency(
@@ -453,6 +458,20 @@ def create_app(
         storage_hook=voice_storage_hook,
     )
 
+    resolved_routing_provider = routing_provider
+    if resolved_routing_provider is None:
+        vietmap_settings = load_vietmap_settings()
+        resolved_routing_provider = (
+            VietMapProvider(vietmap_settings) if vietmap_settings is not None else MockProvider()
+        )
+    active_transport_service = TransportService(
+        repo=active_repo,
+        routing_provider=resolved_routing_provider,
+        clock=clock,
+        advisor=transport_advisor,
+        advisor_timeout_seconds=transport_advisor_timeout_seconds,
+    )
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         await active_scheduler.start()
@@ -469,8 +488,16 @@ def create_app(
                             timeout_seconds=gemini_settings.timeout_ms / 1000.0,
                         )
                     )
+                    if transport_advisor is None:
+                        active_transport_service.set_advisor(
+                            GeminiTransportAdvisor(
+                                client=gemini_client,
+                                model=gemini_settings.model,
+                                timeout_seconds=transport_advisor_timeout_seconds,
+                            )
+                        )
             except Exception as exc:
-                logger.error("%s: voice parser configuration failed (%s)", type(exc).__name__, exc)
+                logger.error("%s: gemini configuration failed (%s)", type(exc).__name__, exc)
 
         try:
             yield
@@ -478,6 +505,8 @@ def create_app(
             try:
                 if gemini_client is not None:
                     active_voice_service.set_parser(UnavailableVoiceParser())
+                    if transport_advisor is None:
+                        active_transport_service.set_advisor(None)
                     try:
                         await gemini_client.aio.aclose()
                     finally:
@@ -518,17 +547,6 @@ def create_app(
         voice_service=active_voice_service,
     )
     receipt_router = build_receipt_router(get_current_identity, receipt_extractor)
-    resolved_routing_provider = routing_provider
-    if resolved_routing_provider is None:
-        vietmap_settings = load_vietmap_settings()
-        resolved_routing_provider = (
-            VietMapProvider(vietmap_settings) if vietmap_settings is not None else MockProvider()
-        )
-    active_transport_service = TransportService(
-        repo=active_repo,
-        routing_provider=resolved_routing_provider,
-        clock=clock,
-    )
     transport_router = build_transport_router(get_current_identity, active_transport_service)
     application.include_router(auth_router, prefix="/api/v1", tags=["auth"])
     application.include_router(auth_router, prefix="/v1", tags=["auth"])

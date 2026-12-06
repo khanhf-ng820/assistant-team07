@@ -95,9 +95,14 @@ export default function TransportResultsScreen() {
         <View style={styles.recommendationCard} testID="transport-recommendation-card">
           <View style={styles.recommendationHeader}>
             <Text style={styles.recommendationTitle}>Lời khuyên theo ngân sách</Text>
-            {recommendation.recommendation.fallback_used ? (
-              <Text style={styles.fallbackTag}>Mẫu chuẩn</Text>
-            ) : null}
+            <Text
+              style={
+                recommendation.recommendation.fallback_used ? styles.fallbackTag : styles.aiTag
+              }
+              testID="transport-recommendation-badge"
+            >
+              {recommendation.recommendation.fallback_used ? 'Mẫu chuẩn' : 'Trợ lý AI'}
+            </Text>
           </View>
           <Text style={styles.recommendationSummary}>
             {recommendation.recommendation.summary}
@@ -275,6 +280,14 @@ const styles = StyleSheet.create({
     ...typography.captionBold,
     color: colors.textSecondary,
     backgroundColor: colors.surfaceAlt,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderRadius: radius.sm,
+  },
+  aiTag: {
+    ...typography.captionBold,
+    color: colors.primaryDark,
+    backgroundColor: colors.primarySoft,
     paddingHorizontal: spacing.sm,
     paddingVertical: 2,
     borderRadius: radius.sm,
