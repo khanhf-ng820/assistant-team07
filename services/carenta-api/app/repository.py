@@ -420,6 +420,13 @@ class InMemoryRepository:
             idem_key = record.get("idempotency_key")
             if isinstance(idem_key, str) and ledger.idempotency_map.get(idem_key) == tx_id:
                 ledger.idempotency_map.pop(idem_key, None)
+            stale_habit_ids = [
+                hid
+                for hid, mapped_tx_id in ledger.habit_confirmations.items()
+                if mapped_tx_id == tx_id
+            ]
+            for hid in stale_habit_ids:
+                ledger.habit_confirmations.pop(hid, None)
             ledger.revision += 1
         return True
 
@@ -457,7 +464,9 @@ class InMemoryRepository:
                 return None
             existing_id = ledger.habit_confirmations.get(suggestion_id)
             if existing_id is not None:
-                return TransactionResponse(**ledger.transactions[existing_id])
+                if existing_id in ledger.transactions:
+                    return TransactionResponse(**ledger.transactions[existing_id])
+                ledger.habit_confirmations.pop(suggestion_id, None)
 
             current_date = today or get_current_date()
             match = self._habit_locked(ledger, owner_id, current_date)

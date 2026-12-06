@@ -3,7 +3,14 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { ReportPeriod, SpendingReportResponse } from '../../api/contracts';
 import { formatVnd } from '../../format';
 import { colors, type } from '../../theme';
+import { CATEGORIES, type CategoryId } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
+
+function displayCategoryName(rawCategory: string): string {
+  return Object.hasOwn(CATEGORIES, rawCategory)
+    ? CATEGORIES[rawCategory as CategoryId].name
+    : rawCategory;
+}
 
 const PERIOD_OPTIONS: { key: ReportPeriod; label: string }[] = [
   { key: 'week', label: 'Tuần' },
@@ -158,7 +165,7 @@ export function SpendingChartsCard({
                 <View key={cat.category} style={styles.tableRow} testID={`category-row-${idx}`}>
                   <View style={styles.catLeft}>
                     <View style={[styles.dot, { backgroundColor: dotColor }]} />
-                    <Text style={styles.catName}>{cat.category}</Text>
+                    <Text style={styles.catName}>{displayCategoryName(cat.category)}</Text>
                   </View>
                   <View style={styles.catRight}>
                     <Text style={styles.catAmount}>{formatVnd(cat.amount)}</Text>

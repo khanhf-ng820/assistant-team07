@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Animated,
   GestureResponderEvent,
@@ -22,8 +22,8 @@ export function usePressScaleAnimation({
   activeOpacity = 0.85,
   disabled = false,
 }: PressScaleOptions = {}) {
-  const scaleAnim = useRef(new Animated.Value(1)).current;
-  const opacityAnim = useRef(new Animated.Value(1)).current;
+  const [scaleAnim] = useState(() => new Animated.Value(1));
+  const [opacityAnim] = useState(() => new Animated.Value(1));
 
   const animateTo = useCallback(
     (scale: number, opacity: number) => {

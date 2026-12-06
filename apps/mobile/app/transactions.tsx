@@ -2,7 +2,6 @@ import { useRouter } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { PressableScale } from '../src/components/PressableScale';
 import { useLedger } from '../src/context/LedgerContext';
 import { colors, type } from '../src/theme';
 import {
@@ -92,7 +92,7 @@ export default function TransactionsHistoryScreen() {
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       <View style={styles.topBar}>
-        <Pressable
+        <PressableScale
           accessibilityRole="button"
           accessibilityLabel="Quay lại"
           onPress={() => router.back()}
@@ -100,7 +100,7 @@ export default function TransactionsHistoryScreen() {
           testID="transactions-back-button"
         >
           <Text style={styles.backText}>‹ Quay lại</Text>
-        </Pressable>
+        </PressableScale>
         <Text accessibilityRole="header" style={styles.screenTitle}>
           Lịch sử giao dịch
         </Text>
@@ -119,7 +119,7 @@ export default function TransactionsHistoryScreen() {
             testID="transactions-search-input"
           />
           {searchQuery.length > 0 ? (
-            <Pressable
+            <PressableScale
               accessibilityRole="button"
               accessibilityLabel="Xóa từ khóa tìm kiếm"
               onPress={() => setSearchQuery('')}
@@ -127,7 +127,7 @@ export default function TransactionsHistoryScreen() {
               testID="transactions-clear-search"
             >
               <Text style={styles.clearSearchText}>✕</Text>
-            </Pressable>
+            </PressableScale>
           ) : null}
         </View>
 
@@ -136,7 +136,7 @@ export default function TransactionsHistoryScreen() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.filterRow}
         >
-          <Pressable
+          <PressableScale
             accessibilityRole="button"
             accessibilityState={{ selected: selectedCategory === 'all' }}
             onPress={() => setSelectedCategory('all')}
@@ -151,11 +151,11 @@ export default function TransactionsHistoryScreen() {
             >
               Tất cả
             </Text>
-          </Pressable>
+          </PressableScale>
           {Object.values(CATEGORIES).map((cat) => {
             const active = selectedCategory === cat.id;
             return (
-              <Pressable
+              <PressableScale
                 key={cat.id}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
@@ -166,7 +166,7 @@ export default function TransactionsHistoryScreen() {
                 <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
                   {cat.iconSymbol} {cat.name}
                 </Text>
-              </Pressable>
+              </PressableScale>
             );
           })}
         </ScrollView>
@@ -223,7 +223,7 @@ export default function TransactionsHistoryScreen() {
                     </View>
                     <View style={styles.txRightCol}>
                       <Text style={styles.txAmountText}>{formatVND(tx.amount)}</Text>
-                      <Pressable
+                      <PressableScale
                         accessibilityRole="button"
                         accessibilityLabel={`Xóa giao dịch ${tx.note || category.name}`}
                         onPress={() => handleConfirmDelete(tx)}
@@ -231,7 +231,7 @@ export default function TransactionsHistoryScreen() {
                         testID={`history-delete-${tx.id}`}
                       >
                         <Text style={styles.deleteButtonText}>Xóa</Text>
-                      </Pressable>
+                      </PressableScale>
                     </View>
                   </View>
                 );

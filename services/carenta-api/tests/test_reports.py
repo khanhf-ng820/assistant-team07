@@ -230,3 +230,42 @@ def test_reports_use_gemini_coach_with_revision_cache_and_fallback() -> None:
     assert f_body["engine"] == "deterministic_zero_llm_math"
     assert len(f_body["coaching_nudges"]) >= 1
     assert len(f_body["coaching_nudges"][0]["advice"]) > 0
+
+
+def test_reports_normalize_english_category_keys_and_handle_blocked_response_text() -> None:
+    class _BlockedTextResponse:
+        prompt_feedback = None
+
+        @property
+        def text(self) -> str:
+            raise ValueError("Cannot access response.text when candidate is blocked")
+
+    class _BlockedModels:
+        async def generate_content(self, **_kwargs):
+            return _BlockedTextResponse()
+
+    class _BlockedClient:
+        def __init__(self) -> None:
+            self.aio = type("Aio", (), {"models": _BlockedModels()})()
+
+    from app.reports_gemini import GeminiReportCoach
+
+    app = create_app(
+        auth_config=AuthConfig(local_dev_auth=True),
+        repository=InMemoryRepository(),
+        report_coach=GeminiReportCoach(client=_BlockedClient(), model="gemini-2.5-flash"),
+    )
+    client = TestClient(app)
+    _create_tx(client, amount=60_000, kind="expense", category="food", date="2026-11-25", key="n1")
+    _create_tx(client, amount=40_000, kind="expense", category="Ăn uống", date="2026-11-25", key="n2")
+    _create_tx(client, amount=50_000, kind="expense", category="transport", date="2026-11-25", key="n3")
+
+    res = client.get("/api/v1/reports?period=week&today=2026-11-25")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["engine"] == "deterministic_zero_llm_math"
+    cats = {c["category"]: c for c in body["categories"]}
+    assert cats["Ăn uống"]["amount"] == 100_000
+    assert cats["Di chuyển"]["amount"] == 50_000
+    assert "food" not in cats
+    assert "transport" not in cats

@@ -1,10 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { VoiceCaptureDraftItem, VoiceDraftLike } from '../../api/contracts';
 import type { ManualEntryPrefill } from '../../context/LedgerContext';
 import { formatVnd } from '../../format';
 import { colors, radius, spacing, typography } from '../../theme';
-import { CATEGORIES, formatVietnameseDate, todayIsoDate } from '../../types/transaction';
+import {
+  CATEGORIES,
+  type CategoryId,
+  formatVietnameseDate,
+  todayIsoDate,
+} from '../../types/transaction';
 import { Button } from '../Button';
 
 export interface VoiceDraftReviewSheetProps {
@@ -13,7 +18,7 @@ export interface VoiceDraftReviewSheetProps {
   saveError?: string | null;
   needsLargeConfirmation?: boolean;
   onConfirm: (draft: VoiceDraftLike) => void;
-  onConfirmMultiple?: (items: VoiceCaptureDraftItem[]) => void;
+  onConfirmMultiple?: (items: VoiceCaptureDraftItem[], originalIndices?: number[]) => void;
   onEditManual?: (prefill: ManualEntryPrefill) => void;
   onCancel: () => void;
 }
@@ -55,16 +60,30 @@ export function VoiceDraftReviewSheet({
   onCancel,
 }: VoiceDraftReviewSheetProps) {
   const [excludedIndices, setExcludedIndices] = useState<number[]>([]);
-  const draftItems = draft.items ?? [];
+  const [editedItems, setEditedItems] = useState<Record<number, VoiceCaptureDraftItem>>({});
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [editAmountText, setEditAmountText] = useState('');
+  const [editNoteText, setEditNoteText] = useState('');
+  const [editCategory, setEditCategory] = useState<CategoryId>('other');
+
+  const draftItems = useMemo(() => draft.items ?? [], [draft.items]);
   const isMultiItem = draftItems.length > 1;
 
-  const selectedItems = useMemo(
-    () => draftItems.filter((_, idx) => !excludedIndices.includes(idx)),
-    [draftItems, excludedIndices]
+  const resolvedItems = useMemo(
+    () => draftItems.map((item, idx) => editedItems[idx] ?? item),
+    [draftItems, editedItems]
+  );
+
+  const selectedValidPairs = useMemo(
+    () =>
+      resolvedItems
+        .map((item, idx) => ({ item, idx }))
+        .filter(({ item, idx }) => !excludedIndices.includes(idx) && hasValidConfirmableDraft(item)),
+    [resolvedItems, excludedIndices]
   );
   const selectedValidItems = useMemo(
-    () => selectedItems.filter((item) => hasValidConfirmableDraft(item)),
-    [selectedItems]
+    () => selectedValidPairs.map((pair) => pair.item),
+    [selectedValidPairs]
   );
   const totalSelectedAmount = useMemo(
     () => selectedValidItems.reduce((sum, item) => sum + (item.amount ?? 0), 0),
@@ -75,6 +94,36 @@ export function VoiceDraftReviewSheet({
     setExcludedIndices((prev) =>
       prev.includes(idx) ? prev.filter((item) => item !== idx) : [...prev, idx]
     );
+  };
+
+  const openInlineEdit = (idx: number, item: VoiceCaptureDraftItem) => {
+    setEditingIndex(idx);
+    setEditAmountText(
+      item.amount !== null && Number.isSafeInteger(item.amount) && item.amount > 0
+        ? String(item.amount)
+        : ''
+    );
+    setEditNoteText(item.description?.trim() || item.merchant?.trim() || '');
+    setEditCategory(item.category ?? 'other');
+  };
+
+  const saveInlineEdit = (idx: number, original: VoiceCaptureDraftItem) => {
+    const parsedAmount = parseInt(editAmountText.replace(/[^\d]/g, ''), 10);
+    const nextAmount = Number.isSafeInteger(parsedAmount) && parsedAmount > 0 ? parsedAmount : null;
+    const trimmedNote = editNoteText.trim();
+    setEditedItems((prev) => ({
+      ...prev,
+      [idx]: {
+        ...original,
+        amount: nextAmount,
+        currency: nextAmount !== null ? 'VND' : null,
+        category: editCategory,
+        description: trimmedNote || null,
+        uncertain_fields: nextAmount !== null ? [] : ['amount'],
+        has_low_confidence: nextAmount === null,
+      },
+    }));
+    setEditingIndex(null);
   };
 
   if (isMultiItem) {
@@ -94,11 +143,12 @@ export function VoiceDraftReviewSheet({
         </View>
 
         <View style={styles.multiList} testID="voice-draft-multi-list">
-          {draftItems.map((item, idx) => {
+          {resolvedItems.map((item, idx) => {
             const isExcluded = excludedIndices.includes(idx);
             const itemValid = hasValidConfirmableDraft(item);
             const catInfo = item.category ? CATEGORIES[item.category] : null;
             const itemNote = item.description?.trim() || item.merchant?.trim() || 'Chưa có ghi chú';
+            const isEditing = editingIndex === idx;
 
             return (
               <View
@@ -112,28 +162,18 @@ export function VoiceDraftReviewSheet({
                     {!itemValid || item.has_low_confidence ? (
                       <Text style={styles.multiItemWarnBadge}>Cần kiểm tra</Text>
                     ) : null}
-                    {onEditManual ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Sửa khoản ${idx + 1}`}
-                        disabled={saving}
-                        onPress={() =>
-                          onEditManual({
-                            amount:
-                              item.amount !== null && Number.isSafeInteger(item.amount) && item.amount > 0
-                                ? String(item.amount)
-                                : '',
-                            categoryId: item.category ?? 'other',
-                            note: item.description ?? '',
-                            date: item.occurred_on ?? todayIsoDate(),
-                          })
-                        }
-                        style={styles.miniButton}
-                        testID={`voice-draft-item-edit-${idx}`}
-                      >
-                        <Text style={styles.miniButtonText}>Sửa</Text>
-                      </Pressable>
-                    ) : null}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Sửa khoản ${idx + 1}`}
+                      disabled={saving}
+                      onPress={() =>
+                        isEditing ? setEditingIndex(null) : openInlineEdit(idx, item)
+                      }
+                      style={styles.miniButton}
+                      testID={`voice-draft-item-edit-${idx}`}
+                    >
+                      <Text style={styles.miniButtonText}>{isEditing ? 'Đóng' : 'Sửa'}</Text>
+                    </Pressable>
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={isExcluded ? `Giữ lại khoản ${idx + 1}` : `Bỏ khoản ${idx + 1}`}
@@ -147,25 +187,84 @@ export function VoiceDraftReviewSheet({
                   </View>
                 </View>
 
-                <View style={styles.detailRow}>
-                  <Text style={styles.detailLabel}>
-                    {catInfo ? `${catInfo.iconSymbol} ${catInfo.name}` : 'Chưa rõ danh mục'}
-                  </Text>
-                  <Text style={[styles.multiItemAmount, !itemValid && styles.missingValue]}>
-                    {item.amount !== null && Number.isSafeInteger(item.amount) && item.amount > 0
-                      ? formatVnd(item.amount)
-                      : 'Chưa rõ số tiền'}
-                  </Text>
-                </View>
+                {isEditing ? (
+                  <View style={styles.inlineEditor} testID={`voice-draft-item-editor-${idx}`}>
+                    <TextInput
+                      value={editAmountText}
+                      onChangeText={setEditAmountText}
+                      keyboardType="numeric"
+                      placeholder="Số tiền (VND)"
+                      placeholderTextColor={colors.subtle}
+                      style={styles.inlineInput}
+                      testID={`voice-draft-item-amount-input-${idx}`}
+                    />
+                    <TextInput
+                      value={editNoteText}
+                      onChangeText={setEditNoteText}
+                      placeholder="Ghi chú khoản chi"
+                      placeholderTextColor={colors.subtle}
+                      style={styles.inlineInput}
+                      testID={`voice-draft-item-note-input-${idx}`}
+                    />
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.inlineCatRow}
+                    >
+                      {Object.values(CATEGORIES).map((cat) => {
+                        const active = editCategory === cat.id;
+                        return (
+                          <Pressable
+                            key={cat.id}
+                            accessibilityRole="button"
+                            onPress={() => setEditCategory(cat.id)}
+                            style={[styles.inlineCatChip, active && styles.inlineCatChipActive]}
+                            testID={`voice-draft-item-cat-${idx}-${cat.id}`}
+                          >
+                            <Text
+                              style={[
+                                styles.inlineCatText,
+                                active && styles.inlineCatTextActive,
+                              ]}
+                            >
+                              {cat.iconSymbol} {cat.name}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => saveInlineEdit(idx, item)}
+                      style={styles.inlineSaveBtn}
+                      testID={`voice-draft-item-save-${idx}`}
+                    >
+                      <Text style={styles.inlineSaveText}>Lưu thay đổi</Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <>
+                    <View style={styles.detailRow}>
+                      <Text style={styles.detailLabel}>
+                        {catInfo ? `${catInfo.iconSymbol} ${catInfo.name}` : 'Chưa rõ danh mục'}
+                      </Text>
+                      <Text style={[styles.multiItemAmount, !itemValid && styles.missingValue]}>
+                        {item.amount !== null && Number.isSafeInteger(item.amount) && item.amount > 0
+                          ? formatVnd(item.amount)
+                          : 'Chưa rõ số tiền'}
+                      </Text>
+                    </View>
 
-                <View style={styles.detailRow}>
-                  <Text style={styles.multiItemNote} numberOfLines={1}>
-                    {itemNote}
-                  </Text>
-                  <Text style={styles.detailLabel}>
-                    {item.occurred_on ? formatVietnameseDate(item.occurred_on) : 'Hôm nay'}
-                  </Text>
-                </View>
+                    <View style={styles.detailRow}>
+                      <Text style={styles.multiItemNote} numberOfLines={1}>
+                        {itemNote}
+                      </Text>
+                      <Text style={styles.detailLabel}>
+                        {item.occurred_on ? formatVietnameseDate(item.occurred_on) : 'Hôm nay'}
+                      </Text>
+                    </View>
+                  </>
+                )}
               </View>
             );
           })}
@@ -192,7 +291,10 @@ export function VoiceDraftReviewSheet({
             loading={saving}
             onPress={() => {
               if (onConfirmMultiple) {
-                onConfirmMultiple(selectedValidItems);
+                onConfirmMultiple(
+                  selectedValidPairs.map((pair) => pair.item),
+                  selectedValidPairs.map((pair) => pair.idx)
+                );
               } else {
                 for (const item of selectedValidItems) {
                   onConfirm({ ...draft, ...item });
@@ -474,6 +576,55 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     borderWidth: 1,
     borderColor: colors.primaryLight,
+  },
+  inlineEditor: {
+    gap: spacing.xs,
+    paddingTop: spacing.xs,
+  },
+  inlineInput: {
+    ...typography.body,
+    color: colors.text,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+  },
+  inlineCatRow: {
+    gap: spacing.xs,
+    paddingVertical: 2,
+  },
+  inlineCatChip: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  inlineCatChipActive: {
+    backgroundColor: colors.primaryTint,
+    borderColor: colors.primary,
+  },
+  inlineCatText: {
+    ...typography.caption,
+    color: colors.muted,
+  },
+  inlineCatTextActive: {
+    ...typography.captionBold,
+    color: colors.primaryDark,
+  },
+  inlineSaveBtn: {
+    alignSelf: 'flex-end',
+    backgroundColor: colors.primary,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.sm,
+  },
+  inlineSaveText: {
+    ...typography.captionBold,
+    color: colors.surface,
   },
 });
 

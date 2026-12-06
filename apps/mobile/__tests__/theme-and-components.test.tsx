@@ -1,5 +1,5 @@
 import React from 'react';
-import { Text } from 'react-native';
+import { Text, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Button } from '../src/components/Button';
 import { Card } from '../src/components/Card';
@@ -313,5 +313,10 @@ describe('PressableScale Component', () => {
     );
     await fireEvent.press(screen.getByTestId('pressable-scale-disabled'));
     expect(disabledPress).not.toHaveBeenCalled();
+
+    // Button forwards flex layout props to outer Animated.View wrapper
+    await render(<Button title="Chia đều" style={{ flex: 1 }} testID="flex-btn" />);
+    const flexBtn = screen.getByTestId('flex-btn');
+    expect(StyleSheet.flatten(flexBtn.parent?.props.style)).toMatchObject({ flex: 1 });
   });
 });

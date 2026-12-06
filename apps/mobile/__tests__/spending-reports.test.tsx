@@ -223,7 +223,7 @@ describe('Spending reports & AI coaching (#55)', () => {
     });
     expect(getSpendingReport).toHaveBeenCalledWith(
       { period: 'week', today: todayKey },
-      { allowOfflineFallback: true }
+      { allowOfflineFallback: false }
     );
     expect(getByText('Tiếp tục phát huy')).toBeTruthy();
     expect(getByText('Cần điều chỉnh gấp')).toBeTruthy();

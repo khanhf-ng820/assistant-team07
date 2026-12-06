@@ -732,3 +732,21 @@ def test_normalize_voice_draft_supports_multiple_items():
     assert [item.category for item in draft.items] == ["food", "food", "transport"]
     assert [item.description for item in draft.items] == ["Ăn phở", "Trà sữa", "Gửi xe"]
     assert all(item.occurred_on == dt.date(2026, 11, 29) for item in draft.items)
+
+
+def test_normalize_voice_draft_multi_item_preserves_valid_items_with_partial_negation_and_relative_date():
+    now_utc = dt.datetime(2026, 11, 29, 3, 0, tzinfo=dt.timezone.utc)  # 10:00 +07:00
+    draft = normalize_voice_draft(
+        {
+            "recognized_text": "Hôm qua ăn phở 45k, định mua trà sữa mà thôi không mua, với gửi xe 5k",
+            "items": [
+                {"amount": "45k", "category": "food", "description": "Ăn phở"},
+                {"amount": 5000, "category": "transport", "description": "Gửi xe"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert draft.has_low_confidence is False
+    assert len(draft.items) == 2
+    assert [item.amount for item in draft.items] == [45_000, 5_000]
+    assert all(item.occurred_on == dt.date(2026, 11, 28) for item in draft.items)

@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
-import { Alert } from 'react-native';
+import { Alert, Text } from 'react-native';
 import type { BudgetSummaryResponse, TransactionResponse } from '../src/api/contracts';
 import { AuthProvider } from '../src/auth/AuthContext';
-import { LedgerProvider } from '../src/context/LedgerContext';
+import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
 import type { CarentaApiClient, CarentaRuntime } from '../src/runtime/carentaRuntime';
 import TransactionsHistoryScreen from '../app/transactions';
 
@@ -147,5 +147,95 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
       expect(deleteTransactionMock).toHaveBeenCalledWith('srv-del-1');
     });
     expect(screen.queryByText('Bún bò Huế')).toBeNull();
+  });
+
+  it('resolves Vietnamese server category names and resets dailyBudgetLimit for empty accounts', async () => {
+    const serverTx: TransactionResponse = {
+      id: 'srv-vn-1',
+      amount: 40000,
+      kind: 'expense',
+      category: 'Ăn uống',
+      date: '2026-12-06',
+      note: 'Bánh mì',
+      idempotency_key: 'k-vn-1',
+      created_at: '2026-12-06T03:00:00Z',
+    };
+    const emptySummary: BudgetSummaryResponse = {
+      cash: 0,
+      total_income: 0,
+      total_expense: 0,
+      unpaid_commitments: 0,
+      savings_allocated: 0,
+      savings_reserved: 0,
+      protected: 0,
+      safe_to_spend: 0,
+      funding_shortfall: 0,
+      days_remaining: 25,
+      daily_budget: 0,
+      spent_today: 0,
+      remaining_today: 0,
+      is_overspent_today: false,
+      overspent_amount_today: 0,
+      subsequent_daily_budget: 0,
+      is_period_exhausted: false,
+      engine: 'deterministic_zero_llm_math',
+    };
+
+    const apiClient = {
+      getBudgetSummary: jest.fn(async () => ({
+        data: emptySummary,
+        source: 'network' as const,
+        stale: false,
+      })),
+      getActiveGoal: jest.fn(async () => {
+        throw new Error('no goal');
+      }),
+      listTransactions: jest.fn(async () => ({
+        data: { items: [serverTx], total: 1, total_income: 0, total_expense: 40000 },
+        source: 'network' as const,
+        stale: false,
+      })),
+    } as unknown as CarentaApiClient;
+
+    const snapshot = {
+      status: 'local_dev' as const,
+      isApiConfigured: true,
+      authMode: { kind: 'local_dev' as const },
+      student: null,
+      error: null,
+      canRetryRestore: false,
+      apiBaseUrl: 'http://localhost:8000',
+    };
+    const runtime: CarentaRuntime = {
+      getSnapshot: () => snapshot,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient,
+    };
+
+    function Probe() {
+      const { transactions, dailyBudgetLimit } = useLedger();
+      return (
+        <>
+          <Text testID="probe-cat">{transactions[0]?.categoryId ?? 'none'}</Text>
+          <Text testID="probe-limit">{String(dailyBudgetLimit)}</Text>
+        </>
+      );
+    }
+
+    await render(
+      <AuthProvider runtime={runtime}>
+        <LedgerProvider>
+          <Probe />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('probe-cat')).toHaveTextContent('food');
+      expect(screen.getByTestId('probe-limit')).toHaveTextContent('0');
+    });
   });
 });

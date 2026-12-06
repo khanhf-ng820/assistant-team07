@@ -16,6 +16,21 @@ from app.schemas import (
 
 _WEEKDAY_LABELS = ("T2", "T3", "T4", "T5", "T6", "T7", "CN")
 
+_REPORT_CATEGORY_LABELS: dict[str, str] = {
+    "food": "Ăn uống",
+    "transport": "Di chuyển",
+    "shopping": "Mua sắm",
+    "bills": "Hóa đơn",
+    "education": "Học tập",
+    "entertainment": "Giải trí",
+    "other": "Khác",
+}
+
+
+def resolve_report_category_label(category: str) -> str:
+    cleaned = category.strip()
+    return _REPORT_CATEGORY_LABELS.get(cleaned.lower(), cleaned)
+
 
 def _period_bounds(
     period: ReportPeriod, ref_date: dt.date
@@ -266,12 +281,14 @@ def build_spending_report(
     cat_totals: dict[str, int] = {}
     for t in in_period:
         if t.kind == "expense":
-            cat_totals[t.category] = cat_totals.get(t.category, 0) + t.amount
+            label = resolve_report_category_label(t.category)
+            cat_totals[label] = cat_totals.get(label, 0) + t.amount
 
     prev_cat_totals: dict[str, int] = {}
     for t in in_prev:
         if t.kind == "expense":
-            prev_cat_totals[t.category] = prev_cat_totals.get(t.category, 0) + t.amount
+            label = resolve_report_category_label(t.category)
+            prev_cat_totals[label] = prev_cat_totals.get(label, 0) + t.amount
 
     categories: list[CategoryBreakdownItem] = []
     for cat, amount in sorted(cat_totals.items(), key=lambda kv: (-kv[1], kv[0])):

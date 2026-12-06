@@ -120,10 +120,20 @@ export type LedgerContextType = LedgerDataContextType & LedgerUIContextType;
 const LedgerDataContext = createContext<LedgerDataContextType | undefined>(undefined);
 const LedgerUIContext = createContext<LedgerUIContextType | undefined>(undefined);
 
+const CATEGORY_NAME_MAP: Record<string, CategoryId> = Object.fromEntries(
+  Object.values(CATEGORIES).map((cat) => [cat.name.toLowerCase(), cat.id])
+);
+
+export function resolveCategoryId(raw: string): CategoryId {
+  const trimmed = raw.trim();
+  if (Object.hasOwn(CATEGORIES, trimmed)) {
+    return trimmed as CategoryId;
+  }
+  return CATEGORY_NAME_MAP[trimmed.toLowerCase()] ?? 'other';
+}
+
 export function mapApiTransactionToLocal(tx: TransactionResponse): Transaction {
-  const categoryId = Object.hasOwn(CATEGORIES, tx.category)
-    ? (tx.category as CategoryId)
-    : 'other';
+  const categoryId = resolveCategoryId(tx.category);
   const time = new Intl.DateTimeFormat('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
@@ -230,6 +240,7 @@ export function LedgerProvider({
             transactions: mappedTransactions,
             balanceBeforeRecordedExpenses: summary.cash + sumExpenses(mappedTransactions),
           });
+          setDailyBudgetLimit(Math.max(0, summary.daily_budget));
         }
 
         const hasServerState =
@@ -247,8 +258,8 @@ export function LedgerProvider({
 
         if (mappedTransactions === null) {
           reconcileBalance(summary.cash);
+          setDailyBudgetLimit(Math.max(0, summary.daily_budget));
         }
-        setDailyBudgetLimit(Math.max(0, summary.daily_budget));
 
         if (goalResult) {
           const activeGoal = goalResult.data;
@@ -480,6 +491,15 @@ export function LedgerProvider({
     [auth, isApiSessionReady, reconcileBalance]
   );
 
+  const addConfirmedExpense = useCallback((tx: TransactionResponse) => {
+    if (tx.kind !== 'expense') return;
+    const entry = mapApiTransactionToLocal(tx);
+    setLedger((previous) => {
+      if (previous.transactions.some((item) => item.id === tx.id)) return previous;
+      return { ...previous, transactions: [entry, ...previous.transactions] };
+    });
+  }, []);
+
   const confirmAiDraft = useCallback(
     async (
       draftOverride?: AiExpenseDraft,
@@ -521,10 +541,11 @@ export function LedgerProvider({
 
       const confirmPromise = Promise.resolve().then(async (): Promise<ConfirmAiDraftResult> => {
         try {
+          let createdTx: TransactionResponse | null = null;
           if (options?.persist) {
             await options.persist(targetDraft, activeKey);
           } else if (auth?.isApiConfigured) {
-            await auth.apiClient.createTransaction({
+            createdTx = await auth.apiClient.createTransaction({
               amount: validatedAmount,
               kind: 'expense',
               category: validatedCategoryId,
@@ -542,13 +563,17 @@ export function LedgerProvider({
             formatVietnamTimeFromTimestamp(new Date().toISOString()) ??
             '00:00';
 
-          addTransaction({
-            amount: validatedAmount,
-            categoryId: validatedCategoryId,
-            note: resolvedNote,
-            date: targetDraft.date,
-            time: txTime,
-          });
+          if (createdTx?.id) {
+            addConfirmedExpense(createdTx);
+          } else {
+            addTransaction({
+              amount: validatedAmount,
+              categoryId: validatedCategoryId,
+              note: resolvedNote,
+              date: targetDraft.date,
+              time: txTime,
+            });
+          }
 
           setIsAiConfirmationOpen(false);
           setPendingAiDraft(null);
@@ -580,17 +605,8 @@ export function LedgerProvider({
         inFlightConfirmPromisesRef.current.delete(targetDraft.draftId);
       }
     },
-    [pendingAiDraft, addTransaction, auth]
+    [pendingAiDraft, addConfirmedExpense, addTransaction, auth]
   );
-
-  const addConfirmedExpense = useCallback((tx: TransactionResponse) => {
-    if (tx.kind !== 'expense') return;
-    const entry = mapApiTransactionToLocal(tx);
-    setLedger((previous) => {
-      if (previous.transactions.some((item) => item.id === tx.id)) return previous;
-      return { ...previous, transactions: [entry, ...previous.transactions] };
-    });
-  }, []);
 
   const deleteTransaction = useCallback(
     async (id: string): Promise<DeleteTransactionResult> => {

@@ -49,6 +49,18 @@ export function Button({
     disabled: !isInteractive,
   });
 
+  const flatStyle = style ? StyleSheet.flatten(style) : undefined;
+  const wrapperLayoutStyle: ViewStyle | undefined = flatStyle
+    ? {
+        ...(flatStyle.flex !== undefined ? { flex: flatStyle.flex } : {}),
+        ...(flatStyle.flexGrow !== undefined ? { flexGrow: flatStyle.flexGrow } : {}),
+        ...(flatStyle.flexShrink !== undefined ? { flexShrink: flatStyle.flexShrink } : {}),
+        ...(flatStyle.flexBasis !== undefined ? { flexBasis: flatStyle.flexBasis } : {}),
+        ...(flatStyle.width !== undefined ? { width: flatStyle.width } : {}),
+        ...(flatStyle.alignSelf !== undefined ? { alignSelf: flatStyle.alignSelf } : {}),
+      }
+    : undefined;
+
   // Sizing maps (maintaining >= 48x48dp touch target)
   const sizeStyles: Record<ButtonSize, ViewStyle> = {
     sm: { minWidth: 48, minHeight: 48, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
@@ -77,7 +89,7 @@ export function Button({
   };
 
   return (
-    <Animated.View style={animatedStyle}>
+    <Animated.View style={[wrapperLayoutStyle, animatedStyle]}>
       <Pressable
         testID={testID}
         accessibilityRole="button"

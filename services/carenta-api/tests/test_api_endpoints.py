@@ -354,3 +354,35 @@ def test_budget_config_cannot_pin_days_remaining():
     d1 = client_request("GET", "/api/v1/budget/summary", params={"today": "2026-11-23"}).json()
     d2 = client_request("GET", "/api/v1/budget/summary", params={"today": "2026-11-29"}).json()
     assert (d1["days_remaining"], d2["days_remaining"]) == (8, 2)
+
+
+def test_delete_habit_confirmed_transaction_cleans_habit_map():
+    import datetime as dt
+    from app.schemas import TransactionCreate
+
+    today = dt.date(2026, 11, 26)
+    owner = "habit-del-owner"
+    for offset in range(1, 6):
+        day = today - dt.timedelta(days=offset)
+        repository.create_transaction(
+            owner,
+            TransactionCreate(
+                amount=30000,
+                kind="expense",
+                category="food",
+                date=day,
+                note="Trà sữa",
+                idempotency_key=f"h-seed-{offset}",
+            ),
+            today=today,
+        )
+
+    suggestion = repository.get_habit_suggestion(owner, today=today)
+    assert suggestion is not None
+    confirmed = repository.confirm_habit(owner, suggestion.id, today=today)
+    assert confirmed is not None
+
+    assert repository.delete_transaction(owner, confirmed.id) is True
+    # Retrying confirm_habit after deletion must not crash with KeyError
+    retried = repository.confirm_habit(owner, suggestion.id, today=today)
+    assert retried is None or retried.id != confirmed.id

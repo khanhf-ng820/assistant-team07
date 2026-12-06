@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLedger } from '../../context/LedgerContext';
 import { colors, type } from '../../theme';
 import { CATEGORIES, formatVietnameseDate, formatVND } from '../../types/transaction';
+import { PressableScale } from '../PressableScale';
 
 interface DayTransactionsSheetProps {
   visible?: boolean;
@@ -81,7 +82,7 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
               </Text>
             </View>
 
-            <Pressable
+            <PressableScale
               accessibilityRole="button"
               accessibilityLabel="Đóng chi tiết ngày"
               onPress={handleClose}
@@ -90,7 +91,7 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
               testID="close-day-sheet"
             >
               <Text style={styles.closeIcon}>✕</Text>
-            </Pressable>
+            </PressableScale>
           </View>
 
           {/* Daily Total Summary Card */}
@@ -159,7 +160,7 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
                       <Text style={styles.txTimeText}>{tx.time}</Text>
                     </View>
 
-                    <Pressable
+                    <PressableScale
                       accessibilityRole="button"
                       accessibilityLabel={`Xóa giao dịch ${tx.note || category.name}`}
                       onPress={() =>
@@ -170,7 +171,7 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
                       testID={`delete-transaction-${tx.id}`}
                     >
                       <Text style={styles.deleteButtonText}>Xóa</Text>
-                    </Pressable>
+                    </PressableScale>
                   </View>
                 );
               })

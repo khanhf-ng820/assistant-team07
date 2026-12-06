@@ -455,6 +455,7 @@ def _resolve_occurred_on(
     recognized_text: str | None,
     local_today: dt.date,
     is_silence: bool,
+    fallback_text: str | None = None,
 ) -> dt.date | None:
     if isinstance(raw_occurred_on, dt.datetime):
         return raw_occurred_on.astimezone(VIETNAM_TZ).date()
@@ -473,6 +474,10 @@ def _resolve_occurred_on(
 
     if recognized_text:
         rel = _resolve_relative_date(recognized_text, local_today)
+        if rel is not None:
+            return rel
+    if fallback_text and fallback_text != recognized_text:
+        rel = _resolve_relative_date(fallback_text, local_today)
         if rel is not None:
             return rel
     if is_silence:
@@ -590,7 +595,11 @@ def _normalize_single_item(
         _mark_uncertain("category")
 
     occurred_on = _resolve_occurred_on(
-        data.get("occurred_on"), text_for_item or recognized_text, local_today, is_silence
+        data.get("occurred_on"),
+        text_for_item,
+        local_today,
+        is_silence,
+        fallback_text=recognized_text,
     )
     timestamp = _resolve_timestamp(
         data.get("timestamp"), item_text if not check_multi_in_text else recognized_text, occurred_on
@@ -640,7 +649,9 @@ def normalize_voice_draft(
     )
 
     raw_items = data.get("items")
-    if isinstance(raw_items, list) and len(raw_items) > 0 and not is_silence and not is_negated:
+    if isinstance(raw_items, list) and len(raw_items) > 0 and not is_silence and not bool(
+        data.get("is_negated")
+    ):
         normalized_items: list[VoiceCaptureDraftItem] = []
         for raw_item in raw_items:
             if isinstance(raw_item, VoiceCaptureDraftItem):

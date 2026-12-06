@@ -243,6 +243,70 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
     expect(onConfirmMultiple.mock.calls[0][0].map((i: { amount: number }) => i.amount)).toEqual([
       45000, 5000,
     ]);
+    expect(onConfirmMultiple.mock.calls[0][1]).toEqual([0, 2]);
+  });
+
+  it('supports inline editing of a multi-item voice card without losing other items', async () => {
+    const onConfirmMultiple = jest.fn();
+
+    await render(
+      <VoiceDraftReviewSheet
+        draft={{
+          amount: 45000,
+          currency: 'VND',
+          category: 'food',
+          merchant: null,
+          description: 'Ăn phở',
+          recognized_text: 'Ăn phở 45k và trà sữa',
+          occurred_on: '2026-12-06',
+          timestamp: null,
+          uncertain_fields: [],
+          has_low_confidence: true,
+          items: [
+            {
+              amount: 45000,
+              currency: 'VND',
+              category: 'food',
+              merchant: null,
+              description: 'Ăn phở',
+              occurred_on: '2026-12-06',
+              timestamp: null,
+              uncertain_fields: [],
+              has_low_confidence: false,
+            },
+            {
+              amount: null,
+              currency: null,
+              category: 'food',
+              merchant: null,
+              description: 'Trà sữa',
+              occurred_on: '2026-12-06',
+              timestamp: null,
+              uncertain_fields: ['amount'],
+              has_low_confidence: true,
+            },
+          ],
+        }}
+        onConfirm={jest.fn()}
+        onConfirmMultiple={onConfirmMultiple}
+        onCancel={jest.fn()}
+      />
+    );
+
+    // Initially only 1 valid item (45,000 ₫)
+    expect(screen.getByText('Xác nhận tất cả (1 khoản)')).toBeTruthy();
+
+    // Inline edit item #1 to 35000
+    await fireEvent.press(screen.getByTestId('voice-draft-item-edit-1'));
+    await fireEvent.changeText(screen.getByTestId('voice-draft-item-amount-input-1'), '35000');
+    await fireEvent.press(screen.getByTestId('voice-draft-item-save-1'));
+
+    expect(screen.getByText('Xác nhận tất cả (2 khoản)')).toBeTruthy();
+    expect(screen.getByTestId('voice-draft-multi-total')).toHaveTextContent(/80\.000 ₫/);
+    await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
+    expect(onConfirmMultiple.mock.calls[0][0].map((i: { amount: number }) => i.amount)).toEqual([
+      45000, 35000,
+    ]);
   });
 
   it('saves all multiple voice expenses into LedgerContext via VoiceCaptureModal', async () => {

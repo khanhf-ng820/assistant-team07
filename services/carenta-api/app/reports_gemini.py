@@ -14,7 +14,7 @@ from google import genai
 from google.genai import errors as genai_errors, types
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.reports import build_spending_report
+from app.reports import build_spending_report, resolve_report_category_label
 from app.repository import get_current_date
 from app.schemas import (
     CoachingNudgeItem,
@@ -49,7 +49,7 @@ class _GeminiCoachCard(BaseModel):
 class _GeminiReportCoachPayload(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    cards: list[_GeminiCoachCard] = Field(default_factory=list)
+    cards: list[_GeminiCoachCard]
 
 
 class ReportCoachProtocol(Protocol):
@@ -83,7 +83,7 @@ def _build_coach_prompt(
         "recent_expenses": [
             {
                 "date": tx.date.isoformat(),
-                "category": tx.category,
+                "category": resolve_report_category_label(tx.category),
                 "amount_vnd": tx.amount,
                 "note": tx.note or "",
             }
@@ -168,14 +168,17 @@ class GeminiReportCoach:
                         temperature=0.2,
                     ),
                 )
-        except (TimeoutError, genai_errors.APIError, OSError) as exc:
+            prompt_feedback = getattr(response, "prompt_feedback", None)
+            if getattr(prompt_feedback, "block_reason", None) is not None:
+                return None
+            raw_text = (getattr(response, "text", None) or "").strip()
+        except (TimeoutError, genai_errors.APIError, OSError, ValueError) as exc:
             logger.warning("GeminiReportCoach failed (%s): %s", type(exc).__name__, exc)
             return None
         except Exception as exc:  # pragma: no cover - defensive fallback
             logger.warning("GeminiReportCoach unexpected error (%s): %s", type(exc).__name__, exc)
             return None
 
-        raw_text = (getattr(response, "text", None) or "").strip()
         if not raw_text:
             return None
 

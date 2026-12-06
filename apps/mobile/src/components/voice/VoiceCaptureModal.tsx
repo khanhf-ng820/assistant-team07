@@ -241,7 +241,9 @@ function VoiceCaptureModalBody({
   const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [needsLargeConfirmation, setNeedsLargeConfirmation] = useState(false);
+  const [draftVersion, setDraftVersion] = useState(0);
   const draftSaveKey = useRef<string | null>(null);
+  const savedMultiIndicesRef = useRef<Set<number>>(new Set());
 
   const adapterRef = useRef(adapter);
   const parseRef = useRef(effectiveParseVoiceCapture);
@@ -361,6 +363,11 @@ function VoiceCaptureModalBody({
   const startProgressiveReveal = useCallback(
     (parsedDraft: VoiceCaptureDraft) => {
       clearRevealTimer();
+      draftSaveKey.current = null;
+      savedMultiIndicesRef.current.clear();
+      setSaveError(null);
+      setNeedsLargeConfirmation(false);
+      setDraftVersion((v) => v + 1);
       const steps = buildRevealSteps(parsedDraft.recognized_text);
       setFlowState('revealing');
 
@@ -507,6 +514,10 @@ function VoiceCaptureModalBody({
     cleanupCapturedTempFile();
     abortInFlightUpload();
     clearRevealTimer();
+    draftSaveKey.current = null;
+    savedMultiIndicesRef.current.clear();
+    setSaveError(null);
+    setNeedsLargeConfirmation(false);
     setIsCapturedFallback(false);
     setIsOfflineError(false);
     setRevealedText('');
@@ -580,9 +591,11 @@ function VoiceCaptureModalBody({
   );
 
   const handleConfirmMultiple = useCallback(
-    async (items: VoiceCaptureDraftItem[]) => {
-      const validItems = items.filter((item) => hasValidConfirmableDraft(item));
-      if (validItems.length === 0 || savingDraftRef.current) return;
+    async (items: VoiceCaptureDraftItem[], originalIndices?: number[]) => {
+      const pairs = items
+        .map((item, idx) => ({ item, origIdx: originalIndices?.[idx] ?? idx }))
+        .filter(({ item }) => hasValidConfirmableDraft(item));
+      if (pairs.length === 0 || savingDraftRef.current) return;
       savingDraftRef.current = true;
       setIsSavingDraft(true);
       setSaveError(null);
@@ -591,25 +604,26 @@ function VoiceCaptureModalBody({
         : ledger?.selectedDate || todayIsoDate();
       draftSaveKey.current ??= `voice-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const baseKey = draftSaveKey.current;
+      let savedCount = 0;
 
       try {
-        for (let idx = 0; idx < validItems.length; idx += 1) {
-          const item = validItems[idx];
+        for (const { item, origIdx } of pairs) {
+          if (savedMultiIndicesRef.current.has(origIdx)) {
+            savedCount += 1;
+            continue;
+          }
           const entry = draftToTransactionInput(
             {
-              ...(activeDraft ?? {
-                amount: item.amount,
-                currency: item.currency,
-                category: item.category,
-                merchant: item.merchant,
-                description: item.description,
-                recognized_text: null,
-                occurred_on: item.occurred_on,
-                timestamp: item.timestamp,
-                uncertain_fields: item.uncertain_fields,
-                has_low_confidence: item.has_low_confidence,
-              }),
-              ...item,
+              amount: item.amount,
+              currency: item.currency,
+              category: item.category,
+              merchant: item.merchant,
+              description: item.description,
+              recognized_text: null,
+              occurred_on: item.occurred_on,
+              timestamp: item.timestamp,
+              uncertain_fields: item.uncertain_fields,
+              has_low_confidence: item.has_low_confidence,
             },
             fallbackDate
           );
@@ -621,7 +635,7 @@ function VoiceCaptureModalBody({
               category: entry.categoryId,
               note: entry.note,
               date: entry.date,
-              idempotency_key: `${baseKey}-${idx}`,
+              idempotency_key: `${baseKey}-${origIdx}`,
               ...(needsLargeConfirmation ? { confirm_large_amount: true } : {}),
             });
             if (!isMountedRef.current) return;
@@ -634,8 +648,10 @@ function VoiceCaptureModalBody({
             if (!isMountedRef.current) return;
             ledger?.addTransaction(entry);
           }
+          savedMultiIndicesRef.current.add(origIdx);
+          savedCount += 1;
         }
-        ledger?.showSuccessToast(`Đã lưu ${validItems.length} khoản chi vào sổ chi tiêu`);
+        ledger?.showSuccessToast(`Đã lưu ${savedCount} khoản chi vào sổ chi tiêu`);
       } catch (error) {
         if (isMountedRef.current) {
           if (isApiError(error) && error.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED') {
@@ -652,7 +668,7 @@ function VoiceCaptureModalBody({
       }
       handleClose();
     },
-    [activeDraft, auth, handleClose, ledger, needsLargeConfirmation, savingDraftRef]
+    [auth, handleClose, ledger, needsLargeConfirmation, savingDraftRef]
   );
 
   const handleOpenSettings = useCallback(() => {
@@ -757,12 +773,13 @@ function VoiceCaptureModalBody({
 
               {!isCapturedFallback && !onDraftReady && flowState === 'review' && activeDraft && (
                 <VoiceDraftReviewSheet
+                  key={`review-${draftVersion}`}
                   draft={activeDraft}
                   saving={isSavingDraft}
                   saveError={saveError}
                   needsLargeConfirmation={needsLargeConfirmation}
                   onConfirm={(draft) => void handleConfirmDraft(draft)}
-                  onConfirmMultiple={(items) => void handleConfirmMultiple(items)}
+                  onConfirmMultiple={(items, indices) => void handleConfirmMultiple(items, indices)}
                   onEditManual={manualEntryHandler ? handleManualFallback : undefined}
                   onCancel={handleClose}
                 />
