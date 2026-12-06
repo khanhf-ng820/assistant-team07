@@ -46,6 +46,7 @@ class _RawGeminiVoicePayload(BaseModel):
     timestamp: dt.datetime | str | None = None
     uncertain_fields: list[str] = Field(default_factory=list)
     has_low_confidence: bool = False
+    items: list[dict[str, Any]] | None = None
 
 
 def build_gemini_client(settings: GeminiSettings) -> genai.Client:
@@ -71,24 +72,20 @@ def _build_voice_prompt(reference_now: dt.datetime, duration_ms: int | None) -> 
         f"Reference local date/time: {reference_now.strftime('%Y-%m-%d %H:%M')} "
         "(timezone: Asia/Ho_Chi_Minh, +07:00).\n"
         f"Audio duration hint: {duration_hint}.\n"
-        "Extract at most ONE single-purchase Vietnamese expense into JSON matching the schema:\n"
+        "Extract ONE OR MORE Vietnamese expenses from the spoken clip into JSON matching the schema:\n"
         "- recognized_text: verbatim Vietnamese transcript of the spoken clip (or null if silent/noise).\n"
-        "- amount: positive integer VND (e.g. '35k' -> 35000, 'một triệu hai' -> 1200000), or null.\n"
-        "- currency: 'VND' when amount is known, otherwise null.\n"
-        "- category: strictly one of 'food', 'transport', 'shopping', 'bills', "
-        "'education', 'entertainment', 'other', or null if unclear.\n"
-        "- merchant: short merchant/place name if spoken, otherwise null.\n"
-        "- description: short Vietnamese expense description, otherwise null.\n"
-        "- occurred_on: YYYY-MM-DD in Asia/Ho_Chi_Minh (resolve 'hôm nay', 'hôm qua', 'hôm kia' "
-        "against reference date).\n"
-        "- timestamp: ISO-8601 datetime with +07:00 ONLY if a clock time is explicitly spoken; "
-        "otherwise null.\n"
-        "- uncertain_fields: list of field names with uncertainty (e.g. ['amount']).\n"
-        "- has_low_confidence: true if silent, negated/not purchased (e.g. 'không mua cà phê'), "
-        "missing/ambiguous amount, or multiple separate purchases are spoken.\n"
-        "Rules: Never invent missing amounts or merchants. If the clip is silence, noise, "
-        "negation/non-purchase, missing an amount, or describes multiple separate purchases, "
-        "set amount=null, currency=null, has_low_confidence=true, and include 'amount' in uncertain_fields."
+        "- items: list of extracted expense objects (1 item for a single purchase; multiple separate items when multiple purchases are spoken, e.g. 'ăn phở 45k, uống trà sữa 35k và gửi xe 5k' -> 3 separate items). Each item contains:\n"
+        "  * amount: positive integer VND (e.g. '35k' -> 35000, 'một triệu hai' -> 1200000), or null.\n"
+        "  * currency: 'VND' when amount is known, otherwise null.\n"
+        "  * category: strictly one of 'food', 'transport', 'shopping', 'bills', 'education', 'entertainment', 'other', or null if unclear.\n"
+        "  * merchant: short merchant/place name if spoken for that item, otherwise null.\n"
+        "  * description: short Vietnamese expense description for that item, otherwise null.\n"
+        "  * occurred_on: YYYY-MM-DD in Asia/Ho_Chi_Minh (resolve 'hôm nay', 'hôm qua', 'hôm kia' against reference date).\n"
+        "  * timestamp: ISO-8601 datetime with +07:00 ONLY if a clock time is explicitly spoken for that item; otherwise null.\n"
+        "  * uncertain_fields: list of field names with uncertainty (e.g. ['amount']).\n"
+        "  * has_low_confidence: true if negated/not purchased, or missing/ambiguous amount.\n"
+        "- Also populate top-level amount, currency, category, merchant, description, occurred_on, timestamp, uncertain_fields, has_low_confidence from the FIRST item in items (or null/true if no valid expense).\n"
+        "Rules: Never invent missing amounts or merchants. If the clip is silence, noise, or negation/non-purchase (e.g. 'không mua cà phê'), set items=[], amount=null, currency=null, has_low_confidence=true, and include 'amount' in uncertain_fields. Split distinct purchases into separate items in items[]."
     )
 
 

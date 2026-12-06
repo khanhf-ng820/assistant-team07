@@ -12,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type {
   VoiceCaptureDraft,
+  VoiceCaptureDraftItem,
   VoiceCaptureRequest,
   VoiceDraftLike,
 } from '../../api/contracts';
@@ -542,7 +543,7 @@ function VoiceCaptureModalBody({
       try {
         if (auth?.isApiConfigured) {
           draftSaveKey.current ??= `voice-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-          await auth.apiClient.createTransaction({
+          const created = await auth.apiClient.createTransaction({
             kind: 'expense',
             amount: entry.amount,
             category: entry.categoryId,
@@ -551,9 +552,16 @@ function VoiceCaptureModalBody({
             idempotency_key: draftSaveKey.current,
             ...(needsLargeConfirmation ? { confirm_large_amount: true } : {}),
           });
+          if (!isMountedRef.current) return;
+          if (created?.id) {
+            ledger?.addConfirmedExpense(created);
+          } else {
+            ledger?.addTransaction(entry);
+          }
+        } else {
+          if (!isMountedRef.current) return;
+          ledger?.addTransaction(entry);
         }
-        if (!isMountedRef.current) return;
-        ledger?.addTransaction(entry);
       } catch (error) {
         if (isMountedRef.current) {
           if (isApiError(error) && error.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED') {
@@ -569,6 +577,82 @@ function VoiceCaptureModalBody({
       handleClose();
     },
     [auth, handleClose, ledger, needsLargeConfirmation, savingDraftRef]
+  );
+
+  const handleConfirmMultiple = useCallback(
+    async (items: VoiceCaptureDraftItem[]) => {
+      const validItems = items.filter((item) => hasValidConfirmableDraft(item));
+      if (validItems.length === 0 || savingDraftRef.current) return;
+      savingDraftRef.current = true;
+      setIsSavingDraft(true);
+      setSaveError(null);
+      const fallbackDate = auth?.isApiConfigured
+        ? todayInVietnam()
+        : ledger?.selectedDate || todayIsoDate();
+      draftSaveKey.current ??= `voice-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const baseKey = draftSaveKey.current;
+
+      try {
+        for (let idx = 0; idx < validItems.length; idx += 1) {
+          const item = validItems[idx];
+          const entry = draftToTransactionInput(
+            {
+              ...(activeDraft ?? {
+                amount: item.amount,
+                currency: item.currency,
+                category: item.category,
+                merchant: item.merchant,
+                description: item.description,
+                recognized_text: null,
+                occurred_on: item.occurred_on,
+                timestamp: item.timestamp,
+                uncertain_fields: item.uncertain_fields,
+                has_low_confidence: item.has_low_confidence,
+              }),
+              ...item,
+            },
+            fallbackDate
+          );
+
+          if (auth?.isApiConfigured) {
+            const created = await auth.apiClient.createTransaction({
+              kind: 'expense',
+              amount: entry.amount,
+              category: entry.categoryId,
+              note: entry.note,
+              date: entry.date,
+              idempotency_key: `${baseKey}-${idx}`,
+              ...(needsLargeConfirmation ? { confirm_large_amount: true } : {}),
+            });
+            if (!isMountedRef.current) return;
+            if (created?.id) {
+              ledger?.addConfirmedExpense(created);
+            } else {
+              ledger?.addTransaction(entry);
+            }
+          } else {
+            if (!isMountedRef.current) return;
+            ledger?.addTransaction(entry);
+          }
+        }
+        ledger?.showSuccessToast(`Đã lưu ${validItems.length} khoản chi vào sổ chi tiêu`);
+      } catch (error) {
+        if (isMountedRef.current) {
+          if (isApiError(error) && error.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED') {
+            setNeedsLargeConfirmation(true);
+          }
+          setSaveError(
+            isApiError(error) ? error.userMessage : 'Không thể lưu các khoản chi. Vui lòng thử lại.'
+          );
+        }
+        return;
+      } finally {
+        savingDraftRef.current = false;
+        if (isMountedRef.current) setIsSavingDraft(false);
+      }
+      handleClose();
+    },
+    [activeDraft, auth, handleClose, ledger, needsLargeConfirmation, savingDraftRef]
   );
 
   const handleOpenSettings = useCallback(() => {
@@ -678,6 +762,7 @@ function VoiceCaptureModalBody({
                   saveError={saveError}
                   needsLargeConfirmation={needsLargeConfirmation}
                   onConfirm={(draft) => void handleConfirmDraft(draft)}
+                  onConfirmMultiple={(items) => void handleConfirmMultiple(items)}
                   onEditManual={manualEntryHandler ? handleManualFallback : undefined}
                   onCancel={handleClose}
                 />

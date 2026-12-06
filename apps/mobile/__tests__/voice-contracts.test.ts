@@ -125,4 +125,48 @@ describe('Voice Capture mobile contracts and error mapping', () => {
       }
     }
   });
+
+  it('parses VoiceCaptureDraft with multiple extracted items', () => {
+    const raw = {
+      amount: 45000,
+      currency: 'VND',
+      category: 'food',
+      merchant: null,
+      description: 'Ăn phở',
+      recognized_text: 'Ăn phở 45k và gửi xe 5k',
+      occurred_on: '2026-12-06',
+      timestamp: null,
+      uncertain_fields: [],
+      has_low_confidence: false,
+      items: [
+        {
+          amount: 45000,
+          currency: 'VND',
+          category: 'food',
+          merchant: null,
+          description: 'Ăn phở',
+          occurred_on: '2026-12-06',
+          timestamp: null,
+          uncertain_fields: [],
+          has_low_confidence: false,
+        },
+        {
+          amount: 5000,
+          currency: 'VND',
+          category: 'transport',
+          merchant: null,
+          description: 'Gửi xe',
+          occurred_on: '2026-12-06',
+          timestamp: null,
+          uncertain_fields: [],
+          has_low_confidence: false,
+        },
+      ],
+    };
+
+    const parsed = parseVoiceCaptureDraft(raw);
+    expect(parsed.items).toHaveLength(2);
+    expect(parsed.items?.[1].amount).toBe(5000);
+    expect(parsed.items?.[1].category).toBe('transport');
+  });
 });

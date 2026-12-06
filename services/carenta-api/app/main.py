@@ -468,19 +468,18 @@ def create_app(
     async def lifespan(_app: FastAPI):
         await active_scheduler.start()
         gemini_client = None
-        if voice_parser is None or report_coach is None:
+        if voice_parser is None:
             try:
                 gemini_settings = load_gemini_settings()
                 if gemini_settings is not None:
                     gemini_client = build_gemini_client(gemini_settings)
-                    if voice_parser is None:
-                        active_voice_service.set_parser(
-                            GeminiVoiceParser(
-                                client=gemini_client,
-                                model=gemini_settings.model,
-                                timeout_seconds=gemini_settings.timeout_ms / 1000.0,
-                            )
+                    active_voice_service.set_parser(
+                        GeminiVoiceParser(
+                            client=gemini_client,
+                            model=gemini_settings.model,
+                            timeout_seconds=gemini_settings.timeout_ms / 1000.0,
                         )
+                    )
                     if report_coach is None:
                         active_report_service.set_coach(
                             GeminiReportCoach(

@@ -300,6 +300,18 @@ export interface VoiceCaptureRequest {
   duration_ms?: number | null;
 }
 
+export interface VoiceCaptureDraftItem {
+  amount: number | null;
+  currency: 'VND' | null;
+  category: VoiceCaptureCategory | null;
+  merchant: string | null;
+  description: string | null;
+  occurred_on: string | null;
+  timestamp: string | null;
+  uncertain_fields: string[];
+  has_low_confidence: boolean;
+}
+
 export interface VoiceCaptureDraft {
   amount: number | null;
   currency: 'VND' | null;
@@ -311,6 +323,7 @@ export interface VoiceCaptureDraft {
   timestamp: string | null;
   uncertain_fields: string[];
   has_low_confidence: boolean;
+  items?: VoiceCaptureDraftItem[];
 }
 
 export type VoiceDraftLike = VoiceCaptureDraft;
@@ -889,14 +902,15 @@ export function parseSpendingReport(body: unknown): SpendingReportResponse {
   };
 }
 
-export function parseVoiceCaptureDraft(body: unknown): VoiceCaptureDraft {
-  const obj = asRecord(body, 'VoiceCaptureDraft');
-
+function parseVoiceDraftItemFields(
+  obj: Record<string, unknown>,
+  label: string
+): VoiceCaptureDraftItem {
   let amount: number | null = null;
   if (obj.amount !== null && obj.amount !== undefined) {
-    const val = asSafeInteger(obj, 'amount', 'VoiceCaptureDraft');
+    const val = asSafeInteger(obj, 'amount', label);
     if (val < 1 || val > MAX_VND_AMOUNT) {
-      unexpected('Expected positive VND integer for VoiceCaptureDraft.amount');
+      unexpected(`Expected positive VND integer for ${label}.amount`);
     }
     amount = val;
   }
@@ -904,26 +918,26 @@ export function parseVoiceCaptureDraft(body: unknown): VoiceCaptureDraft {
   let currency: 'VND' | null = null;
   if (obj.currency !== null && obj.currency !== undefined) {
     if (obj.currency !== 'VND') {
-      unexpected('Expected VND or null for VoiceCaptureDraft.currency');
+      unexpected(`Expected VND or null for ${label}.currency`);
     }
     currency = 'VND';
   }
 
   let category: VoiceCaptureCategory | null = null;
   if (obj.category !== null && obj.category !== undefined) {
-    const rawCat = asString(obj, 'category', 'VoiceCaptureDraft');
+    const rawCat = asString(obj, 'category', label);
     if (!VALID_VOICE_CATEGORIES.has(rawCat)) {
-      unexpected('Expected valid VoiceCaptureDraft.category');
+      unexpected(`Expected valid ${label}.category`);
     }
     category = rawCat as VoiceCaptureCategory;
   }
 
   if (!Array.isArray(obj.uncertain_fields)) {
-    unexpected('Expected array VoiceCaptureDraft.uncertain_fields');
+    unexpected(`Expected array ${label}.uncertain_fields`);
   }
   const uncertainFields = obj.uncertain_fields.map((item) => {
     if (typeof item !== 'string') {
-      unexpected('Expected string elements in VoiceCaptureDraft.uncertain_fields');
+      unexpected(`Expected string elements in ${label}.uncertain_fields`);
     }
     return item;
   });
@@ -932,12 +946,35 @@ export function parseVoiceCaptureDraft(body: unknown): VoiceCaptureDraft {
     amount,
     currency,
     category,
-    merchant: asNullableString(obj, 'merchant', 'VoiceCaptureDraft') ?? null,
-    description: asNullableString(obj, 'description', 'VoiceCaptureDraft') ?? null,
-    recognized_text: asNullableString(obj, 'recognized_text', 'VoiceCaptureDraft') ?? null,
-    occurred_on: asNullableString(obj, 'occurred_on', 'VoiceCaptureDraft') ?? null,
-    timestamp: asNullableString(obj, 'timestamp', 'VoiceCaptureDraft') ?? null,
+    merchant: asNullableString(obj, 'merchant', label) ?? null,
+    description: asNullableString(obj, 'description', label) ?? null,
+    occurred_on: asNullableString(obj, 'occurred_on', label) ?? null,
+    timestamp: asNullableString(obj, 'timestamp', label) ?? null,
     uncertain_fields: uncertainFields,
-    has_low_confidence: asBoolean(obj, 'has_low_confidence', 'VoiceCaptureDraft'),
+    has_low_confidence: asBoolean(obj, 'has_low_confidence', label),
+  };
+}
+
+export function parseVoiceCaptureDraft(body: unknown): VoiceCaptureDraft {
+  const obj = asRecord(body, 'VoiceCaptureDraft');
+  const base = parseVoiceDraftItemFields(obj, 'VoiceCaptureDraft');
+
+  let items: VoiceCaptureDraftItem[] | undefined;
+  if (obj.items !== undefined) {
+    if (!Array.isArray(obj.items)) {
+      unexpected('Expected array VoiceCaptureDraft.items');
+    }
+    items = obj.items.map((rawItem, idx) =>
+      parseVoiceDraftItemFields(
+        asRecord(rawItem, `VoiceCaptureDraft.items[${idx}]`),
+        `VoiceCaptureDraft.items[${idx}]`
+      )
+    );
+  }
+
+  return {
+    ...base,
+    recognized_text: asNullableString(obj, 'recognized_text', 'VoiceCaptureDraft') ?? null,
+    ...(items !== undefined ? { items } : {}),
   };
 }

@@ -168,6 +168,22 @@ class VoiceCaptureRequest(BaseModel):
     duration_ms: int | None = None
 
 
+class VoiceCaptureDraftItem(BaseModel):
+    """Single normalized expense item extracted from a Voice Capture clip."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    amount: StrictInt | None = None
+    currency: Literal["VND"] | None = None
+    category: VoiceCaptureCategory | None = None
+    merchant: str | None = None
+    description: str | None = None
+    occurred_on: dt.date | None = None
+    timestamp: AwareDatetime | None = None
+    uncertain_fields: list[str] = Field(default_factory=list)
+    has_low_confidence: bool = False
+
+
 class VoiceCaptureDraft(BaseModel):
     """Normalized, unsaved Capture Draft returned from Voice Capture."""
 
@@ -183,6 +199,7 @@ class VoiceCaptureDraft(BaseModel):
     timestamp: AwareDatetime | None = None
     uncertain_fields: list[str] = Field(default_factory=list)
     has_low_confidence: bool = False
+    items: list[VoiceCaptureDraftItem] = Field(default_factory=list)
 
 
 class VoiceParserProtocol(Protocol):
@@ -519,23 +536,26 @@ def _normalize_category(raw_category: object) -> tuple[VoiceCaptureCategory | No
     return None, True
 
 
-def normalize_voice_draft(
-    raw: VoiceCaptureDraft | Mapping[str, Any],
+def _normalize_single_item(
+    data: Mapping[str, Any],
     *,
-    now: dt.datetime | None = None,
-) -> VoiceCaptureDraft:
-    """Deterministically normalize and bound a parser response into a VoiceCaptureDraft."""
-    data = raw.model_dump() if isinstance(raw, VoiceCaptureDraft) else dict(raw)
-    local_now = to_vietnam_local_time(now)
-    local_today = local_now.date()
-
-    recognized_text = _clean_optional_text(data.get("recognized_text"))
-    is_silence = bool(data.get("is_silence")) or _is_silence_text(recognized_text)
-    is_negated = bool(data.get("is_negated")) or (
-        recognized_text is not None and bool(_NEGATION_RE.search(recognized_text))
+    recognized_text: str | None,
+    local_today: dt.date,
+    is_silence: bool,
+    is_negated: bool,
+    check_multi_in_text: bool,
+) -> VoiceCaptureDraftItem:
+    item_text = _clean_optional_text(data.get("description")) or _clean_optional_text(
+        data.get("merchant")
     )
-    text_mentions = _find_amount_mentions(recognized_text) if recognized_text else []
-    multiple_purchases = bool(data.get("multiple_purchases")) or len(text_mentions) >= 2
+    text_for_item = item_text or recognized_text
+    item_negated = is_negated or (
+        text_for_item is not None and bool(_NEGATION_RE.search(text_for_item))
+    )
+    text_mentions = _find_amount_mentions(text_for_item) if text_for_item else []
+    multiple_purchases = check_multi_in_text and (
+        bool(data.get("multiple_purchases")) or len(text_mentions) >= 2
+    )
 
     uncertain_fields: list[str] = []
     for item in data.get("uncertain_fields") or []:
@@ -549,7 +569,7 @@ def normalize_voice_draft(
     parsed_amount: int | None = None
     if not (
         is_silence
-        or is_negated
+        or item_negated
         or multiple_purchases
         or "amount" in uncertain_fields
     ):
@@ -570,9 +590,11 @@ def normalize_voice_draft(
         _mark_uncertain("category")
 
     occurred_on = _resolve_occurred_on(
-        data.get("occurred_on"), recognized_text, local_today, is_silence
+        data.get("occurred_on"), text_for_item or recognized_text, local_today, is_silence
     )
-    timestamp = _resolve_timestamp(data.get("timestamp"), recognized_text, occurred_on)
+    timestamp = _resolve_timestamp(
+        data.get("timestamp"), item_text if not check_multi_in_text else recognized_text, occurred_on
+    )
     if occurred_on is None and timestamp is not None:
         occurred_on = timestamp.date()
 
@@ -581,21 +603,99 @@ def normalize_voice_draft(
         or uncertain_fields
         or parsed_amount is None
         or is_silence
-        or is_negated
+        or item_negated
         or multiple_purchases
     )
 
-    return VoiceCaptureDraft(
+    return VoiceCaptureDraftItem(
         amount=parsed_amount,
         currency=currency,
         category=category,
         merchant=_clean_optional_text(data.get("merchant")),
         description=_clean_optional_text(data.get("description")),
-        recognized_text=None if is_silence and recognized_text in _SILENCE_MARKERS else recognized_text,
         occurred_on=occurred_on,
         timestamp=timestamp,
         uncertain_fields=uncertain_fields,
         has_low_confidence=has_low_confidence,
+    )
+
+
+def normalize_voice_draft(
+    raw: VoiceCaptureDraft | Mapping[str, Any],
+    *,
+    now: dt.datetime | None = None,
+) -> VoiceCaptureDraft:
+    """Deterministically normalize and bound a parser response into a VoiceCaptureDraft."""
+    data = raw.model_dump() if isinstance(raw, VoiceCaptureDraft) else dict(raw)
+    local_now = to_vietnam_local_time(now)
+    local_today = local_now.date()
+
+    recognized_text = _clean_optional_text(data.get("recognized_text"))
+    is_silence = bool(data.get("is_silence")) or _is_silence_text(recognized_text)
+    is_negated = bool(data.get("is_negated")) or (
+        recognized_text is not None and bool(_NEGATION_RE.search(recognized_text))
+    )
+    cleaned_recognized = (
+        None if is_silence and recognized_text in _SILENCE_MARKERS else recognized_text
+    )
+
+    raw_items = data.get("items")
+    if isinstance(raw_items, list) and len(raw_items) > 0 and not is_silence and not is_negated:
+        normalized_items: list[VoiceCaptureDraftItem] = []
+        for raw_item in raw_items:
+            if isinstance(raw_item, VoiceCaptureDraftItem):
+                item_map: Mapping[str, Any] = raw_item.model_dump()
+            elif isinstance(raw_item, Mapping):
+                item_map = raw_item
+            else:
+                continue
+            normalized_items.append(
+                _normalize_single_item(
+                    item_map,
+                    recognized_text=recognized_text,
+                    local_today=local_today,
+                    is_silence=False,
+                    is_negated=False,
+                    check_multi_in_text=False,
+                )
+            )
+        if normalized_items:
+            lead = normalized_items[0]
+            return VoiceCaptureDraft(
+                amount=lead.amount,
+                currency=lead.currency,
+                category=lead.category,
+                merchant=lead.merchant,
+                description=lead.description,
+                recognized_text=cleaned_recognized,
+                occurred_on=lead.occurred_on,
+                timestamp=lead.timestamp,
+                uncertain_fields=list(lead.uncertain_fields),
+                has_low_confidence=bool(data.get("has_low_confidence"))
+                or any(item.has_low_confidence for item in normalized_items),
+                items=normalized_items,
+            )
+
+    single = _normalize_single_item(
+        data,
+        recognized_text=recognized_text,
+        local_today=local_today,
+        is_silence=is_silence,
+        is_negated=is_negated,
+        check_multi_in_text=True,
+    )
+    return VoiceCaptureDraft(
+        amount=single.amount,
+        currency=single.currency,
+        category=single.category,
+        merchant=single.merchant,
+        description=single.description,
+        recognized_text=cleaned_recognized,
+        occurred_on=single.occurred_on,
+        timestamp=single.timestamp,
+        uncertain_fields=single.uncertain_fields,
+        has_low_confidence=single.has_low_confidence,
+        items=[single] if single.amount is not None else [],
     )
 
 

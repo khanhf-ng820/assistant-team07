@@ -1,11 +1,12 @@
 import React from 'react';
-import { Linking } from 'react-native';
+import { Linking, Text } from 'react-native';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { selectCaptureChooserOption } from './helpers/captureChooser';
 import { CaptureChooser } from '../src/components/CaptureChooser';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
 import { VoiceCaptureModal } from '../src/components/voice/VoiceCaptureModal';
-import { LedgerProvider } from '../src/context/LedgerContext';
+import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
+import { VoiceDraftReviewSheet } from '../src/components/voice/VoiceDraftReviewSheet';
 import { VoiceCaptureProvider, useVoiceCapture } from '../src/context/VoiceCaptureContext';
 import type {
   VoicePermissionResult,
@@ -168,5 +169,156 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
     await expect(render(<BrokenConsumer />)).rejects.toThrow(
       'useVoiceCapture must be used within a VoiceCaptureProvider'
     );
+  });
+
+  it('renders multiple extracted voice transactions, lets user exclude one, and saves selected items', async () => {
+    const onConfirmMultiple = jest.fn();
+
+    await render(
+      <VoiceDraftReviewSheet
+        draft={{
+          amount: 45000,
+          currency: 'VND',
+          category: 'food',
+          merchant: null,
+          description: 'Ăn phở',
+          recognized_text: 'Ăn phở 45k, trà sữa 35k và gửi xe 5k',
+          occurred_on: '2026-12-06',
+          timestamp: null,
+          uncertain_fields: [],
+          has_low_confidence: false,
+          items: [
+            {
+              amount: 45000,
+              currency: 'VND',
+              category: 'food',
+              merchant: null,
+              description: 'Ăn phở',
+              occurred_on: '2026-12-06',
+              timestamp: null,
+              uncertain_fields: [],
+              has_low_confidence: false,
+            },
+            {
+              amount: 35000,
+              currency: 'VND',
+              category: 'food',
+              merchant: null,
+              description: 'Trà sữa',
+              occurred_on: '2026-12-06',
+              timestamp: null,
+              uncertain_fields: [],
+              has_low_confidence: false,
+            },
+            {
+              amount: 5000,
+              currency: 'VND',
+              category: 'transport',
+              merchant: null,
+              description: 'Gửi xe',
+              occurred_on: '2026-12-06',
+              timestamp: null,
+              uncertain_fields: [],
+              has_low_confidence: false,
+            },
+          ],
+        }}
+        onConfirm={jest.fn()}
+        onConfirmMultiple={onConfirmMultiple}
+        onCancel={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText('Xác nhận 3 khoản chi')).toBeTruthy();
+    expect(screen.getByTestId('voice-draft-multi-total')).toHaveTextContent(/85\.000 ₫/);
+
+    // Exclude item #2 (Trà sữa 35k)
+    await fireEvent.press(screen.getByTestId('voice-draft-item-toggle-1'));
+    expect(screen.getByTestId('voice-draft-multi-total')).toHaveTextContent(/50\.000 ₫/);
+    expect(screen.getByText('Xác nhận tất cả (2 khoản)')).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
+    expect(onConfirmMultiple).toHaveBeenCalledTimes(1);
+    expect(onConfirmMultiple.mock.calls[0][0]).toHaveLength(2);
+    expect(onConfirmMultiple.mock.calls[0][0].map((i: { amount: number }) => i.amount)).toEqual([
+      45000, 5000,
+    ]);
+  });
+
+  it('saves all multiple voice expenses into LedgerContext via VoiceCaptureModal', async () => {
+    const adapter = createMockVoiceAdapter({
+      getPermission: async () => ({ granted: true, canAskAgain: true, status: 'granted' }),
+    });
+
+    function CountDisplay() {
+      const { transactions } = useLedger();
+      return <Text testID="ledger-tx-count">{String(transactions.length)}</Text>;
+    }
+
+    await render(
+      <LedgerProvider initialTransactions={[]}>
+        <VoiceCaptureProvider>
+          <CountDisplay />
+          <VoiceCaptureModal
+            visible
+            onClose={jest.fn()}
+            adapter={adapter}
+            parseVoiceCapture={async () => ({
+              amount: 40000,
+              currency: 'VND',
+              category: 'food',
+              merchant: null,
+              description: 'Bún chả',
+              recognized_text: 'Bún chả 40k và gửi xe 10k',
+              occurred_on: '2026-12-06',
+              timestamp: null,
+              uncertain_fields: [],
+              has_low_confidence: false,
+              items: [
+                {
+                  amount: 40000,
+                  currency: 'VND',
+                  category: 'food',
+                  merchant: null,
+                  description: 'Bún chả',
+                  occurred_on: '2026-12-06',
+                  timestamp: null,
+                  uncertain_fields: [],
+                  has_low_confidence: false,
+                },
+                {
+                  amount: 10000,
+                  currency: 'VND',
+                  category: 'transport',
+                  merchant: null,
+                  description: 'Gửi xe',
+                  occurred_on: '2026-12-06',
+                  timestamp: null,
+                  uncertain_fields: [],
+                  has_low_confidence: false,
+                },
+              ],
+            })}
+          />
+        </VoiceCaptureProvider>
+      </LedgerProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('voice-recording-bar')).toBeTruthy();
+    });
+    await fireEvent.press(screen.getByTestId('voice-stop-button'));
+
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('voice-draft-confirm-multiple-button')).toBeTruthy();
+      },
+      { timeout: 3000 }
+    );
+
+    await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
+    await waitFor(() => {
+      expect(screen.getByTestId('ledger-tx-count')).toHaveTextContent('2');
+    });
   });
 });

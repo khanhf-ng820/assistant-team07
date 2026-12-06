@@ -709,3 +709,26 @@ def test_voice_capture_enforces_wav_container_duration_when_duration_ms_omitted(
     assert too_long_res.status_code == 422
     assert too_long_res.json()["error"]["code"] == "VOICE_DURATION_EXCEEDED"
     assert len(fake_parser.calls) == 1
+
+
+def test_normalize_voice_draft_supports_multiple_items():
+    now_utc = dt.datetime(2026, 11, 29, 3, 0, tzinfo=dt.timezone.utc)  # 10:00 +07:00
+    draft = normalize_voice_draft(
+        {
+            "recognized_text": "Sáng nay ăn phở 45k, uống trà sữa 35k và gửi xe 5k",
+            "items": [
+                {"amount": "45k", "category": "food", "description": "Ăn phở"},
+                {"amount": "35k", "category": "Ăn uống", "description": "Trà sữa"},
+                {"amount": 5000, "category": "transport", "description": "Gửi xe"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert draft.has_low_confidence is False
+    assert draft.amount == 45_000
+    assert draft.category == "food"
+    assert len(draft.items) == 3
+    assert [item.amount for item in draft.items] == [45_000, 35_000, 5_000]
+    assert [item.category for item in draft.items] == ["food", "food", "transport"]
+    assert [item.description for item in draft.items] == ["Ăn phở", "Trà sữa", "Gửi xe"]
+    assert all(item.occurred_on == dt.date(2026, 11, 29) for item in draft.items)
