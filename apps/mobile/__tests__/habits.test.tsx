@@ -44,7 +44,7 @@ const permission = (granted: boolean) =>
 
 function withAccountReads(send: HttpTransport['send']): HttpTransport['send'] {
   return async (request) => {
-    if (request.method === 'GET' && /\/(budget\/summary|goal)$/.test(request.url)) {
+    if (request.method === 'GET' && /\/(budget\/summary|goal|transactions)$/.test(request.url)) {
       return { status: 404, ok: false, body: { ok: false } };
     }
     return send(request);

@@ -138,7 +138,7 @@ function TestApp({
   );
 
   return (
-    <LedgerProvider>
+    <LedgerProvider initialDate="2024-07-10">
       <NotificationProvider
         adapter={adapter}
         preferencesStorage={resolvedStorage}

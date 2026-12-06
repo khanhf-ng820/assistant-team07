@@ -161,10 +161,9 @@ export function LedgerProvider({
   const [{ transactions, balanceBeforeRecordedExpenses }, setLedger] = useState(() => {
     const seedTransactions =
       initialTransactions ?? (auth?.isApiConfigured ? [] : INITIAL_TRANSACTIONS);
-    const seedCash = auth?.isApiConfigured ? 0 : INITIAL_AVAILABLE_BALANCE;
     return {
       transactions: seedTransactions,
-      balanceBeforeRecordedExpenses: seedCash + sumExpenses(seedTransactions),
+      balanceBeforeRecordedExpenses: INITIAL_AVAILABLE_BALANCE + sumExpenses(seedTransactions),
     };
   });
   const [dailyBudgetLimit, setDailyBudgetLimit] = useState<number>(DAILY_BUDGET_LIMIT);
@@ -203,12 +202,16 @@ export function LedgerProvider({
       try {
         const [summaryResult, goalResult, txListResult] = await Promise.all([
           auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: true }),
-          auth.apiClient
-            .getActiveGoal(undefined, { allowOfflineFallback: true })
-            .catch(() => null),
-          auth.apiClient
-            .listTransactions(undefined, { allowOfflineFallback: true })
-            .catch(() => null),
+          typeof auth.apiClient.getActiveGoal === 'function'
+            ? auth.apiClient
+                .getActiveGoal(undefined, { allowOfflineFallback: true })
+                .catch(() => null)
+            : Promise.resolve(null),
+          typeof auth.apiClient.listTransactions === 'function'
+            ? auth.apiClient
+                .listTransactions(undefined, { allowOfflineFallback: true })
+                .catch(() => null)
+            : Promise.resolve(null),
         ]);
 
         if (cancelled) {
