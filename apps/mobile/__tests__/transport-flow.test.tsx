@@ -1,8 +1,10 @@
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
+import { Linking, Platform } from 'react-native';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
 import StatsScreen from '../app/(tabs)/index';
 import SavingsScreen from '../app/(tabs)/savings';
+import CaptureConfirmScreen from '../app/capture/confirm';
 import TransportInputScreen from '../app/transport/index';
 import TransportResultsScreen from '../app/transport/results';
 import type { TransportRecommendResponse } from '../src/api/contracts';
@@ -92,6 +94,7 @@ function makeMockRuntime(
   overrides?: {
     autocompleteTransportPlaces?: jest.Mock;
     getTransportPlaceDetail?: jest.Mock;
+    createTransaction?: jest.Mock;
   }
 ): CarentaRuntime {
   const apiClient = {
@@ -130,6 +133,7 @@ function makeMockRuntime(
       fromCache: false as const,
     })),
     recommendTransport,
+    createTransaction: overrides?.createTransaction ?? jest.fn(async () => ({})),
     autocompleteTransportPlaces:
       overrides?.autocompleteTransportPlaces ??
       jest.fn(async () => ({ items: [], provider_mode: 'mock' as const })),
@@ -169,6 +173,7 @@ const routes = {
   '(tabs)/savings': SavingsScreen,
   'transport/index': TransportInputScreen,
   'transport/results': TransportResultsScreen,
+  'capture/confirm': CaptureConfirmScreen,
 };
 
 describe('Transport Recommendation flow (#128)', () => {
@@ -592,14 +597,27 @@ describe('Transport Recommendation flow (#128)', () => {
       .spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime')
       .mockReturnValue(makeMockRuntime(jest.fn(async () => MOCK_RESPONSE)));
 
-    const first = await renderRouter(routes, { initialUrl: '/transport' });
+    await renderRouter(routes, { initialUrl: '/transport' });
     await fireEvent(screen.getByTestId('transport-student-toggle'), 'valueChange', false);
     await fireEvent(screen.getByTestId('transport-bus-pass-toggle'), 'valueChange', true);
     await fireEvent(screen.getByTestId('transport-metro-pass-toggle'), 'valueChange', true);
     await waitFor(() => {
       expect(mockSecureStore.size).toBeGreaterThan(0);
     });
-    first.unmount();
+  });
+
+  it('hydrates persisted student and monthly-pass toggle defaults on mount (#133)', async () => {
+    mockSecureStore.set(
+      'carenta.transport.commuterPrefs.v1',
+      JSON.stringify({
+        isStudent: false,
+        hasBusMonthlyPass: true,
+        hasMetroMonthlyPass: true,
+      })
+    );
+    jest
+      .spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime')
+      .mockReturnValue(makeMockRuntime(jest.fn(async () => MOCK_RESPONSE)));
 
     await renderRouter(routes, { initialUrl: '/transport' });
     await waitFor(() => {
@@ -607,5 +625,247 @@ describe('Transport Recommendation flow (#128)', () => {
     });
     expect(screen.getByTestId('transport-bus-pass-toggle').props.value).toBe(true);
     expect(screen.getByTestId('transport-metro-pass-toggle').props.value).toBe(true);
+  });
+
+  it('opens Google Maps Directions URLs with exact coordinates for walking and transit cards (#134)', async () => {
+    const transitAndWalkResponse: TransportRecommendResponse = {
+      ...MOCK_RESPONSE,
+      options: [
+        ...MOCK_RESPONSE.options,
+        {
+          id: 'bus_01_metro_m1',
+          mode: 'metro',
+          provider: 'Buýt 01 + Metro M1',
+          title: 'Xe buýt 01 + Metro Tuyến 1',
+          distance_meters: 8200,
+          duration_minutes: 28,
+          fare: { min_vnd: 9000, max_vnd: 9000, is_exact: true, currency: 'VND' },
+          budget_fit: 'within_budget',
+          budget_impact_percent: 2,
+          savings_vs_fastest_vnd: 19000,
+          badges: ['cheapest'],
+          warnings: [],
+          legs: [],
+        },
+      ],
+    };
+    const recommendTransport = jest.fn(async () => transitAndWalkResponse);
+    jest
+      .spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime')
+      .mockReturnValue(makeMockRuntime(recommendTransport));
+    const openUrlSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+
+    await renderRouter(routes, { initialUrl: '/transport' });
+    await fireEvent.press(screen.getByTestId('transport-submit-button'));
+    expect(await screen.findByTestId('transport-action-open-walk')).toBeVisible();
+
+    await fireEvent.press(screen.getByTestId('transport-action-open-walk'));
+    await waitFor(() => {
+      expect(openUrlSpy).toHaveBeenCalledWith(
+        'https://www.google.com/maps/dir/?api=1&origin=10.7629,106.6822&destination=10.7689,106.6928&travelmode=walking'
+      );
+    });
+
+    await fireEvent.press(screen.getByTestId('transport-action-open-bus_01_metro_m1'));
+    await waitFor(() => {
+      expect(openUrlSpy).toHaveBeenCalledWith(
+        'https://www.google.com/maps/dir/?api=1&origin=10.7629,106.6822&destination=10.7689,106.6928&travelmode=transit'
+      );
+    });
+  });
+
+  it('launches ride-hail deep links without canOpenURL and falls back to store URLs on failure (#134)', async () => {
+    const rideHailResponse: TransportRecommendResponse = {
+      ...MOCK_RESPONSE,
+      options: [
+        {
+          id: 'grabbike',
+          mode: 'ride_hail',
+          provider: 'Grab',
+          title: 'GrabBike',
+          distance_meters: 5000,
+          duration_minutes: 12,
+          fare: { min_vnd: 30000, max_vnd: 33000, is_exact: false, currency: 'VND' },
+          budget_fit: 'within_budget',
+          budget_impact_percent: 6,
+          savings_vs_fastest_vnd: 0,
+          badges: ['fastest'],
+          warnings: [],
+          legs: [],
+        },
+        {
+          id: 'bebike',
+          mode: 'ride_hail',
+          provider: 'Be',
+          title: 'BeBike',
+          distance_meters: 5000,
+          duration_minutes: 12,
+          fare: { min_vnd: 28000, max_vnd: 30000, is_exact: false, currency: 'VND' },
+          budget_fit: 'within_budget',
+          budget_impact_percent: 6,
+          savings_vs_fastest_vnd: 2000,
+          badges: ['cheapest'],
+          warnings: [],
+          legs: [],
+        },
+        {
+          id: 'xanh_sm_bike',
+          mode: 'ride_hail',
+          provider: 'Xanh SM',
+          title: 'Xanh SM Bike',
+          distance_meters: 5000,
+          duration_minutes: 13,
+          fare: { min_vnd: 29000, max_vnd: 31000, is_exact: false, currency: 'VND' },
+          budget_fit: 'within_budget',
+          budget_impact_percent: 6,
+          savings_vs_fastest_vnd: 1000,
+          badges: [],
+          warnings: [],
+          legs: [],
+        },
+      ],
+    };
+    const recommendTransport = jest.fn(async () => rideHailResponse);
+    jest
+      .spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime')
+      .mockReturnValue(makeMockRuntime(recommendTransport));
+
+    const canOpenSpy = jest.spyOn(Linking, 'canOpenURL');
+    const openUrlSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+
+    await renderRouter(routes, { initialUrl: '/transport' });
+    await fireEvent.press(screen.getByTestId('transport-submit-button'));
+    expect(await screen.findByTestId('transport-action-open-grabbike')).toBeVisible();
+
+    // Direct launcher succeeds without calling canOpenURL
+    await fireEvent.press(screen.getByTestId('transport-action-open-grabbike'));
+    await waitFor(() => {
+      expect(openUrlSpy).toHaveBeenCalledWith('grab://open');
+    });
+    expect(canOpenSpy).not.toHaveBeenCalled();
+
+    // BeBike launcher fails on both schemes -> falls back to Google Play on android
+    const originalOs = Platform.OS;
+    try {
+      Platform.OS = 'android';
+      openUrlSpy
+        .mockRejectedValueOnce(new Error('not installed'))
+        .mockRejectedValueOnce(new Error('not installed'))
+        .mockResolvedValueOnce(undefined);
+      await fireEvent.press(screen.getByTestId('transport-action-open-bebike'));
+      await waitFor(() => {
+        expect(openUrlSpy).toHaveBeenCalledWith(
+          'https://play.google.com/store/apps/details?id=xyz.be.customer'
+        );
+      });
+
+      // Xanh SM launcher fails -> falls back to App Store on ios
+      Platform.OS = 'ios';
+      openUrlSpy
+        .mockRejectedValueOnce(new Error('not installed'))
+        .mockResolvedValueOnce(undefined);
+      await fireEvent.press(screen.getByTestId('transport-action-open-xanh_sm_bike'));
+      await waitFor(() => {
+        expect(openUrlSpy).toHaveBeenCalledWith('https://apps.apple.com/app/id6444385703');
+      });
+    } finally {
+      Platform.OS = originalOs;
+    }
+    expect(canOpenSpy).not.toHaveBeenCalled();
+  });
+
+  it('hands off ride-hail and transit logging to explicit confirmation without silent Safe-to-Spend writes (#134)', async () => {
+    const loggableResponse: TransportRecommendResponse = {
+      ...MOCK_RESPONSE,
+      options: [
+        {
+          id: 'bebike',
+          mode: 'ride_hail',
+          provider: 'Be',
+          title: 'BeBike',
+          distance_meters: 5000,
+          duration_minutes: 12,
+          fare: { min_vnd: 28000, max_vnd: 30000, is_exact: false, currency: 'VND' },
+          budget_fit: 'within_budget',
+          budget_impact_percent: 6,
+          savings_vs_fastest_vnd: 0,
+          badges: ['cheapest'],
+          warnings: [],
+          legs: [],
+        },
+        {
+          id: 'bus_01',
+          mode: 'bus',
+          provider: 'Xe buýt 01',
+          title: 'Xe buýt tuyến 01',
+          distance_meters: 5200,
+          duration_minutes: 25,
+          fare: { min_vnd: 3000, max_vnd: 3000, is_exact: true, currency: 'VND' },
+          budget_fit: 'within_budget',
+          budget_impact_percent: 1,
+          savings_vs_fastest_vnd: 0,
+          badges: [],
+          warnings: [],
+          legs: [],
+        },
+      ],
+    };
+    const recommendTransport = jest.fn(async () => loggableResponse);
+    const createTransaction = jest.fn(async () => ({}));
+    jest
+      .spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime')
+      .mockReturnValue(makeMockRuntime(recommendTransport, { createTransaction }));
+
+    await renderRouter(routes, { initialUrl: '/transport' });
+    await fireEvent.press(screen.getByTestId('transport-submit-button'));
+    expect(await screen.findByTestId('transport-action-log-bebike')).toHaveTextContent('Ghi chi tiêu');
+    expect(screen.getByTestId('transport-action-log-bus_01')).toHaveTextContent('Ghi vé');
+
+    // Tapping "Ghi chi tiêu" opens explicit confirmation screen without creating a transaction
+    await fireEvent.press(screen.getByTestId('transport-action-log-bebike'));
+    expect(await screen.findByTestId('ai-confirmation-card')).toBeVisible();
+    expect(screen.getByTestId('ai-confirm-amount')).toHaveTextContent('28.000 ₫');
+    expect(screen.getByText('Di chuyển')).toBeVisible();
+    expect(createTransaction).not.toHaveBeenCalled();
+
+    // Cancelling returns cleanly without creating a transaction
+    await fireEvent.press(screen.getByTestId('ai-confirm-cancel-button'));
+    expect(createTransaction).not.toHaveBeenCalled();
+  });
+
+  it('hands off transit ticket logging ("Ghi vé") to explicit confirmation without silent writes (#134)', async () => {
+    const busResponse: TransportRecommendResponse = {
+      ...MOCK_RESPONSE,
+      options: [
+        {
+          id: 'bus_01',
+          mode: 'bus',
+          provider: 'Xe buýt 01',
+          title: 'Xe buýt tuyến 01',
+          distance_meters: 5200,
+          duration_minutes: 25,
+          fare: { min_vnd: 3000, max_vnd: 3000, is_exact: true, currency: 'VND' },
+          budget_fit: 'within_budget',
+          budget_impact_percent: 1,
+          savings_vs_fastest_vnd: 0,
+          badges: [],
+          warnings: [],
+          legs: [],
+        },
+      ],
+    };
+    const recommendTransport = jest.fn(async () => busResponse);
+    const createTransaction = jest.fn(async () => ({}));
+    jest
+      .spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime')
+      .mockReturnValue(makeMockRuntime(recommendTransport, { createTransaction }));
+
+    await renderRouter(routes, { initialUrl: '/transport' });
+    await fireEvent.press(screen.getByTestId('transport-submit-button'));
+    await fireEvent.press(await screen.findByTestId('transport-action-log-bus_01'));
+    expect(await screen.findByTestId('ai-confirmation-card')).toBeVisible();
+    expect(screen.getByTestId('ai-confirm-amount')).toHaveTextContent('3.000 ₫');
+    expect(screen.getByText('Di chuyển')).toBeVisible();
+    expect(createTransaction).not.toHaveBeenCalled();
   });
 });

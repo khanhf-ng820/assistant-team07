@@ -10,6 +10,11 @@ const config: ExpoConfig = {
   platforms: ['android', 'ios'],
   icon: './assets/icon.png',
   android: { package: 'com.carenta.app' },
+  ios: {
+    infoPlist: {
+      LSApplicationQueriesSchemes: ['grab', 'be', 'begroup', 'xanhsm'],
+    },
+  },
   plugins: [
     'expo-router',
     'expo-secure-store',
@@ -23,6 +28,7 @@ const config: ExpoConfig = {
       microphonePermission: false,
     }],
     './plugins/withCaptureShortcuts',
+    './plugins/withRideHailQueries',
     'expo-notifications',
     [
       'expo-location',

@@ -3,9 +3,15 @@ import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { FareEstimate, TransitLeg, TransportOption } from '../../src/api/contracts';
+import { useLedger } from '../../src/context/LedgerContext';
 import { useTransport } from '../../src/context/TransportContext';
 import { formatVnd } from '../../src/format';
 import { colors, radius, shadows, spacing, typography } from '../../src/theme';
+import {
+  buildTransportExpenseDraft,
+  launchRideHailOption,
+  openGoogleMapsDirections,
+} from '../../src/transport/handoff';
 
 function formatFare(fare: FareEstimate): string {
   if (fare.min_vnd === fare.max_vnd) {
@@ -29,10 +35,33 @@ function legModeLabel(mode: TransitLeg['mode']): string {
 export default function TransportResultsScreen() {
   const router = useRouter();
   const { recommendation } = useTransport();
+  const { updatePendingAiDraft } = useLedger();
   const [expandedOptionIds, setExpandedOptionIds] = useState<Record<string, boolean>>({});
+  const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
 
   const toggleLegs = (optionId: string) => {
     setExpandedOptionIds((prev) => ({ ...prev, [optionId]: !prev[optionId] }));
+  };
+
+  const handleOpenOption = async (opt: TransportOption) => {
+    if (!recommendation) return;
+    setHandoffNotice(null);
+    const result =
+      opt.mode === 'ride_hail'
+        ? await launchRideHailOption(opt)
+        : await openGoogleMapsDirections(
+            recommendation.origin,
+            recommendation.destination,
+            opt.mode
+          );
+    if (!result.ok) {
+      setHandoffNotice('Không thể mở ứng dụng bên ngoài trên thiết bị này.');
+    }
+  };
+
+  const handleLogOption = (opt: TransportOption) => {
+    updatePendingAiDraft(buildTransportExpenseDraft(opt));
+    router.push('/capture/confirm');
   };
 
   if (!recommendation) {
@@ -112,6 +141,12 @@ export default function TransportResultsScreen() {
         {recommendation.transit_notice ? (
           <View style={styles.noticeBox} testID="transport-transit-notice">
             <Text style={styles.noticeText}>{recommendation.transit_notice}</Text>
+          </View>
+        ) : null}
+
+        {handoffNotice ? (
+          <View style={styles.noticeBox} testID="transport-handoff-notice">
+            <Text style={styles.noticeText}>{handoffNotice}</Text>
           </View>
         ) : null}
 
@@ -214,6 +249,33 @@ export default function TransportResultsScreen() {
                     ) : null}
                   </View>
                 ) : null}
+
+                <View style={styles.actionRow}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      void handleOpenOption(opt);
+                    }}
+                    style={({ pressed }) => [styles.openActionButton, pressed && styles.pressed]}
+                    testID={`transport-action-open-${opt.id}`}
+                  >
+                    <Text style={styles.openActionText}>
+                      {opt.mode === 'ride_hail' ? `Mở ${opt.provider}` : 'Mở Google Maps'}
+                    </Text>
+                  </Pressable>
+                  {opt.mode !== 'walk' ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => handleLogOption(opt)}
+                      style={({ pressed }) => [styles.logActionButton, pressed && styles.pressed]}
+                      testID={`transport-action-log-${opt.id}`}
+                    >
+                      <Text style={styles.logActionText}>
+                        {opt.mode === 'ride_hail' ? 'Ghi chi tiêu' : 'Ghi vé'}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
               </View>
             );
           })
@@ -362,5 +424,32 @@ const styles = StyleSheet.create({
   legContent: { gap: 2 },
   legInstruction: { ...typography.caption, color: colors.text },
   legMeta: { ...typography.caption, color: colors.textSecondary },
+  actionRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    paddingTop: spacing.xs,
+  },
+  openActionButton: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: radius.md,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+  },
+  openActionText: { ...typography.captionBold, color: colors.surface },
+  logActionButton: {
+    minHeight: 44,
+    borderRadius: radius.md,
+    backgroundColor: colors.primaryTint,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+  },
+  logActionText: { ...typography.captionBold, color: colors.primary },
+  pressed: { opacity: 0.85 },
   disclaimer: { ...typography.caption, color: colors.textSecondary, textAlign: 'center' },
 });
