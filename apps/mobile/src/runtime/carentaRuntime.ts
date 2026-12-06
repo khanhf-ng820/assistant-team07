@@ -21,6 +21,8 @@ import {
   type TransactionListQuery,
   type TransactionListResponse,
   type TransactionResponse,
+  type TransportAutocompleteResponse,
+  type TransportPlaceDetail,
   type TransportRecommendRequest,
   type TransportRecommendResponse,
   type TriggerDismissResponse,
@@ -41,6 +43,8 @@ import {
   parseScheduledJobRunResponse,
   parseTransaction,
   parseTransactionList,
+  parseTransportAutocompleteResponse,
+  parseTransportPlaceDetail,
   parseTransportRecommendResponse,
   parseTriggerDismissResponse,
   parseVoiceCaptureDraft,
@@ -168,6 +172,14 @@ export interface CarentaApiClient {
     payload: TransportRecommendRequest,
     options?: RequestOptions
   ) => Promise<TransportRecommendResponse>;
+  autocompleteTransportPlaces: (
+    query: string,
+    options?: RequestOptions
+  ) => Promise<TransportAutocompleteResponse>;
+  getTransportPlaceDetail: (
+    refId: string,
+    options?: RequestOptions
+  ) => Promise<TransportPlaceDetail>;
 }
 
 export type RuntimeAuthMode =
@@ -1043,6 +1055,22 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
         body: payload,
         signal: reqOptions?.signal,
       }),
+    autocompleteTransportPlaces: (query, reqOptions) =>
+      requestJson(
+        `/api/v1/transport/autocomplete${buildQuery({ q: query })}`,
+        parseTransportAutocompleteResponse,
+        {
+          signal: reqOptions?.signal,
+        }
+      ),
+    getTransportPlaceDetail: (refId, reqOptions) =>
+      requestJson(
+        `/api/v1/transport/place${buildQuery({ ref_id: refId })}`,
+        parseTransportPlaceDetail,
+        {
+          signal: reqOptions?.signal,
+        }
+      ),
   };
 
   return {

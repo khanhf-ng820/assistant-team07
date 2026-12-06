@@ -874,6 +874,27 @@ export interface TransportPoint {
   label?: string | null;
 }
 
+export interface TransportPlaceSuggestion {
+  ref_id: string;
+  name: string;
+  address: string;
+  lat?: number | null;
+  lng?: number | null;
+}
+
+export interface TransportAutocompleteResponse {
+  items: TransportPlaceSuggestion[];
+  provider_mode: TransportProviderMode;
+}
+
+export interface TransportPlaceDetail {
+  ref_id: string;
+  name: string;
+  address: string;
+  lat: number;
+  lng: number;
+}
+
 export interface TransportRecommendRequest {
   origin: TransportPoint;
   destination: TransportPoint;
@@ -1076,5 +1097,57 @@ export function parseTransportRecommendResponse(body: unknown): TransportRecomme
     recommendation: parseTransportAiRecommendation(obj.recommendation),
     pricing_disclaimer: asString(obj, 'pricing_disclaimer', 'TransportRecommendResponse'),
     provider_mode: providerMode,
+  };
+}
+
+function asNullableFiniteNumber(
+  obj: Record<string, unknown>,
+  field: string,
+  label: string
+): number | null {
+  const val = obj[field];
+  if (val === undefined || val === null) {
+    return null;
+  }
+  if (typeof val !== 'number' || !Number.isFinite(val)) {
+    unexpected(`Expected nullable finite number ${label}.${field}`);
+  }
+  return val;
+}
+
+function parseTransportPlaceSuggestion(body: unknown): TransportPlaceSuggestion {
+  const obj = asRecord(body, 'TransportPlaceSuggestion');
+  return {
+    ref_id: asString(obj, 'ref_id', 'TransportPlaceSuggestion'),
+    name: asString(obj, 'name', 'TransportPlaceSuggestion'),
+    address: asString(obj, 'address', 'TransportPlaceSuggestion'),
+    lat: asNullableFiniteNumber(obj, 'lat', 'TransportPlaceSuggestion'),
+    lng: asNullableFiniteNumber(obj, 'lng', 'TransportPlaceSuggestion'),
+  };
+}
+
+export function parseTransportAutocompleteResponse(body: unknown): TransportAutocompleteResponse {
+  const obj = asRecord(body, 'TransportAutocompleteResponse');
+  if (!Array.isArray(obj.items)) {
+    unexpected('Expected array TransportAutocompleteResponse.items');
+  }
+  const providerMode = obj.provider_mode;
+  if (providerMode !== 'mock' && providerMode !== 'vietmap') {
+    unexpected('Expected valid TransportAutocompleteResponse.provider_mode');
+  }
+  return {
+    items: obj.items.map(parseTransportPlaceSuggestion),
+    provider_mode: providerMode,
+  };
+}
+
+export function parseTransportPlaceDetail(body: unknown): TransportPlaceDetail {
+  const obj = asRecord(body, 'TransportPlaceDetail');
+  return {
+    ref_id: asString(obj, 'ref_id', 'TransportPlaceDetail'),
+    name: asString(obj, 'name', 'TransportPlaceDetail'),
+    address: asString(obj, 'address', 'TransportPlaceDetail'),
+    lat: asFiniteNumber(obj, 'lat', 'TransportPlaceDetail'),
+    lng: asFiniteNumber(obj, 'lng', 'TransportPlaceDetail'),
   };
 }

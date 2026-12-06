@@ -1,4 +1,4 @@
-import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
+import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
 import StatsScreen from '../app/(tabs)/index';
@@ -67,7 +67,13 @@ const MOCK_RESPONSE: TransportRecommendResponse = {
   provider_mode: 'mock',
 };
 
-function makeMockRuntime(recommendTransport: jest.Mock): CarentaRuntime {
+function makeMockRuntime(
+  recommendTransport: jest.Mock,
+  overrides?: {
+    autocompleteTransportPlaces?: jest.Mock;
+    getTransportPlaceDetail?: jest.Mock;
+  }
+): CarentaRuntime {
   const apiClient = {
     checkHealth: jest.fn(async () => ({ status: 'ok' as const, service: 'carenta-api' as const })),
     getBudgetSummary: jest.fn(async () => ({
@@ -104,6 +110,18 @@ function makeMockRuntime(recommendTransport: jest.Mock): CarentaRuntime {
       fromCache: false as const,
     })),
     recommendTransport,
+    autocompleteTransportPlaces:
+      overrides?.autocompleteTransportPlaces ??
+      jest.fn(async () => ({ items: [], provider_mode: 'mock' as const })),
+    getTransportPlaceDetail:
+      overrides?.getTransportPlaceDetail ??
+      jest.fn(async (refId: string) => ({
+        ref_id: refId,
+        name: 'ĐH KHTN CS1',
+        address: '227 Nguyễn Văn Cừ, Q.5, TP.HCM',
+        lat: 10.7629,
+        lng: 106.6822,
+      })),
   } as unknown as CarentaApiClient;
 
   const snapshot = {
@@ -135,6 +153,7 @@ const routes = {
 
 describe('Transport Recommendation flow (#128)', () => {
   afterEach(() => {
+    jest.useRealTimers();
     jest.restoreAllMocks();
   });
 
@@ -215,5 +234,70 @@ describe('Transport Recommendation flow (#128)', () => {
 
     expect(await screen.findByTestId('transport-error-banner')).toBeVisible();
     expect(recommendTransport).not.toHaveBeenCalled();
+  });
+
+  it('debounces autocomplete by 400 ms, resolves selected suggestion via place detail, and supports retry on error', async () => {
+    jest.useFakeTimers();
+    const recommendTransport = jest.fn(async () => MOCK_RESPONSE);
+    const autocompleteTransportPlaces = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('Lỗi mạng tạm thời'))
+      .mockResolvedValue({
+        items: [
+          {
+            ref_id: 'auto:bt-1',
+            name: 'Chợ Bến Thành',
+            address: 'Lê Lợi, Quận 1, TP.HCM',
+          },
+        ],
+        provider_mode: 'vietmap' as const,
+      });
+    const getTransportPlaceDetail = jest.fn(async () => ({
+      ref_id: 'auto:bt-1',
+      name: 'Chợ Bến Thành',
+      address: 'Lê Lợi, Quận 1, TP.HCM',
+      lat: 10.7725,
+      lng: 106.698,
+    }));
+
+    jest
+      .spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime')
+      .mockReturnValue(
+        makeMockRuntime(recommendTransport, {
+          autocompleteTransportPlaces,
+          getTransportPlaceDetail,
+        })
+      );
+
+    await renderRouter(routes, { initialUrl: '/transport' });
+
+    const searchInput = screen.getByTestId('origin-search-input');
+    await fireEvent.changeText(searchInput, 'Bến Thành');
+
+    // Before 400 ms, autocomplete has not fired
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(autocompleteTransportPlaces).not.toHaveBeenCalled();
+
+    // At 400 ms, autocomplete fires once and surfaces recoverable error + retry
+    await act(async () => {
+      jest.advanceTimersByTime(100);
+    });
+    await waitFor(() => {
+      expect(autocompleteTransportPlaces).toHaveBeenCalledTimes(1);
+    });
+    expect(await screen.findByTestId('origin-search-retry')).toBeVisible();
+
+    // Retry succeeds and renders suggestion; selecting it resolves coordinates via place detail
+    await fireEvent.press(screen.getByTestId('origin-search-retry'));
+    const suggestion = await screen.findByTestId('origin-suggestion-auto:bt-1');
+    await fireEvent.press(suggestion);
+
+    await waitFor(() => {
+      expect(getTransportPlaceDetail).toHaveBeenCalledWith('auto:bt-1');
+    });
+    expect(screen.getByTestId('origin-lat-input').props.value).toBe('10.7725');
+    expect(screen.getByTestId('origin-lng-input').props.value).toBe('106.698');
   });
 });

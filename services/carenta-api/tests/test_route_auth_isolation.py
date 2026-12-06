@@ -101,6 +101,8 @@ _BASE_FINANCIAL_ROUTES = [
             "destination": {"lat": 10.7689, "lng": 106.6928},
         },
     ),
+    ("GET", "/transport/autocomplete?q=KHTN", None),
+    ("GET", "/transport/place?ref_id=mock-khtn-cs1", None),
 ]
 
 FINANCIAL_ROUTES = [

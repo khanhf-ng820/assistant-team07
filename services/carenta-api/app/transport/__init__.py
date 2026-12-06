@@ -2,6 +2,7 @@
 
 from app.transport.provider import MockProvider, RoutingProvider
 from app.transport.router import build_transport_router
+from app.transport.vietmap import VietMapProvider
 from app.transport.schemas import (
     FareEstimate,
     TransitLeg,
@@ -32,5 +33,6 @@ __all__ = [
     "TransportRecommendResponse",
     "TransportRouteMetric",
     "TransportService",
+    "VietMapProvider",
     "build_transport_router",
 ]

@@ -37,6 +37,11 @@ class TransportPlaceSuggestion(BaseModel):
     lng: float | None = None
 
 
+class TransportAutocompleteResponse(BaseModel):
+    items: list[TransportPlaceSuggestion]
+    provider_mode: Literal["mock", "vietmap"]
+
+
 class TransportPlaceDetail(BaseModel):
     ref_id: str
     name: str

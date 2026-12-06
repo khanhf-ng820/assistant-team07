@@ -52,7 +52,7 @@ def _request(
     return asyncio.run(run())
 
 
-def _make_app(repo: InMemoryRepository | None = None, routing_provider=None):
+def _make_app(repo: InMemoryRepository | None = None, routing_provider=None, clock=None):
     config = AuthConfig(
         supabase_url="https://proj.supabase.co",
         jwt_secret=TEST_SECRET,
@@ -62,6 +62,7 @@ def _make_app(repo: InMemoryRepository | None = None, routing_provider=None):
         auth_config=config,
         repository=repo or InMemoryRepository(),
         routing_provider=routing_provider,
+        clock=clock,
     )
 
 
@@ -283,3 +284,130 @@ def test_transport_recommend_validates_coordinates_and_rejects_extra_fields():
         headers=headers,
     )
     assert extra_field.status_code == 422
+
+
+def test_autocomplete_and_place_detail_proxy_endpoints_with_mock_provider():
+    app = _make_app()
+    headers = {"Authorization": f"Bearer {_make_token('student-a')}"}
+
+    ac_res = _request(app, "GET", "/api/v1/transport/autocomplete?q=KHTN", headers=headers)
+    assert ac_res.status_code == 200
+    ac_body = ac_res.json()
+    assert ac_body["provider_mode"] == "mock"
+    assert len(ac_body["items"]) >= 1
+    assert ac_body["items"][0]["ref_id"] == "mock-khtn-cs1"
+
+    short_res = _request(app, "GET", "/api/v1/transport/autocomplete?q=K", headers=headers)
+    assert short_res.status_code == 422
+
+    place_res = _request(
+        app, "GET", "/v1/transport/place?ref_id=mock-khtn-cs1", headers=headers
+    )
+    assert place_res.status_code == 200
+    place_body = place_res.json()
+    assert place_body["ref_id"] == "mock-khtn-cs1"
+    assert place_body["lat"] == 10.7629
+    assert place_body["lng"] == 106.6822
+
+    missing_res = _request(
+        app, "GET", "/api/v1/transport/place?ref_id=unknown-ref", headers=headers
+    )
+    assert missing_res.status_code == 404
+    assert missing_res.json()["error"]["code"] == "TRANSPORT_PLACE_NOT_FOUND"
+
+
+def test_in_process_ttl_cache_deduplicates_within_100m_grid_and_15min_bucket():
+    class CountingProvider:
+        provider_mode = "vietmap"
+
+        def __init__(self) -> None:
+            self.route_calls = 0
+
+        async def autocomplete(self, query: str) -> list[TransportPlaceSuggestion]:
+            return []
+
+        async def place_detail(self, ref_id: str) -> TransportPlaceDetail:
+            return TransportPlaceDetail(
+                ref_id=ref_id,
+                name="Counting",
+                address="HCMC",
+                lat=10.7629,
+                lng=106.6822,
+            )
+
+        async def route_motorcycle(
+            self,
+            origin: TransportPoint,
+            destination: TransportPoint,
+            departure_time: dt.datetime | None = None,
+        ) -> TransportRouteMetric:
+            self.route_calls += 1
+            return TransportRouteMetric(
+                distance_meters=1500,
+                duration_minutes=5,
+                congestion_level="low",
+                has_toll=False,
+            )
+
+    current_time = [dt.datetime(2026, 12, 6, 14, 1, 0, tzinfo=dt.timezone.utc)]
+    spy = CountingProvider()
+    app = _make_app(routing_provider=spy, clock=lambda: current_time[0])
+    headers = {"Authorization": f"Bearer {_make_token('student-a')}"}
+
+    # First call: grid (10.763, 106.682) -> (10.769, 106.693) at 14:01
+    res1 = _request(
+        app,
+        "POST",
+        "/api/v1/transport/recommend",
+        json={
+            "origin": {"lat": 10.7629, "lng": 106.6822},
+            "destination": {"lat": 10.7689, "lng": 106.6928},
+        },
+        headers=headers,
+    )
+    assert res1.status_code == 200
+    assert spy.route_calls == 1
+
+    # Second call within ~100 m (same round(..., 3) cell) and same 15-min bucket (14:05): cache hit
+    current_time[0] = dt.datetime(2026, 12, 6, 14, 5, 0, tzinfo=dt.timezone.utc)
+    res2 = _request(
+        app,
+        "POST",
+        "/api/v1/transport/recommend",
+        json={
+            "origin": {"lat": 10.7631, "lng": 106.6824},
+            "destination": {"lat": 10.7691, "lng": 106.6929},
+        },
+        headers=headers,
+    )
+    assert res2.status_code == 200
+    assert spy.route_calls == 1
+
+    # Advance 16 minutes (next 15-min bucket): cache miss
+    current_time[0] = dt.datetime(2026, 12, 6, 14, 17, 0, tzinfo=dt.timezone.utc)
+    res3 = _request(
+        app,
+        "POST",
+        "/api/v1/transport/recommend",
+        json={
+            "origin": {"lat": 10.7631, "lng": 106.6824},
+            "destination": {"lat": 10.7691, "lng": 106.6929},
+        },
+        headers=headers,
+    )
+    assert res3.status_code == 200
+    assert spy.route_calls == 2
+
+    # Move origin to another ~100 m grid cell: cache miss
+    res4 = _request(
+        app,
+        "POST",
+        "/api/v1/transport/recommend",
+        json={
+            "origin": {"lat": 10.7650, "lng": 106.6850},
+            "destination": {"lat": 10.7691, "lng": 106.6929},
+        },
+        headers=headers,
+    )
+    assert res4.status_code == 200
+    assert spy.route_calls == 3

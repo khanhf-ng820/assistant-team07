@@ -5,11 +5,14 @@ from __future__ import annotations
 from typing import Literal
 
 from app.repository import InMemoryRepository
+from app.transport.cache import Clock, RouteMetricCache
 from app.transport.provider import MockProvider, RoutingProvider
 from app.transport.schemas import (
     TransportAiRecommendation,
+    TransportAutocompleteResponse,
     TransportBudgetContext,
     TransportOption,
+    TransportPlaceDetail,
     TransportRecommendRequest,
     TransportRecommendResponse,
 )
@@ -99,9 +102,23 @@ class TransportService:
         self,
         repo: InMemoryRepository,
         routing_provider: RoutingProvider | None = None,
+        *,
+        clock: Clock | None = None,
+        route_cache: RouteMetricCache | None = None,
     ) -> None:
         self._repo = repo
         self._routing_provider: RoutingProvider = routing_provider or MockProvider()
+        self._route_cache = route_cache or RouteMetricCache(clock=clock)
+
+    async def autocomplete(self, query: str) -> TransportAutocompleteResponse:
+        items = await self._routing_provider.autocomplete(query)
+        return TransportAutocompleteResponse(
+            items=items,
+            provider_mode=self._routing_provider.provider_mode,
+        )
+
+    async def place_detail(self, ref_id: str) -> TransportPlaceDetail:
+        return await self._routing_provider.place_detail(ref_id)
 
     async def recommend(
         self,
@@ -116,13 +133,27 @@ class TransportService:
             is_period_exhausted=budget_summary.is_period_exhausted,
         )
 
-        # Invoke the swappable RoutingProvider seam so downstream slices (#129-#131)
-        # receive road metrics without changing the service boundary.
-        await self._routing_provider.route_motorcycle(
+        # Serve repeated lookups within the same ~100 m grid + 15-min bucket from TTL cache.
+        provider_mode = self._routing_provider.provider_mode
+        cached_metric = self._route_cache.get(
+            provider_mode,
             payload.origin,
             payload.destination,
-            departure_time=payload.departure_time,
+            payload.departure_time,
         )
+        if cached_metric is None:
+            metric = await self._routing_provider.route_motorcycle(
+                payload.origin,
+                payload.destination,
+                departure_time=payload.departure_time,
+            )
+            self._route_cache.set(
+                provider_mode,
+                payload.origin,
+                payload.destination,
+                payload.departure_time,
+                metric,
+            )
 
         straight_line_meters, walking_option = estimate_walking_option(
             payload.origin,

@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -11,6 +11,9 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import type { TransportPlaceSuggestion } from '../../src/api/contracts';
+import { ApiError } from '../../src/api/errors';
+import { useAuth } from '../../src/auth/AuthContext';
 import { useTransport } from '../../src/context/TransportContext';
 import { colors, radius, shadows, spacing, typography } from '../../src/theme';
 import {
@@ -19,6 +22,240 @@ import {
   parseCoordinateInput,
 } from '../../src/transport/presets';
 
+const AUTOCOMPLETE_DEBOUNCE_MS = 400;
+
+interface PlacePointState {
+  readonly label: string;
+  readonly latText: string;
+  readonly lngText: string;
+}
+
+interface PlaceInputSectionProps {
+  readonly title: string;
+  readonly testIdPrefix: 'origin' | 'destination';
+  readonly presetTestIdPrefix: 'origin' | 'dest';
+  readonly pointState: PlacePointState;
+  readonly onChangePointState: (next: PlacePointState) => void;
+  readonly onClearValidationError: () => void;
+}
+
+function toErrorMessage(err: unknown): string {
+  if (err instanceof ApiError) {
+    return err.userMessage;
+  }
+  if (err instanceof Error && err.message) {
+    return err.message;
+  }
+  return 'Không thể tìm kiếm địa điểm lúc này.';
+}
+
+function PlaceInputSection({
+  title,
+  testIdPrefix,
+  presetTestIdPrefix,
+  pointState,
+  onChangePointState,
+  onClearValidationError,
+}: PlaceInputSectionProps) {
+  const { apiClient } = useAuth();
+  const [searchQuery, setSearchQuery] = useState('');
+  const [suggestions, setSuggestions] = useState<TransportPlaceSuggestion[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
+  const skipNextSearchRef = useRef(false);
+
+  const runSearch = useCallback(
+    async (query: string) => {
+      const trimmed = query.trim();
+      if (trimmed.length < 2) {
+        setSuggestions([]);
+        setSearchError(null);
+        setIsSearching(false);
+        return;
+      }
+
+      const seq = ++requestSeqRef.current;
+      setIsSearching(true);
+      setSearchError(null);
+      try {
+        const res = await apiClient.autocompleteTransportPlaces(trimmed);
+        if (seq !== requestSeqRef.current) return;
+        setSuggestions(res.items);
+      } catch (err) {
+        if (seq !== requestSeqRef.current) return;
+        setSuggestions([]);
+        setSearchError(toErrorMessage(err));
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setIsSearching(false);
+        }
+      }
+    },
+    [apiClient]
+  );
+
+  useEffect(() => {
+    if (skipNextSearchRef.current) {
+      skipNextSearchRef.current = false;
+      return;
+    }
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 2) {
+      requestSeqRef.current += 1;
+      setSuggestions([]);
+      setSearchError(null);
+      setIsSearching(false);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      void runSearch(trimmed);
+    }, AUTOCOMPLETE_DEBOUNCE_MS);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [searchQuery, runSearch]);
+
+  const handleSelectSuggestion = async (item: TransportPlaceSuggestion) => {
+    requestSeqRef.current += 1;
+    setSearchError(null);
+    setIsSearching(true);
+    try {
+      const detail = await apiClient.getTransportPlaceDetail(item.ref_id);
+      onChangePointState({
+        label: detail.name,
+        latText: String(detail.lat),
+        lngText: String(detail.lng),
+      });
+      onClearValidationError();
+      setSuggestions([]);
+      skipNextSearchRef.current = true;
+      setSearchQuery(detail.name);
+    } catch (err) {
+      setSearchError(toErrorMessage(err));
+    } finally {
+      setIsSearching(false);
+    }
+  };
+
+  const handleSelectPreset = (preset: TransportPreset) => {
+    requestSeqRef.current += 1;
+    onChangePointState({
+      label: preset.label,
+      latText: String(preset.point.lat),
+      lngText: String(preset.point.lng),
+    });
+    onClearValidationError();
+    setSuggestions([]);
+    setSearchError(null);
+  };
+
+  return (
+    <View style={styles.card}>
+      <Text style={styles.sectionLabel}>{title}</Text>
+
+      <TextInput
+        value={searchQuery}
+        onChangeText={setSearchQuery}
+        placeholder="Tìm địa chỉ hoặc địa điểm tại TP.HCM…"
+        placeholderTextColor={colors.subtle}
+        style={styles.searchInput}
+        testID={`${testIdPrefix}-search-input`}
+      />
+
+      {isSearching ? (
+        <View style={styles.searchStatusRow}>
+          <ActivityIndicator size="small" color={colors.primary} />
+          <Text style={styles.searchStatusText}>Đang tìm địa điểm…</Text>
+        </View>
+      ) : null}
+
+      {searchError ? (
+        <View style={styles.searchErrorBox} testID={`${testIdPrefix}-search-error`}>
+          <Text style={styles.searchErrorText}>{searchError}</Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              void runSearch(searchQuery);
+            }}
+            style={styles.retryChip}
+            testID={`${testIdPrefix}-search-retry`}
+          >
+            <Text style={styles.retryChipText}>Thử lại</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {suggestions.length > 0 ? (
+        <View style={styles.suggestionList}>
+          {suggestions.map((item) => (
+            <Pressable
+              key={item.ref_id}
+              accessibilityRole="button"
+              onPress={() => {
+                void handleSelectSuggestion(item);
+              }}
+              style={({ pressed }) => [styles.suggestionItem, pressed && styles.pressed]}
+              testID={`${testIdPrefix}-suggestion-${item.ref_id}`}
+            >
+              <Text style={styles.suggestionName}>{item.name}</Text>
+              <Text style={styles.suggestionAddress}>{item.address}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      <View style={styles.chipRow}>
+        {TRANSPORT_PRESETS.map((preset) => {
+          const active = pointState.label === preset.label;
+          return (
+            <Pressable
+              key={`${testIdPrefix}-${preset.id}`}
+              accessibilityRole="button"
+              onPress={() => handleSelectPreset(preset)}
+              style={[styles.chip, active && styles.chipActive]}
+              testID={`${presetTestIdPrefix}-preset-${preset.id}`}
+            >
+              <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                {preset.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <View style={styles.coordRow}>
+        <View style={styles.coordField}>
+          <Text style={styles.inputLabel}>Vĩ độ</Text>
+          <TextInput
+            value={pointState.latText}
+            onChangeText={(text) =>
+              onChangePointState({ ...pointState, latText: text, label: '' })
+            }
+            keyboardType="numeric"
+            style={styles.input}
+            testID={`${testIdPrefix}-lat-input`}
+          />
+        </View>
+        <View style={styles.coordField}>
+          <Text style={styles.inputLabel}>Kinh độ</Text>
+          <TextInput
+            value={pointState.lngText}
+            onChangeText={(text) =>
+              onChangePointState({ ...pointState, lngText: text, label: '' })
+            }
+            keyboardType="numeric"
+            style={styles.input}
+            testID={`${testIdPrefix}-lng-input`}
+          />
+        </View>
+      </View>
+    </View>
+  );
+}
+
 export default function TransportInputScreen() {
   const router = useRouter();
   const { requestRecommendation, isLoading, error } = useTransport();
@@ -26,34 +263,31 @@ export default function TransportInputScreen() {
   const defaultOrigin = TRANSPORT_PRESETS[0];
   const defaultDestination = TRANSPORT_PRESETS[1];
 
-  const [originLabel, setOriginLabel] = useState(defaultOrigin.label);
-  const [originLat, setOriginLat] = useState(String(defaultOrigin.point.lat));
-  const [originLng, setOriginLng] = useState(String(defaultOrigin.point.lng));
-
-  const [destLabel, setDestLabel] = useState(defaultDestination.label);
-  const [destLat, setDestLat] = useState(String(defaultDestination.point.lat));
-  const [destLng, setDestLng] = useState(String(defaultDestination.point.lng));
+  const [originState, setOriginState] = useState<PlacePointState>({
+    label: defaultOrigin.label,
+    latText: String(defaultOrigin.point.lat),
+    lngText: String(defaultOrigin.point.lng),
+  });
+  const [destState, setDestState] = useState<PlacePointState>({
+    label: defaultDestination.label,
+    latText: String(defaultDestination.point.lat),
+    lngText: String(defaultDestination.point.lng),
+  });
 
   const [isRaining, setIsRaining] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  const selectOriginPreset = (preset: TransportPreset) => {
-    setOriginLabel(preset.label);
-    setOriginLat(String(preset.point.lat));
-    setOriginLng(String(preset.point.lng));
-    setValidationError(null);
-  };
-
-  const selectDestPreset = (preset: TransportPreset) => {
-    setDestLabel(preset.label);
-    setDestLat(String(preset.point.lat));
-    setDestLng(String(preset.point.lng));
-    setValidationError(null);
-  };
-
   const handleSubmit = async () => {
-    const origin = parseCoordinateInput(originLat, originLng, originLabel);
-    const destination = parseCoordinateInput(destLat, destLng, destLabel);
+    const origin = parseCoordinateInput(
+      originState.latText,
+      originState.lngText,
+      originState.label
+    );
+    const destination = parseCoordinateInput(
+      destState.latText,
+      destState.lngText,
+      destState.label
+    );
     if (!origin || !destination) {
       setValidationError('Vui lòng nhập tọa độ hợp lệ (vĩ độ -90..90, kinh độ -180..180).');
       return;
@@ -96,105 +330,23 @@ export default function TransportInputScreen() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.card}>
-          <Text style={styles.sectionLabel}>Điểm đi</Text>
-          <View style={styles.chipRow}>
-            {TRANSPORT_PRESETS.map((preset) => {
-              const active = originLabel === preset.label;
-              return (
-                <Pressable
-                  key={`origin-${preset.id}`}
-                  accessibilityRole="button"
-                  onPress={() => selectOriginPreset(preset)}
-                  style={[styles.chip, active && styles.chipActive]}
-                  testID={`origin-preset-${preset.id}`}
-                >
-                  <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                    {preset.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <View style={styles.coordRow}>
-            <View style={styles.coordField}>
-              <Text style={styles.inputLabel}>Vĩ độ</Text>
-              <TextInput
-                value={originLat}
-                onChangeText={(text) => {
-                  setOriginLat(text);
-                  setOriginLabel('');
-                }}
-                keyboardType="numeric"
-                style={styles.input}
-                testID="origin-lat-input"
-              />
-            </View>
-            <View style={styles.coordField}>
-              <Text style={styles.inputLabel}>Kinh độ</Text>
-              <TextInput
-                value={originLng}
-                onChangeText={(text) => {
-                  setOriginLng(text);
-                  setOriginLabel('');
-                }}
-                keyboardType="numeric"
-                style={styles.input}
-                testID="origin-lng-input"
-              />
-            </View>
-          </View>
-        </View>
+        <PlaceInputSection
+          title="Điểm đi"
+          testIdPrefix="origin"
+          presetTestIdPrefix="origin"
+          pointState={originState}
+          onChangePointState={setOriginState}
+          onClearValidationError={() => setValidationError(null)}
+        />
 
-        <View style={styles.card}>
-          <Text style={styles.sectionLabel}>Điểm đến</Text>
-          <View style={styles.chipRow}>
-            {TRANSPORT_PRESETS.map((preset) => {
-              const active = destLabel === preset.label;
-              return (
-                <Pressable
-                  key={`dest-${preset.id}`}
-                  accessibilityRole="button"
-                  onPress={() => selectDestPreset(preset)}
-                  style={[styles.chip, active && styles.chipActive]}
-                  testID={`dest-preset-${preset.id}`}
-                >
-                  <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                    {preset.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <View style={styles.coordRow}>
-            <View style={styles.coordField}>
-              <Text style={styles.inputLabel}>Vĩ độ</Text>
-              <TextInput
-                value={destLat}
-                onChangeText={(text) => {
-                  setDestLat(text);
-                  setDestLabel('');
-                }}
-                keyboardType="numeric"
-                style={styles.input}
-                testID="destination-lat-input"
-              />
-            </View>
-            <View style={styles.coordField}>
-              <Text style={styles.inputLabel}>Kinh độ</Text>
-              <TextInput
-                value={destLng}
-                onChangeText={(text) => {
-                  setDestLng(text);
-                  setDestLabel('');
-                }}
-                keyboardType="numeric"
-                style={styles.input}
-                testID="destination-lng-input"
-              />
-            </View>
-          </View>
-        </View>
+        <PlaceInputSection
+          title="Điểm đến"
+          testIdPrefix="destination"
+          presetTestIdPrefix="dest"
+          pointState={destState}
+          onChangePointState={setDestState}
+          onClearValidationError={() => setValidationError(null)}
+        />
 
         <View style={[styles.card, styles.toggleRow]}>
           <View style={styles.toggleTextGroup}>
@@ -270,6 +422,54 @@ const styles = StyleSheet.create({
     ...shadows.sm,
   },
   sectionLabel: { ...typography.subheading, color: colors.text },
+  searchInput: {
+    ...typography.body,
+    color: colors.text,
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  searchStatusRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  searchStatusText: { ...typography.caption, color: colors.textSecondary },
+  searchErrorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    backgroundColor: colors.dangerLight,
+    borderColor: colors.danger,
+    borderWidth: 1,
+    borderRadius: radius.sm,
+    padding: spacing.sm,
+  },
+  searchErrorText: { ...typography.caption, color: colors.dangerText, flex: 1 },
+  retryChip: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.danger,
+  },
+  retryChipText: { ...typography.captionBold, color: colors.dangerText },
+  suggestionList: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    overflow: 'hidden',
+  },
+  suggestionItem: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderSubtle,
+    backgroundColor: colors.surface,
+  },
+  suggestionName: { ...typography.bodyBold, color: colors.text },
+  suggestionAddress: { ...typography.caption, color: colors.textSecondary },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   chip: {
     paddingHorizontal: spacing.md,

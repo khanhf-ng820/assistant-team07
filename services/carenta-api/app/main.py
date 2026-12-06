@@ -57,8 +57,19 @@ from app.schemas import (
     TransactionListResponse,
     TransactionResponse,
 )
-from app.settings import SchedulerSettings, load_gemini_settings, load_scheduler_settings
-from app.transport import RoutingProvider, TransportService, build_transport_router
+from app.settings import (
+    SchedulerSettings,
+    load_gemini_settings,
+    load_scheduler_settings,
+    load_vietmap_settings,
+)
+from app.transport import (
+    MockProvider,
+    RoutingProvider,
+    TransportService,
+    VietMapProvider,
+    build_transport_router,
+)
 from app.voice_capture import (
     UnavailableVoiceParser,
     VoiceCaptureDraft,
@@ -507,9 +518,16 @@ def create_app(
         voice_service=active_voice_service,
     )
     receipt_router = build_receipt_router(get_current_identity, receipt_extractor)
+    resolved_routing_provider = routing_provider
+    if resolved_routing_provider is None:
+        vietmap_settings = load_vietmap_settings()
+        resolved_routing_provider = (
+            VietMapProvider(vietmap_settings) if vietmap_settings is not None else MockProvider()
+        )
     active_transport_service = TransportService(
         repo=active_repo,
-        routing_provider=routing_provider,
+        routing_provider=resolved_routing_provider,
+        clock=clock,
     )
     transport_router = build_transport_router(get_current_identity, active_transport_service)
     application.include_router(auth_router, prefix="/api/v1", tags=["auth"])

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Literal, Protocol
 
+from app.errors import ApiHttpError
 from app.transport.schemas import (
     TransportPlaceDetail,
     TransportPlaceSuggestion,
@@ -92,6 +93,7 @@ class MockProvider:
             if not needle
             or needle in place.name.lower()
             or needle in place.address.lower()
+            or needle in place.ref_id.lower()
         ]
         return [
             TransportPlaceSuggestion(
@@ -107,7 +109,11 @@ class MockProvider:
     async def place_detail(self, ref_id: str) -> TransportPlaceDetail:
         if ref_id in _MOCK_PLACES_BY_ID:
             return _MOCK_PLACES_BY_ID[ref_id]
-        return _MOCK_PLACES[0]
+        raise ApiHttpError(
+            404,
+            "TRANSPORT_PLACE_NOT_FOUND",
+            "Không tìm thấy thông tin địa điểm.",
+        )
 
     async def route_motorcycle(
         self,
