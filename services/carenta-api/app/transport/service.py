@@ -18,6 +18,7 @@ from app.transport.schemas import (
     TransportRecommendRequest,
     TransportRecommendResponse,
 )
+from app.transport.transit import find_transit_options
 from app.transport.walking import estimate_walking_option
 
 PRICING_DISCLAIMER = (
@@ -200,6 +201,14 @@ class TransportService:
             payload.destination,
             is_raining=payload.is_raining,
         )
+        transit_options, transit_notice = find_transit_options(
+            payload.origin,
+            payload.destination,
+            departure_time=effective_departure,
+            is_student=payload.is_student,
+            has_bus_monthly_pass=payload.has_bus_monthly_pass,
+            has_metro_monthly_pass=payload.has_metro_monthly_pass,
+        )
         ridehail_options = estimate_ridehail_options(
             metric,
             departure_time=effective_departure,
@@ -208,6 +217,7 @@ class TransportService:
         options: list[TransportOption] = []
         if walking_option is not None:
             options.append(walking_option)
+        options.extend(transit_options)
         options.extend(ridehail_options)
 
         _apply_budget_and_badges(
@@ -232,4 +242,5 @@ class TransportService:
             recommendation=recommendation,
             pricing_disclaimer=PRICING_DISCLAIMER,
             provider_mode=self._routing_provider.provider_mode,
+            transit_notice=transit_notice,
         )

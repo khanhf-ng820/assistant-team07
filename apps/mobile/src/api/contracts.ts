@@ -961,6 +961,7 @@ export interface TransportRecommendResponse {
   recommendation: TransportAiRecommendation;
   pricing_disclaimer: string;
   provider_mode: TransportProviderMode;
+  transit_notice?: string | null;
 }
 
 const VALID_LEG_MODES: readonly TransitLegMode[] = ['walk', 'bus', 'metro'];
@@ -1097,6 +1098,7 @@ export function parseTransportRecommendResponse(body: unknown): TransportRecomme
     recommendation: parseTransportAiRecommendation(obj.recommendation),
     pricing_disclaimer: asString(obj, 'pricing_disclaimer', 'TransportRecommendResponse'),
     provider_mode: providerMode,
+    transit_notice: asNullableString(obj, 'transit_notice', 'TransportRecommendResponse') ?? null,
   };
 }
 

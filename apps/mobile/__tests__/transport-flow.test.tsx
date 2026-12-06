@@ -373,4 +373,88 @@ describe('Transport Recommendation flow (#128)', () => {
     expect(screen.getByText(/Tiết kiệm 3\.000 ₫/)).toBeVisible();
     expect(screen.getByTestId('transport-pricing-disclaimer')).toBeVisible();
   });
+
+  it('submits commuter pass toggles and expands/collapses Transit Legs timeline and transit notice', async () => {
+    const transitResponse: TransportRecommendResponse = {
+      ...MOCK_RESPONSE,
+      transit_notice: 'Ngoài giờ hoạt động của một số tuyến xe buýt.',
+      options: [
+        {
+          id: 'bus_01_metro_m1',
+          mode: 'metro',
+          provider: 'Buýt 01 + Metro M1',
+          title: 'Xe buýt 01 + Metro Tuyến 1',
+          distance_meters: 8200,
+          duration_minutes: 28,
+          fare: { min_vnd: 9000, max_vnd: 9000, is_exact: true, currency: 'VND' },
+          budget_fit: 'within_budget',
+          budget_impact_percent: 2,
+          savings_vs_fastest_vnd: 19000,
+          badges: ['cheapest', 'recommended'],
+          warnings: [],
+          legs: [
+            {
+              mode: 'walk',
+              instruction: 'Đi bộ 150 m đến trạm ĐH KHTN CS1',
+              distance_meters: 150,
+              duration_minutes: 2,
+              route_code: null,
+              from_stop: 'ĐH KHTN CS1',
+              to_stop: 'Trạm ĐH KHTN CS1',
+            },
+            {
+              mode: 'bus',
+              instruction: 'Đi xe buýt 01 đến Bến Thành',
+              distance_meters: 2500,
+              duration_minutes: 10,
+              route_code: '01',
+              from_stop: 'Trạm ĐH KHTN CS1',
+              to_stop: 'Bến Thành',
+            },
+            {
+              mode: 'metro',
+              instruction: 'Đi Metro M1 đến Ga Thảo Điền (5 trạm)',
+              distance_meters: 5550,
+              duration_minutes: 16,
+              route_code: 'M1',
+              from_stop: 'Ga Metro Bến Thành',
+              to_stop: 'Ga Thảo Điền',
+            },
+          ],
+        },
+      ],
+    };
+    const recommendTransport = jest.fn(async () => transitResponse);
+    jest
+      .spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime')
+      .mockReturnValue(makeMockRuntime(recommendTransport));
+
+    await renderRouter(routes, { initialUrl: '/transport' });
+
+    await fireEvent(screen.getByTestId('transport-student-toggle'), 'valueChange', false);
+    await fireEvent(screen.getByTestId('transport-bus-pass-toggle'), 'valueChange', true);
+    await fireEvent(screen.getByTestId('transport-metro-pass-toggle'), 'valueChange', true);
+    await fireEvent.press(screen.getByTestId('transport-submit-button'));
+
+    await waitFor(() => {
+      expect(recommendTransport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          is_student: false,
+          has_bus_monthly_pass: true,
+          has_metro_monthly_pass: true,
+        })
+      );
+    });
+
+    expect(await screen.findByTestId('transport-transit-notice')).toBeVisible();
+    expect(screen.queryByTestId('transport-legs-timeline-bus_01_metro_m1')).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('transport-legs-toggle-bus_01_metro_m1'));
+    expect(await screen.findByTestId('transport-legs-timeline-bus_01_metro_m1')).toBeVisible();
+    expect(screen.getByText('Đi xe buýt 01 đến Bến Thành')).toBeVisible();
+    expect(screen.getByText('Đi Metro M1 đến Ga Thảo Điền (5 trạm)')).toBeVisible();
+
+    await fireEvent.press(screen.getByTestId('transport-legs-toggle-bus_01_metro_m1'));
+    expect(screen.queryByTestId('transport-legs-timeline-bus_01_metro_m1')).toBeNull();
+  });
 });

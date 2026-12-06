@@ -274,6 +274,9 @@ export default function TransportInputScreen() {
     lngText: String(defaultDestination.point.lng),
   });
 
+  const [isStudent, setIsStudent] = useState(true);
+  const [hasBusMonthlyPass, setHasBusMonthlyPass] = useState(false);
+  const [hasMetroMonthlyPass, setHasMetroMonthlyPass] = useState(false);
   const [isRaining, setIsRaining] = useState(false);
   const [isUrgent, setIsUrgent] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -299,7 +302,9 @@ export default function TransportInputScreen() {
       await requestRecommendation({
         origin,
         destination,
-        is_student: true,
+        is_student: isStudent,
+        has_bus_monthly_pass: hasBusMonthlyPass,
+        has_metro_monthly_pass: hasMetroMonthlyPass,
         is_raining: isRaining,
         is_urgent: isUrgent,
       });
@@ -349,6 +354,49 @@ export default function TransportInputScreen() {
           onChangePointState={setDestState}
           onClearValidationError={() => setValidationError(null)}
         />
+
+        <View style={styles.card}>
+          <Text style={styles.sectionLabel}>Tùy chọn sinh viên &amp; vé tháng</Text>
+          <View style={styles.toggleRow}>
+            <View style={styles.toggleTextGroup}>
+              <Text style={styles.toggleTitle}>Vé sinh viên (HSSV)</Text>
+              <Text style={styles.toggleSubtitle}>Áp dụng giá vé 3.000 ₫ tuyến trợ giá</Text>
+            </View>
+            <Switch
+              value={isStudent}
+              onValueChange={setIsStudent}
+              trackColor={{ false: colors.borderStrong, true: colors.primary }}
+              thumbColor={colors.surface}
+              testID="transport-student-toggle"
+            />
+          </View>
+          <View style={styles.toggleRow}>
+            <View style={styles.toggleTextGroup}>
+              <Text style={styles.toggleTitle}>Vé tháng xe buýt</Text>
+              <Text style={styles.toggleSubtitle}>0 ₫ cho tuyến xe buýt trợ giá</Text>
+            </View>
+            <Switch
+              value={hasBusMonthlyPass}
+              onValueChange={setHasBusMonthlyPass}
+              trackColor={{ false: colors.borderStrong, true: colors.primary }}
+              thumbColor={colors.surface}
+              testID="transport-bus-pass-toggle"
+            />
+          </View>
+          <View style={styles.toggleRow}>
+            <View style={styles.toggleTextGroup}>
+              <Text style={styles.toggleTitle}>Vé tháng Metro Tuyến 1</Text>
+              <Text style={styles.toggleSubtitle}>0 ₫ cho lượt đi Metro M1</Text>
+            </View>
+            <Switch
+              value={hasMetroMonthlyPass}
+              onValueChange={setHasMetroMonthlyPass}
+              trackColor={{ false: colors.borderStrong, true: colors.primary }}
+              thumbColor={colors.surface}
+              testID="transport-metro-pass-toggle"
+            />
+          </View>
+        </View>
 
         <View style={[styles.card, styles.toggleRow]}>
           <View style={styles.toggleTextGroup}>

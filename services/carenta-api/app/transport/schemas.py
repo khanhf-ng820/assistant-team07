@@ -112,3 +112,4 @@ class TransportRecommendResponse(BaseModel):
     recommendation: TransportAiRecommendation
     pricing_disclaimer: str
     provider_mode: Literal["mock", "vietmap"]
+    transit_notice: str | None = None

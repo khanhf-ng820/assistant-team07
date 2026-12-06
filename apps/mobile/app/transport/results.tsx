@@ -1,8 +1,8 @@
 import { useRouter } from 'expo-router';
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import type { FareEstimate, TransportOption } from '../../src/api/contracts';
+import type { FareEstimate, TransitLeg, TransportOption } from '../../src/api/contracts';
 import { useTransport } from '../../src/context/TransportContext';
 import { formatVnd } from '../../src/format';
 import { colors, radius, shadows, spacing, typography } from '../../src/theme';
@@ -20,9 +20,20 @@ function badgeLabel(badge: TransportOption['badges'][number]): string {
   return 'Gợi ý';
 }
 
+function legModeLabel(mode: TransitLeg['mode']): string {
+  if (mode === 'bus') return 'Xe buýt';
+  if (mode === 'metro') return 'Metro';
+  return 'Đi bộ';
+}
+
 export default function TransportResultsScreen() {
   const router = useRouter();
   const { recommendation } = useTransport();
+  const [expandedOptionIds, setExpandedOptionIds] = useState<Record<string, boolean>>({});
+
+  const toggleLegs = (optionId: string) => {
+    setExpandedOptionIds((prev) => ({ ...prev, [optionId]: !prev[optionId] }));
+  };
 
   if (!recommendation) {
     return (
@@ -93,6 +104,12 @@ export default function TransportResultsScreen() {
           </Text>
         </View>
 
+        {recommendation.transit_notice ? (
+          <View style={styles.noticeBox} testID="transport-transit-notice">
+            <Text style={styles.noticeText}>{recommendation.transit_notice}</Text>
+          </View>
+        ) : null}
+
         {recommendation.options.length === 0 ? (
           <View style={styles.optionCard}>
             <Text style={styles.optionTitle}>Không có lựa chọn đi bộ (≥ 2 km)</Text>
@@ -154,6 +171,44 @@ export default function TransportResultsScreen() {
                     <Text style={styles.warningText}>{warning}</Text>
                   </View>
                 ))}
+
+                {opt.legs.length > 0 ? (
+                  <View style={styles.legsSection}>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => toggleLegs(opt.id)}
+                      style={styles.legsToggleButton}
+                      testID={`transport-legs-toggle-${opt.id}`}
+                    >
+                      <Text style={styles.legsToggleText}>
+                        {expandedOptionIds[opt.id]
+                          ? `Ẩn chi tiết chặng (${opt.legs.length})`
+                          : `Xem chi tiết chặng (${opt.legs.length})`}
+                      </Text>
+                    </Pressable>
+                    {expandedOptionIds[opt.id] ? (
+                      <View
+                        style={styles.legsTimeline}
+                        testID={`transport-legs-timeline-${opt.id}`}
+                      >
+                        {opt.legs.map((leg, idx) => (
+                          <View key={idx} style={styles.legRow}>
+                            <Text style={styles.legBadge}>
+                              {legModeLabel(leg.mode)}
+                              {leg.route_code ? ` ${leg.route_code}` : ''}
+                            </Text>
+                            <View style={styles.legContent}>
+                              <Text style={styles.legInstruction}>{leg.instruction}</Text>
+                              <Text style={styles.legMeta}>
+                                {leg.distance_meters} m · {leg.duration_minutes} phút
+                              </Text>
+                            </View>
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
+                  </View>
+                ) : null}
               </View>
             );
           })
@@ -266,5 +321,33 @@ const styles = StyleSheet.create({
     padding: spacing.sm,
   },
   warningText: { ...typography.caption, color: colors.warningText },
+  noticeBox: {
+    backgroundColor: colors.warningLight,
+    borderColor: colors.warningBorder,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    padding: spacing.md,
+  },
+  noticeText: { ...typography.caption, color: colors.warningText },
+  legsSection: { gap: spacing.sm },
+  legsToggleButton: {
+    alignSelf: 'flex-start',
+    paddingVertical: spacing.xs,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surfaceAlt,
+  },
+  legsToggleText: { ...typography.captionBold, color: colors.primary },
+  legsTimeline: {
+    borderLeftWidth: 2,
+    borderLeftColor: colors.primaryLight,
+    paddingLeft: spacing.md,
+    gap: spacing.sm,
+  },
+  legRow: { gap: 2 },
+  legBadge: { ...typography.captionBold, color: colors.primaryDark },
+  legContent: { gap: 2 },
+  legInstruction: { ...typography.caption, color: colors.text },
+  legMeta: { ...typography.caption, color: colors.textSecondary },
   disclaimer: { ...typography.caption, color: colors.textSecondary, textAlign: 'center' },
 });
