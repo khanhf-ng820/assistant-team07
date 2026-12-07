@@ -137,12 +137,13 @@ class BatchItemError {
   ) {}
 }
 
-function isDefinitiveRejection(error: unknown): boolean {
+function isDefinitiveRejection(error: unknown, isReplay = false): boolean {
   if (!isApiError(error)) return false;
+  if (!isReplay && (error.status === 401 || error.status === 403)) {
+    return true;
+  }
   if (
     error.status === 400 ||
-    error.status === 401 ||
-    error.status === 403 ||
     error.status === 404 ||
     error.status === 422
   ) {
@@ -719,7 +720,7 @@ function VoiceCaptureModalBody({
             try {
               created = await auth.apiClient.createTransaction(payload);
             } catch (itemError) {
-              if (isDefinitiveRejection(itemError)) {
+              if (isDefinitiveRejection(itemError, Boolean(existingAttempt))) {
                 pendingMultiAttemptsRef.current.delete(origIdx);
                 if (isMountedRef.current) {
                   setLockedMultiIndices((prev) => prev.filter((id) => id !== origIdx));

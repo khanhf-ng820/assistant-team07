@@ -708,9 +708,19 @@ def _normalize_single_item(
     timestamp_primary = item_text if not check_multi_in_text else recognized_text
     timestamp = _resolve_timestamp(data.get("timestamp"), timestamp_primary, occurred_on)
     if timestamp is None and not check_multi_in_text:
-        timestamp_fallback = recognized_text if is_single_purchase else clause_text
-        if timestamp_fallback and timestamp_fallback != timestamp_primary:
-            timestamp = _resolve_timestamp(None, timestamp_fallback, occurred_on)
+        if clause_text and clause_text != timestamp_primary:
+            timestamp = _resolve_timestamp(None, clause_text, occurred_on)
+        if (
+            timestamp is None
+            and is_single_purchase
+            and recognized_text
+            and recognized_text != timestamp_primary
+            and recognized_text != clause_text
+            and not _NEGATION_RE.search(recognized_text)
+            and len(_find_amount_mentions(recognized_text)) <= 1
+            and len(_CLOCK_TIME_RE.findall(recognized_text)) == 1
+        ):
+            timestamp = _resolve_timestamp(None, recognized_text, occurred_on)
     if occurred_on is None and timestamp is not None:
         occurred_on = timestamp.date()
 

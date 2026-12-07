@@ -850,3 +850,48 @@ def test_normalize_voice_draft_legacy_recovery_multi_day_negation_and_clock_time
     assert len(timed_single.items) == 1
     assert timed_single.items[0].timestamp is not None
     assert timed_single.items[0].timestamp.hour == 8
+
+
+def test_normalize_voice_draft_does_not_leak_clock_from_unrelated_clause():
+    now_utc = dt.datetime(2026, 11, 20, 4, 0, tzinfo=dt.timezone.utc)
+
+    # Negated clause carries a clock time; remaining single item must NOT inherit it
+    negated_clock = normalize_voice_draft(
+        {
+            "recognized_text": "Không mua cà phê lúc 9 giờ sáng nay, ăn phở 45k",
+            "items": [
+                {"amount": 45_000, "category": "food", "description": "Ăn phở"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert len(negated_clock.items) == 1
+    assert negated_clock.items[0].timestamp is None
+
+    # Transcript with multiple amounts is ambiguous; clock from another clause must NOT attach
+    multi_amount_clock = normalize_voice_draft(
+        {
+            "recognized_text": "Trà sữa 30k lúc 9 giờ sáng, ăn phở 45k",
+            "items": [
+                {"amount": 45_000, "category": "food", "description": "Ăn phở"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert len(multi_amount_clock.items) == 1
+    assert multi_amount_clock.items[0].timestamp is None
+
+    # Genuine single-purchase clip split across filler words still recovers its spoken clock time
+    genuine_single = normalize_voice_draft(
+        {
+            "recognized_text": "Uống cà phê với bạn lúc 8h30 sáng 25k",
+            "items": [
+                {"amount": 25_000, "category": "food", "description": "Cà phê"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert len(genuine_single.items) == 1
+    assert genuine_single.items[0].timestamp is not None
+    assert genuine_single.items[0].timestamp.hour == 8
+    assert genuine_single.items[0].timestamp.minute == 30

@@ -209,21 +209,27 @@ export function LedgerProvider({
     }
 
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let scheduledRetries = 0;
+    const initialSeq = ledgerMutationSeqRef.current;
 
-    const hydrateFromApi = async () => {
+    const hydrateFromApi = async (): Promise<void> => {
+      let completed = false;
       try {
         for (let attempt = 0; attempt < 3; attempt += 1) {
           const startSeq = ledgerMutationSeqRef.current;
+          const allowOfflineFallback =
+            attempt === 0 && scheduledRetries === 0 && startSeq === initialSeq;
           const [summaryResult, goalResult, txListResult] = await Promise.all([
-            auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: true }),
+            auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback }),
             typeof auth.apiClient.getActiveGoal === 'function'
               ? auth.apiClient
-                  .getActiveGoal(undefined, { allowOfflineFallback: true })
+                  .getActiveGoal(undefined, { allowOfflineFallback })
                   .catch(() => null)
               : Promise.resolve(null),
             typeof auth.apiClient.listTransactions === 'function'
               ? auth.apiClient
-                  .listTransactions(undefined, { allowOfflineFallback: true })
+                  .listTransactions(undefined, { allowOfflineFallback })
                   .catch(() => null)
               : Promise.resolve(null),
           ]);
@@ -233,6 +239,16 @@ export function LedgerProvider({
           }
 
           if (ledgerMutationSeqRef.current !== startSeq) {
+            continue;
+          }
+
+          const summaryRev = summaryResult.ledgerRevision;
+          const txRev = txListResult?.ledgerRevision;
+          if (
+            summaryRev !== undefined &&
+            txRev !== undefined &&
+            summaryRev !== txRev
+          ) {
             continue;
           }
 
@@ -261,6 +277,7 @@ export function LedgerProvider({
             (mappedTransactions !== null && mappedTransactions.length > 0);
 
           if (!hasServerState) {
+            completed = true;
             return;
           }
 
@@ -306,7 +323,17 @@ export function LedgerProvider({
               };
             });
           }
+          completed = true;
           break;
+        }
+        if (!cancelled && !completed && scheduledRetries < 5) {
+          scheduledRetries += 1;
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            if (!cancelled) {
+              void hydrateFromApi();
+            }
+          }, 250);
         }
       } catch {
         // Keep current state when server hydration is temporarily unavailable
@@ -317,6 +344,10 @@ export function LedgerProvider({
 
     return () => {
       cancelled = true;
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
     };
   }, [auth, isApiSessionReady, reconcileBalance]);
 
@@ -581,7 +612,10 @@ export function LedgerProvider({
             '00:00';
 
           if (createdTx?.id) {
-            addConfirmedExpense(createdTx);
+            addConfirmedExpense(
+              createdTx,
+              targetDraft.time ? { time: targetDraft.time } : undefined
+            );
           } else {
             addTransaction({
               amount: validatedAmount,
@@ -662,12 +696,15 @@ export function LedgerProvider({
         isApiSessionReady &&
         typeof auth.apiClient.getBudgetSummary === 'function'
       ) {
+        const refreshSeq = ledgerMutationSeqRef.current;
         try {
           const summaryResult = await auth.apiClient.getBudgetSummary(undefined, {
             allowOfflineFallback: false,
           });
-          setDailyBudgetLimit(Math.max(0, summaryResult.data.daily_budget));
-          reconcileBalance(summaryResult.data.cash);
+          if (ledgerMutationSeqRef.current === refreshSeq) {
+            setDailyBudgetLimit(Math.max(0, summaryResult.data.daily_budget));
+            reconcileBalance(summaryResult.data.cash);
+          }
         } catch {
           // Preserve successful deletion if post-delete budget refresh fails
         }

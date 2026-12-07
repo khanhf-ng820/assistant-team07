@@ -306,7 +306,7 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
         } satisfies BudgetSummaryResponse,
         fromCache: false as const,
       })
-      .mockResolvedValue({
+      .mockResolvedValueOnce({
         data: {
           cash: 500000,
           total_income: 0,
@@ -321,6 +321,29 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
           daily_budget: 25000,
           spent_today: 0,
           remaining_today: 25000,
+          is_overspent_today: false,
+          overspent_amount_today: 0,
+          subsequent_daily_budget: 0,
+          is_period_exhausted: false,
+          engine: 'deterministic_zero_llm_math',
+        } satisfies BudgetSummaryResponse,
+        fromCache: false as const,
+      })
+      .mockResolvedValue({
+        data: {
+          cash: 545000,
+          total_income: 0,
+          total_expense: 0,
+          unpaid_commitments: 0,
+          savings_allocated: 0,
+          savings_reserved: 0,
+          protected: 0,
+          safe_to_spend: 545000,
+          funding_shortfall: 0,
+          days_remaining: 25,
+          daily_budget: 30000,
+          spent_today: 0,
+          remaining_today: 30000,
           is_overspent_today: false,
           overspent_amount_today: 0,
           subsequent_daily_budget: 0,
@@ -410,6 +433,7 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
     await waitFor(() => {
       expect(listTransactions).toHaveBeenCalledTimes(2);
       expect(screen.getByTestId('race-count')).toHaveTextContent('1');
+      expect(screen.getByTestId('race-limit')).toHaveTextContent('25000');
     });
 
     // 404 on DELETE is treated as already absent and refreshes dailyBudgetLimit
@@ -420,7 +444,312 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
     expect(delResult).toEqual({ ok: true });
     await waitFor(() => {
       expect(screen.getByTestId('race-count')).toHaveTextContent('0');
-      expect(screen.getByTestId('race-limit')).toHaveTextContent('25000');
+      expect(screen.getByTestId('race-limit')).toHaveTextContent('30000');
     });
+  });
+
+  it('retries hydration on revision mismatch, schedules a delayed retry after 3 concurrent mutations, and skips stale delete summary refresh', async () => {
+    const summaryTemplate = (dailyBudget: number, cash = 500000): BudgetSummaryResponse => ({
+      cash,
+      total_income: 0,
+      total_expense: 0,
+      unpaid_commitments: 0,
+      savings_allocated: 0,
+      savings_reserved: 0,
+      protected: 0,
+      safe_to_spend: cash,
+      funding_shortfall: 0,
+      days_remaining: 20,
+      daily_budget: dailyBudget,
+      spent_today: 0,
+      remaining_today: dailyBudget,
+      is_overspent_today: false,
+      overspent_amount_today: 0,
+      subsequent_daily_budget: 0,
+      is_period_exhausted: false,
+      engine: 'deterministic_zero_llm_math',
+    });
+
+    let hydrateCalls = 0;
+    const getBudgetSummary = jest.fn(
+      async (): Promise<{
+        data: BudgetSummaryResponse;
+        fromCache: false;
+        ledgerRevision?: number;
+      }> => {
+        hydrateCalls += 1;
+        if (hydrateCalls === 1) {
+          return { data: summaryTemplate(22000), fromCache: false as const, ledgerRevision: 1 };
+        }
+        if (hydrateCalls <= 4) {
+          // Return mismatched/concurrent states for the first 3 immediate attempts or delayed retry
+          return { data: summaryTemplate(24000), fromCache: false as const, ledgerRevision: 2 };
+        }
+        return { data: summaryTemplate(19000, 410000), fromCache: false as const, ledgerRevision: 2 };
+      }
+    );
+
+    let listCalls = 0;
+    const listTransactions = jest.fn(async (_q?: unknown, _o?: unknown) => {
+      listCalls += 1;
+      if (listCalls === 1) {
+        // Attempt 1 mismatches summary revision (2 vs 1) -> must retry with allowOfflineFallback: false
+        return {
+          data: { items: [], total: 0, total_income: 0, total_expense: 0 },
+          fromCache: false as const,
+          ledgerRevision: 2,
+        };
+      }
+      return {
+        data: {
+          items: [
+            {
+              id: 'tx-rev-2',
+              amount: 25000,
+              kind: 'expense' as const,
+              category: 'food',
+              date: '2026-12-06',
+              note: 'Bánh mì',
+              idempotency_key: 'tx-rev-2',
+              created_at: '2026-12-06T02:00:00Z',
+            },
+          ],
+          total: 1,
+          total_income: 0,
+          total_expense: 25000,
+        },
+        fromCache: false as const,
+        ledgerRevision: 2,
+      };
+    });
+
+    const apiClient = {
+      getBudgetSummary,
+      getActiveGoal: jest.fn(async () => {
+        throw new Error('none');
+      }),
+      listTransactions,
+      deleteTransaction: jest.fn(async () => undefined),
+    } as unknown as CarentaApiClient;
+
+    const snapshot = {
+      status: 'local_dev' as const,
+      isApiConfigured: true,
+      authMode: { kind: 'local_dev' as const },
+      student: null,
+      error: null,
+      canRetryRestore: false,
+      apiBaseUrl: 'http://localhost:8000',
+    };
+    const runtime: CarentaRuntime = {
+      getSnapshot: () => snapshot,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient,
+    };
+
+    let ledgerRef!: ReturnType<typeof useLedger>;
+    function Probe() {
+      const ctx = useLedger();
+      ledgerRef = ctx;
+      return (
+        <>
+          <Text testID="sync-count">{String(ctx.transactions.length)}</Text>
+          <Text testID="sync-limit">{String(ctx.dailyBudgetLimit)}</Text>
+        </>
+      );
+    }
+
+    await render(
+      <AuthProvider runtime={runtime}>
+        <LedgerProvider>
+          <Probe />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getBudgetSummary).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('sync-limit')).toHaveTextContent('24000');
+    });
+    // Attempt 2 after revision mismatch disables offline fallback
+    expect((listTransactions.mock.calls[1] as unknown[])[1]).toEqual({
+      allowOfflineFallback: false,
+    });
+
+    // Trigger post-delete summary refresh that collides with a later local mutation
+    let resolveDeleteRefresh!: (val: {
+      data: BudgetSummaryResponse;
+      fromCache: false;
+      ledgerRevision?: number;
+    }) => void;
+    getBudgetSummary.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveDeleteRefresh = resolve;
+        })
+    );
+
+    let delPromise!: ReturnType<typeof ledgerRef.deleteTransaction>;
+    await act(async () => {
+      delPromise = ledgerRef.deleteTransaction('tx-rev-2');
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(resolveDeleteRefresh).toBeDefined());
+    await act(async () => {
+      ledgerRef.addTransaction({
+        amount: 90000,
+        categoryId: 'food',
+        note: 'Sau delete',
+        date: '2026-12-06',
+        time: '12:00',
+      });
+      resolveDeleteRefresh({
+        data: summaryTemplate(11111, 111111),
+        fromCache: false as const,
+        ledgerRevision: 3,
+      });
+      await delPromise;
+    });
+
+    // Stale delete refresh MUST NOT overwrite dailyBudgetLimit (still 24000, not 11111)
+    expect(screen.getByTestId('sync-limit')).toHaveTextContent('24000');
+  });
+
+  it('schedules a 250ms retry when 3 immediate hydration attempts are interrupted by local mutations', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] });
+    try {
+      let resolveSummary!: (val: {
+        data: BudgetSummaryResponse;
+        fromCache: false;
+        ledgerRevision: number;
+      }) => void;
+      const getBudgetSummary = jest.fn(
+        () =>
+          new Promise<{
+            data: BudgetSummaryResponse;
+            fromCache: false;
+            ledgerRevision: number;
+          }>((resolve) => {
+            resolveSummary = resolve;
+          })
+      );
+      const listTransactions = jest.fn(async () => ({
+        data: { items: [], total: 0, total_income: 0, total_expense: 0 },
+        fromCache: false as const,
+        ledgerRevision: 1,
+      }));
+      const apiClient = {
+        getBudgetSummary,
+        getActiveGoal: jest.fn(async () => {
+          throw new Error('none');
+        }),
+        listTransactions,
+      } as unknown as CarentaApiClient;
+      const snapshot = {
+        status: 'local_dev' as const,
+        isApiConfigured: true,
+        authMode: { kind: 'local_dev' as const },
+        student: null,
+        error: null,
+        canRetryRestore: false,
+        apiBaseUrl: 'http://localhost:8000',
+      };
+      const runtime: CarentaRuntime = {
+        getSnapshot: () => snapshot,
+        subscribe: () => () => {},
+        restore: async () => {},
+        signIn: async () => {},
+        signOut: async () => {},
+        apiClient,
+      };
+
+      let ledgerRef!: ReturnType<typeof useLedger>;
+      function Probe() {
+        const ctx = useLedger();
+        ledgerRef = ctx;
+        return <Text testID="delayed-limit">{String(ctx.dailyBudgetLimit)}</Text>;
+      }
+
+      const summaryPayload = (dailyBudget: number): BudgetSummaryResponse => ({
+        cash: 300000,
+        total_income: 0,
+        total_expense: 0,
+        unpaid_commitments: 0,
+        savings_allocated: 0,
+        savings_reserved: 0,
+        protected: 0,
+        safe_to_spend: 300000,
+        funding_shortfall: 0,
+        days_remaining: 10,
+        daily_budget: dailyBudget,
+        spent_today: 0,
+        remaining_today: dailyBudget,
+        is_overspent_today: false,
+        overspent_amount_today: 0,
+        subsequent_daily_budget: 0,
+        is_period_exhausted: false,
+        engine: 'deterministic_zero_llm_math',
+      });
+
+      await render(
+        <AuthProvider runtime={runtime}>
+          <LedgerProvider>
+            <Probe />
+          </LedgerProvider>
+        </AuthProvider>
+      );
+
+      await act(async () => {
+        jest.advanceTimersByTime(0);
+        await Promise.resolve();
+      });
+
+      // Interrupt all 3 immediate attempts via local mutations
+      for (let i = 0; i < 3; i += 1) {
+        await act(async () => {
+          await Promise.resolve();
+        });
+        await act(async () => {
+          ledgerRef.addTransaction({
+            amount: 1000 * (i + 1),
+            categoryId: 'food',
+            note: `Local ${i}`,
+            date: '2026-12-06',
+            time: '09:00',
+          });
+          resolveSummary({
+            data: summaryPayload(15000),
+            fromCache: false as const,
+            ledgerRevision: 1,
+          });
+          await Promise.resolve();
+        });
+      }
+
+      expect(getBudgetSummary).toHaveBeenCalledTimes(3);
+
+      // Advancing 250ms triggers the scheduled hydration retry once mutations settle
+      await act(async () => {
+        jest.advanceTimersByTime(250);
+        await Promise.resolve();
+      });
+      expect(getBudgetSummary).toHaveBeenCalledTimes(4);
+
+      await act(async () => {
+        resolveSummary({
+          data: summaryPayload(33000),
+          fromCache: false as const,
+          ledgerRevision: 1,
+        });
+        await Promise.resolve();
+      });
+      expect(screen.getByTestId('delayed-limit')).toHaveTextContent('33000');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

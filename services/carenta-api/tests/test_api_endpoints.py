@@ -443,3 +443,84 @@ def test_delete_transaction_endpoint_notifies_orchestrator_only_on_success():
     del_res = client.delete(f"/api/v1/transactions/{tx_id}")
     assert del_res.status_code == 204
     assert spy.mutated == ["del-orch-user"]
+
+
+def test_deleted_transaction_idempotency_tombstone_and_revision_headers():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.auth import AuthIdentity
+    from app.main import create_router
+    from app.repository import InMemoryRepository
+
+    class _SpyOrchestrator:
+        def __init__(self) -> None:
+            self.recorded: list[str] = []
+            self.mutated: list[str] = []
+
+        def on_transaction_recorded(self, _user_id: str, tx) -> None:
+            self.recorded.append(tx.id)
+
+        def on_ledger_mutated(self, user_id: str) -> None:
+            self.mutated.append(user_id)
+
+    spy = _SpyOrchestrator()
+    repo = InMemoryRepository()
+    router = create_router(
+        get_current_identity=lambda: AuthIdentity(
+            user_id="tombstone-user",
+            email="tombstone@hcmus.edu.vn",
+            role="authenticated",
+            auth_mode="local_dev",
+        ),
+        repo=repo,
+        orchestrator=spy,  # type: ignore[arg-type]
+    )
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    client = TestClient(app)
+
+    initial_list = client.get("/api/v1/transactions")
+    initial_summary = client.get("/api/v1/budget/summary")
+    assert initial_list.status_code == 200
+    assert initial_summary.status_code == 200
+    assert initial_list.headers["X-Ledger-Revision"] == "0"
+    assert initial_summary.headers["X-Ledger-Revision"] == "0"
+
+    payload = {
+        "amount": 32000,
+        "kind": "expense",
+        "category": "food",
+        "date": "2026-11-26",
+        "note": "Phở bò",
+        "idempotency_key": "tombstone-key-1",
+    }
+    created_res = client.post("/api/v1/transactions", json=payload)
+    assert created_res.status_code == 201
+    tx_id = created_res.json()["id"]
+    assert spy.recorded == [tx_id]
+
+    assert client.get("/api/v1/transactions").headers["X-Ledger-Revision"] == "1"
+    assert client.get("/api/v1/budget/summary").headers["X-Ledger-Revision"] == "1"
+
+    del_res = client.delete(f"/api/v1/transactions/{tx_id}")
+    assert del_res.status_code == 204
+    assert spy.mutated == ["tombstone-user"]
+
+    after_delete_list = client.get("/api/v1/transactions")
+    assert after_delete_list.headers["X-Ledger-Revision"] == "2"
+    assert after_delete_list.json()["total"] == 0
+
+    # Retrying create with same idempotency_key & payload replays the deleted result without reinserting
+    replay_res = client.post("/api/v1/transactions", json=payload)
+    assert replay_res.status_code == 201
+    assert replay_res.json()["id"] == tx_id
+    assert client.get("/api/v1/transactions").json()["total"] == 0
+    assert spy.recorded == [tx_id]
+
+    # Retrying with same idempotency_key but mismatched payload returns 409 Conflict
+    conflict_res = client.post(
+        "/api/v1/transactions",
+        json={**payload, "amount": 99000},
+    )
+    assert conflict_res.status_code == 409

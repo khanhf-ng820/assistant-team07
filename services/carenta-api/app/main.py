@@ -183,12 +183,16 @@ def create_router(
 
     @router.get("/transactions", response_model=TransactionListResponse)
     def list_transactions(
+        response: Response,
         start_date: Optional[dt.date] = Query(None, description="Filter transactions on or after this date"),
         end_date: Optional[dt.date] = Query(None, description="Filter transactions on or before this date"),
         kind: Optional[Literal["income", "expense"]] = Query(None, description="Filter by transaction type"),
         identity: AuthIdentity = Depends(get_current_identity),
     ) -> TransactionListResponse:
-        items = repo.list_transactions(identity.user_id, start_date=start_date, end_date=end_date, kind=kind)
+        items, revision = repo.list_transactions_with_revision(
+            identity.user_id, start_date=start_date, end_date=end_date, kind=kind
+        )
+        response.headers["X-Ledger-Revision"] = str(revision)
         total_income = sum(t.amount for t in items if t.kind == "income")
         total_expense = sum(t.amount for t in items if t.kind == "expense")
         return TransactionListResponse(
@@ -210,7 +214,8 @@ def create_router(
         except FinancialInputError as exc:
             # #56: future dates, ledger overflow, and MU01 large-amount confirmation.
             raise ApiHttpError(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.code, exc.message) from exc
-        active_orchestrator.on_transaction_recorded(identity.user_id, created)
+        if repo.get_transaction(identity.user_id, created.id) is not None:
+            active_orchestrator.on_transaction_recorded(identity.user_id, created)
         return created
 
     @router.get("/transactions/{transaction_id}", response_model=TransactionResponse)
@@ -266,11 +271,16 @@ def create_router(
 
     @router.get("/budget/summary", response_model=BudgetSummaryResponse)
     def get_budget_summary(
+        response: Response,
         today: Optional[dt.date] = Query(None, description="Calculation reference date (defaults to today)"),
         days_remaining: Optional[int] = Query(None, gt=0, description="Override remaining days in planning period"),
         identity: AuthIdentity = Depends(get_current_identity),
     ) -> BudgetSummaryResponse:
-        return repo.get_budget_summary(identity.user_id, today=today, days_remaining=days_remaining)
+        summary, revision = repo.get_budget_summary_with_revision(
+            identity.user_id, today=today, days_remaining=days_remaining
+        )
+        response.headers["X-Ledger-Revision"] = str(revision)
+        return summary
 
     @router.get("/reports", response_model=SpendingReportResponse)
     async def get_spending_report(
@@ -278,8 +288,7 @@ def create_router(
         today: Optional[dt.date] = Query(None, description="Reference date (defaults to UTC+7 today)"),
         identity: AuthIdentity = Depends(get_current_identity),
     ) -> SpendingReportResponse:
-        revision = repo.get_ledger_revision(identity.user_id)
-        items = repo.list_transactions(identity.user_id)
+        items, revision = repo.list_transactions_with_revision(identity.user_id)
         return await active_report_service.build_report(
             user_id=identity.user_id,
             transactions=items,

@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { selectCaptureChooserOption } from './helpers/captureChooser';
 import { ApiError } from '../src/api/errors';
 import { AuthProvider } from '../src/auth/AuthContext';
+import * as goalModule from '../src/savings/goal';
 import { CaptureChooser } from '../src/components/CaptureChooser';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
 import { VoiceCaptureModal } from '../src/components/voice/VoiceCaptureModal';
@@ -445,10 +446,10 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
     expect(screen.getByTestId('voice-draft-item-toggle-0')).toBeDisabled();
     expect(screen.getByTestId('voice-draft-item-edit-1')).not.toBeDisabled();
 
-    // Tapping edit on unsaved item opens inline editor with maxLength=12 and upper cap validation
+    // Tapping edit on unsaved item opens inline editor with no hard character cap and upper bound validation
     await fireEvent.press(screen.getByTestId('voice-draft-item-edit-1'));
     const amountInput = screen.getByTestId('voice-draft-item-amount-input-1');
-    expect(amountInput.props.maxLength).toBe(12);
+    expect(amountInput.props.maxLength).toBeUndefined();
     expect(screen.getByTestId('voice-draft-confirm-multiple-button')).toBeDisabled();
 
     await fireEvent.changeText(amountInput, '1000000000001');
@@ -466,12 +467,24 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
     const adapter = createMockVoiceAdapter({
       getPermission: async () => ({ granted: true, canAskAgain: true, status: 'granted' }),
     });
-    const payloads: { amount: number; idempotency_key?: string; confirm_large_amount?: boolean }[] = [];
+    const payloads: {
+      amount: number;
+      kind: string;
+      category: string;
+      date: string;
+      note: string | null;
+      idempotency_key?: string;
+      confirm_large_amount?: boolean;
+    }[] = [];
     let callIdx = 0;
 
     const createTransaction = jest.fn(async (payload) => {
       payloads.push({
         amount: payload.amount,
+        kind: payload.kind,
+        category: payload.category,
+        date: payload.date,
+        note: payload.note ?? null,
         idempotency_key: payload.idempotency_key,
         confirm_large_amount: payload.confirm_large_amount,
       });
@@ -601,6 +614,238 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
       );
     }
 
+    const todaySpy = jest.spyOn(goalModule, 'todayInVietnam').mockReturnValue('2026-12-06');
+    try {
+      await render(
+        <AuthProvider runtime={runtime}>
+          <LedgerProvider initialTransactions={[]}>
+            <VoiceCaptureProvider>
+              <Probe />
+              <VoiceCaptureModal
+                visible
+                onClose={jest.fn()}
+                adapter={adapter}
+                parseVoiceCapture={async () => ({
+                  amount: 45000,
+                  currency: 'VND',
+                  category: 'food',
+                  merchant: null,
+                  description: 'Phở sáng',
+                  recognized_text: '8h sáng ăn phở 45k, mua bàn 200k, mua laptop 5tr và xe 6tr',
+                  occurred_on: '2026-12-06',
+                  timestamp: '2026-12-06T08:15:00+07:00',
+                  uncertain_fields: [],
+                  has_low_confidence: false,
+                  items: [
+                    {
+                      amount: 45000,
+                      currency: 'VND',
+                      category: 'food',
+                      merchant: null,
+                      description: 'Phở sáng',
+                      occurred_on: '2026-12-06',
+                      timestamp: '2026-12-06T08:15:00+07:00',
+                      uncertain_fields: [],
+                      has_low_confidence: false,
+                    },
+                    {
+                      amount: 200000,
+                      currency: 'VND',
+                      category: 'shopping',
+                      merchant: null,
+                      description: 'Mua bàn',
+                      occurred_on: null,
+                      timestamp: null,
+                      uncertain_fields: [],
+                      has_low_confidence: false,
+                    },
+                    {
+                      amount: 5000000,
+                      currency: 'VND',
+                      category: 'education',
+                      merchant: null,
+                      description: 'Laptop',
+                      occurred_on: '2026-12-06',
+                      timestamp: null,
+                      uncertain_fields: [],
+                      has_low_confidence: false,
+                    },
+                    {
+                      amount: 6000000,
+                      currency: 'VND',
+                      category: 'transport',
+                      merchant: null,
+                      description: 'Xe máy',
+                      occurred_on: '2026-12-06',
+                      timestamp: null,
+                      uncertain_fields: [],
+                      has_low_confidence: false,
+                    },
+                  ],
+                })}
+              />
+            </VoiceCaptureProvider>
+          </LedgerProvider>
+        </AuthProvider>
+      );
+
+      await waitFor(() => expect(screen.getByTestId('voice-recording-bar')).toBeTruthy());
+      await fireEvent.press(screen.getByTestId('voice-stop-button'));
+      await waitFor(() => expect(screen.getByTestId('voice-draft-confirm-multiple-button')).toBeTruthy(), {
+        timeout: 3000,
+      });
+
+      // Attempt 1: item 0 saves, item 1 times out -> item 1 locked as pending & item 0 saved
+      await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
+      await waitFor(() => {
+        expect(screen.getByTestId('voice-draft-item-saved-0')).toHaveTextContent('Đã lưu');
+        expect(screen.getByTestId('voice-draft-item-pending-1')).toHaveTextContent('Chờ đồng bộ');
+      });
+      expect(screen.getByTestId('voice-draft-item-edit-1')).toBeDisabled();
+      expect(screen.getByTestId('srv-tx-times')).toHaveTextContent('srv-1:08:15');
+      expect(payloads[1].idempotency_key).toEqual(expect.stringMatching(/\S+/));
+      const initialItem1PayloadSnapshot = {
+        amount: 200000,
+        kind: 'expense',
+        category: 'shopping',
+        date: '2026-12-06',
+        note: 'Mua bàn',
+        idempotency_key: payloads[1].idempotency_key,
+        confirm_large_amount: undefined,
+      };
+      expect(payloads[1]).toEqual(initialItem1PayloadSnapshot);
+
+      // Advance Vietnam-local date across midnight (2026-12-06 -> 2026-12-07) before retrying
+      todaySpy.mockReturnValue('2026-12-07');
+
+      // Attempt 2: replays item 1 exact payload across midnight, item 2 hits LARGE_AMOUNT_CONFIRMATION_REQUIRED
+      await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
+      await waitFor(() => {
+        expect(screen.getByTestId('voice-draft-item-saved-1')).toHaveTextContent('Đã lưu');
+        expect(screen.getByTestId('voice-draft-confirm-multiple-button')).toHaveTextContent(
+          'Xác nhận 4 khoản chi lớn'
+        );
+      });
+      expect(payloads[2]).toEqual(initialItem1PayloadSnapshot);
+
+      // Attempt 3: item 2 gets confirm_large_amount=true, item 3 does NOT inherit confirm_large_amount
+      await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
+      await waitFor(() => expect(screen.getByTestId('srv-tx-count')).toHaveTextContent('4'));
+      expect(payloads[4].confirm_large_amount).toBe(true);
+      expect(payloads[5].confirm_large_amount).toBeUndefined();
+    } finally {
+      todaySpy.mockRestore();
+    }
+  });
+
+  it('keeps an ambiguous pending batch item locked if replay returns HTTP 401 and still replays exact payload on later retry', async () => {
+    const adapter = createMockVoiceAdapter();
+    let callIdx = 0;
+    const payloads: { amount: number; idempotency_key?: string; note?: string | null }[] = [];
+    const createTransaction = jest.fn(async (payload) => {
+      payloads.push({
+        amount: payload.amount,
+        idempotency_key: payload.idempotency_key,
+        note: payload.note ?? null,
+      });
+      callIdx += 1;
+      if (callIdx === 1) {
+        return {
+          id: 'srv-a',
+          amount: payload.amount,
+          kind: 'expense' as const,
+          category: payload.category,
+          date: payload.date,
+          note: payload.note ?? null,
+          created_at: '2026-12-06T12:00:00Z',
+        };
+      }
+      if (callIdx === 2) {
+        throw new ApiError({
+          code: 'TIMEOUT',
+          message: 'Timed out',
+          retryable: true,
+          userMessage: 'Hết thời gian chờ',
+        });
+      }
+      if (callIdx === 3) {
+        throw new ApiError({
+          code: 'UNAUTHORIZED',
+          message: 'Session expired',
+          status: 401,
+          retryable: false,
+          userMessage: 'Phiên đăng nhập đã hết hạn.',
+        });
+      }
+      return {
+        id: 'srv-b',
+        amount: payload.amount,
+        kind: 'expense' as const,
+        category: payload.category,
+        date: payload.date,
+        note: payload.note ?? null,
+        created_at: '2026-12-06T12:01:00Z',
+      };
+    });
+
+    const apiClient = {
+      getBudgetSummary: jest.fn(async () => ({
+        data: {
+          cash: 0,
+          total_income: 0,
+          total_expense: 0,
+          unpaid_commitments: 0,
+          savings_allocated: 0,
+          savings_reserved: 0,
+          protected: 0,
+          safe_to_spend: 0,
+          funding_shortfall: 0,
+          days_remaining: 20,
+          daily_budget: 0,
+          spent_today: 0,
+          remaining_today: 0,
+          is_overspent_today: false,
+          overspent_amount_today: 0,
+          subsequent_daily_budget: 0,
+          is_period_exhausted: false,
+          engine: 'deterministic_zero_llm_math',
+        },
+        fromCache: false as const,
+      })),
+      getActiveGoal: jest.fn(async () => {
+        throw new Error('none');
+      }),
+      listTransactions: jest.fn(async () => ({
+        data: { items: [], total: 0, total_income: 0, total_expense: 0 },
+        fromCache: false as const,
+      })),
+      createTransaction,
+    } as unknown as CarentaApiClient;
+
+    const snapshot = {
+      status: 'local_dev' as const,
+      isApiConfigured: true,
+      authMode: { kind: 'local_dev' as const },
+      student: null,
+      error: null,
+      canRetryRestore: false,
+      apiBaseUrl: 'http://localhost:8000',
+    };
+    const runtime: CarentaRuntime = {
+      getSnapshot: () => snapshot,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient,
+    };
+
+    const onClose = jest.fn();
+    function Probe() {
+      const { transactions } = useLedger();
+      return <Text testID="lock-tx-count">{String(transactions.length)}</Text>;
+    }
+
     await render(
       <AuthProvider runtime={runtime}>
         <LedgerProvider initialTransactions={[]}>
@@ -608,7 +853,7 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
             <Probe />
             <VoiceCaptureModal
               visible
-              onClose={jest.fn()}
+              onClose={onClose}
               adapter={adapter}
               parseVoiceCapture={async () => ({
                 amount: 45000,
@@ -616,9 +861,9 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
                 category: 'food',
                 merchant: null,
                 description: 'Phở sáng',
-                recognized_text: '8h sáng ăn phở 45k, mua bàn 200k, mua laptop 5tr và xe 6tr',
+                recognized_text: 'ăn phở 45k, cà phê 25k',
                 occurred_on: '2026-12-06',
-                timestamp: '2026-12-06T08:15:00+07:00',
+                timestamp: null,
                 uncertain_fields: [],
                 has_low_confidence: false,
                 items: [
@@ -629,38 +874,16 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
                     merchant: null,
                     description: 'Phở sáng',
                     occurred_on: '2026-12-06',
-                    timestamp: '2026-12-06T08:15:00+07:00',
-                    uncertain_fields: [],
-                    has_low_confidence: false,
-                  },
-                  {
-                    amount: 200000,
-                    currency: 'VND',
-                    category: 'shopping',
-                    merchant: null,
-                    description: 'Mua bàn',
-                    occurred_on: '2026-12-06',
                     timestamp: null,
                     uncertain_fields: [],
                     has_low_confidence: false,
                   },
                   {
-                    amount: 5000000,
+                    amount: 25000,
                     currency: 'VND',
-                    category: 'education',
+                    category: 'food',
                     merchant: null,
-                    description: 'Laptop',
-                    occurred_on: '2026-12-06',
-                    timestamp: null,
-                    uncertain_fields: [],
-                    has_low_confidence: false,
-                  },
-                  {
-                    amount: 6000000,
-                    currency: 'VND',
-                    category: 'transport',
-                    merchant: null,
-                    description: 'Xe máy',
+                    description: 'Cà phê',
                     occurred_on: '2026-12-06',
                     timestamp: null,
                     uncertain_fields: [],
@@ -680,30 +903,90 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
       timeout: 3000,
     });
 
-    // Attempt 1: item 0 saves, item 1 times out -> item 1 locked as pending & item 0 saved
+    // Attempt 1: item 1 times out -> locked pending
     await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
-    await waitFor(() => {
-      expect(screen.getByTestId('voice-draft-item-saved-0')).toHaveTextContent('Đã lưu');
-      expect(screen.getByTestId('voice-draft-item-pending-1')).toHaveTextContent('Chờ đồng bộ');
-    });
+    await waitFor(() => expect(screen.getByTestId('voice-draft-item-pending-1')).toBeTruthy());
+
+    // Attempt 2: replay hits HTTP 401 -> MUST keep pending lock instead of deleting attempt
+    await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
+    await waitFor(() => expect(screen.getByTestId('voice-draft-item-pending-1')).toBeTruthy());
     expect(screen.getByTestId('voice-draft-item-edit-1')).toBeDisabled();
-    expect(screen.getByTestId('srv-tx-times')).toHaveTextContent('srv-1:08:15');
 
-    // Attempt 2: replays item 1 exact payload, item 2 hits LARGE_AMOUNT_CONFIRMATION_REQUIRED
+    // Attempt 3: succeeds using the preserved exact idempotency_key and closes modal
     await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
-    await waitFor(() => {
-      expect(screen.getByTestId('voice-draft-item-saved-1')).toHaveTextContent('Đã lưu');
-      expect(screen.getByTestId('voice-draft-confirm-multiple-button')).toHaveTextContent(
-        'Xác nhận 4 khoản chi lớn'
-      );
-    });
-    expect(payloads[2].idempotency_key).toBe(payloads[1].idempotency_key);
-    expect(payloads[2].amount).toBe(200000);
+    await waitFor(() => expect(screen.getByTestId('lock-tx-count')).toHaveTextContent('2'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(payloads[3]).toEqual(payloads[1]);
+  });
 
-    // Attempt 3: item 2 gets confirm_large_amount=true, item 3 does NOT inherit confirm_large_amount
+  it('allows entering grouped amounts longer than 12 characters and the exact maximum VND amount in inline draft editor', async () => {
+    const onConfirmMultiple = jest.fn();
+    await render(
+      <VoiceDraftReviewSheet
+        draft={{
+          amount: 45000,
+          currency: 'VND',
+          category: 'food',
+          merchant: null,
+          description: 'Ăn trưa',
+          recognized_text: 'ăn trưa 45k, mua máy 200k',
+          occurred_on: '2026-12-06',
+          timestamp: null,
+          uncertain_fields: [],
+          has_low_confidence: false,
+          items: [
+            {
+              amount: 45000,
+              currency: 'VND',
+              category: 'food',
+              merchant: null,
+              description: 'Ăn trưa',
+              occurred_on: '2026-12-06',
+              timestamp: null,
+              uncertain_fields: [],
+              has_low_confidence: false,
+            },
+            {
+              amount: 200000,
+              currency: 'VND',
+              category: 'shopping',
+              merchant: null,
+              description: 'Mua máy',
+              occurred_on: '2026-12-06',
+              timestamp: null,
+              uncertain_fields: [],
+              has_low_confidence: false,
+            },
+          ],
+        }}
+        saving={false}
+        onConfirm={jest.fn()}
+        onConfirmMultiple={onConfirmMultiple}
+        onCancel={jest.fn()}
+      />
+    );
+
+    await fireEvent.press(screen.getByTestId('voice-draft-item-edit-0'));
+    const input = screen.getByTestId('voice-draft-item-amount-input-0');
+    expect(input.props.maxLength).toBeUndefined();
+
+    // Grouped string > 12 chars ('1.000.000.000' has 13 characters)
+    await fireEvent.changeText(input, '1.000.000.000');
+    await fireEvent.press(screen.getByTestId('voice-draft-item-save-0'));
     await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
-    await waitFor(() => expect(screen.getByTestId('srv-tx-count')).toHaveTextContent('4'));
-    expect(payloads[4].confirm_large_amount).toBe(true);
-    expect(payloads[5].confirm_large_amount).toBeUndefined();
+    expect(onConfirmMultiple).toHaveBeenLastCalledWith(
+      expect.arrayContaining([expect.objectContaining({ amount: 1_000_000_000 })]),
+      expect.any(Array)
+    );
+
+    // Exact maximum VND amount ('1000000000000' has 13 characters = 1 trillion VND)
+    await fireEvent.press(screen.getByTestId('voice-draft-item-edit-0'));
+    await fireEvent.changeText(screen.getByTestId('voice-draft-item-amount-input-0'), '1000000000000');
+    await fireEvent.press(screen.getByTestId('voice-draft-item-save-0'));
+    await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
+    expect(onConfirmMultiple).toHaveBeenLastCalledWith(
+      expect.arrayContaining([expect.objectContaining({ amount: 1_000_000_000_000 })]),
+      expect.any(Array)
+    );
   });
 });

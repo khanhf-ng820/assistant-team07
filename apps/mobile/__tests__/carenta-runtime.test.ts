@@ -1523,4 +1523,90 @@ describe('CarentaRuntime parseVoiceCapture (#115)', () => {
       retryable: true,
     });
   });
+
+  it('propagates X-Ledger-Revision and invalidates offline ledger cache after deleteTransaction', async () => {
+    let deleted = false;
+    let offline = false;
+
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/transactions/tx-1') && init?.method === 'DELETE') {
+        deleted = true;
+        return new Response(null, { status: 204 }) as unknown as Response;
+      }
+      if (offline) {
+        throw new Error('Network down');
+      }
+      if (url.includes('/api/v1/transactions')) {
+        return jsonResponse(
+          deleted
+            ? { items: [], total: 0, total_income: 0, total_expense: 0 }
+            : {
+                items: [
+                  {
+                    id: 'tx-1',
+                    amount: 25000,
+                    kind: 'expense',
+                    category: 'food',
+                    date: '2026-12-06',
+                    note: 'Cà phê',
+                    idempotency_key: 'tx-1-key',
+                    created_at: '2026-12-06T03:00:00Z',
+                  },
+                ],
+                total: 1,
+                total_income: 0,
+                total_expense: 25000,
+              },
+          200,
+          { 'X-Ledger-Revision': deleted ? '2' : '1' }
+        );
+      }
+      return jsonResponse(
+        {
+          cash: deleted ? 525000 : 500000,
+          total_income: 0,
+          total_expense: deleted ? 0 : 25000,
+          unpaid_commitments: 0,
+          savings_allocated: 0,
+          savings_reserved: 0,
+          protected: 0,
+          safe_to_spend: deleted ? 525000 : 500000,
+          funding_shortfall: 0,
+          days_remaining: 20,
+          daily_budget: 25000,
+          spent_today: 0,
+          remaining_today: 25000,
+          is_overspent_today: false,
+          overspent_amount_today: 0,
+          subsequent_daily_budget: 0,
+          is_period_exhausted: false,
+          engine: 'deterministic_zero_llm_math',
+        },
+        200,
+        { 'X-Ledger-Revision': deleted ? '2' : '1' }
+      );
+    });
+
+    const runtime = createCarentaRuntime({
+      apiBaseUrl: 'http://192.168.1.10:8000',
+      authMode: { kind: 'local_dev' },
+      httpTransport: createFetchTransport({ fetchImpl: fetchMock as unknown as typeof fetch }),
+    });
+
+    const initialList = await runtime.apiClient.listTransactions();
+    expect(initialList.ledgerRevision).toBe(1);
+    expect(initialList.data.items).toHaveLength(1);
+
+    const initialSummary = await runtime.apiClient.getBudgetSummary();
+    expect(initialSummary.ledgerRevision).toBe(1);
+
+    await runtime.apiClient.deleteTransaction('tx-1');
+
+    // Subsequent offline read must NOT return the pre-delete cached transaction list
+    offline = true;
+    await expect(
+      runtime.apiClient.listTransactions(undefined, { allowOfflineFallback: true })
+    ).rejects.toMatchObject({ code: 'NETWORK_UNAVAILABLE' });
+  });
 });

@@ -245,7 +245,6 @@ export function VoiceDraftReviewSheet({
                       onChangeText={setEditAmountText}
                       editable={!saving}
                       keyboardType="numeric"
-                      maxLength={12}
                       placeholder="Số tiền (VND)"
                       placeholderTextColor={colors.subtle}
                       style={styles.inlineInput}

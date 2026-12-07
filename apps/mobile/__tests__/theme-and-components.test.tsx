@@ -1,5 +1,5 @@
 import React from 'react';
-import { Text, StyleSheet } from 'react-native';
+import { Text, StyleSheet, View } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Button } from '../src/components/Button';
 import { Card } from '../src/components/Card';
@@ -314,11 +314,27 @@ describe('PressableScale Component', () => {
     await fireEvent.press(screen.getByTestId('pressable-scale-disabled'));
     expect(disabledPress).not.toHaveBeenCalled();
 
-    // Button forwards width/flex layout props only to outer Animated.View wrapper and fills inner Pressable
+    // Button forwards width/flex/height layout props to Animated.View wrapper and fills inner Pressable height while keeping 48dp minimum
     await render(<Button title="Chia đều" style={{ flex: 1, width: '50%' }} testID="flex-btn" />);
     const flexBtn = screen.getByTestId('flex-btn');
     expect(StyleSheet.flatten(flexBtn.parent?.props.style)).toMatchObject({ flex: 1, width: '50%' });
-    expect(StyleSheet.flatten(flexBtn.props.style)).toMatchObject({ width: '100%' });
+    expect(StyleSheet.flatten(flexBtn.props.style)).toMatchObject({
+      width: '100%',
+      flexGrow: 1,
+      minHeight: 48,
+    });
+
+    await render(
+      <View style={{ height: 140 }}>
+        <Button title="Cao" style={{ height: 80 }} testID="tall-btn" />
+      </View>
+    );
+    const tallBtn = screen.getByTestId('tall-btn');
+    expect(StyleSheet.flatten(tallBtn.parent?.props.style)).toMatchObject({ height: 80 });
+    expect(StyleSheet.flatten(tallBtn.props.style)).toMatchObject({
+      flexGrow: 1,
+      minHeight: 48,
+    });
 
     // PressableScale composes animated scale with caller transforms (enabled & disabled)
     await render(

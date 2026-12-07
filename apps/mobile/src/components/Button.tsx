@@ -58,6 +58,7 @@ export function Button({
       flexGrow,
       flexShrink,
       flexBasis,
+      height,
       width,
       minWidth,
       maxWidth,
@@ -76,6 +77,7 @@ export function Button({
       ...(flexGrow !== undefined ? { flexGrow } : {}),
       ...(flexShrink !== undefined ? { flexShrink } : {}),
       ...(flexBasis !== undefined ? { flexBasis } : {}),
+      ...(height !== undefined ? { height } : {}),
       ...(width !== undefined ? { width } : {}),
       ...(minWidth !== undefined ? { minWidth } : {}),
       ...(maxWidth !== undefined ? { maxWidth } : {}),
@@ -97,6 +99,13 @@ export function Button({
         wrapperLayoutStyle.flexGrow !== undefined ||
         wrapperLayoutStyle.flexBasis !== undefined ||
         wrapperLayoutStyle.alignSelf === 'stretch')
+  );
+  const shouldFillHeight = Boolean(
+    wrapperLayoutStyle &&
+      (wrapperLayoutStyle.height !== undefined ||
+        wrapperLayoutStyle.flex !== undefined ||
+        wrapperLayoutStyle.flexGrow !== undefined ||
+        wrapperLayoutStyle.flexBasis !== undefined)
   );
 
   // Sizing maps (maintaining >= 48x48dp touch target)
@@ -142,6 +151,7 @@ export function Button({
           sizeStyles[size],
           variantStyles[variant],
           shouldFillWrapper && styles.fillWrapper,
+          shouldFillHeight && styles.fillHeight,
           disabled && styles.disabled,
           pressed && isInteractive && styles.pressed,
           innerStyle,
@@ -183,6 +193,9 @@ const styles = StyleSheet.create({
   },
   fillWrapper: {
     width: '100%',
+  },
+  fillHeight: {
+    flexGrow: 1,
   },
   pressed: {
     opacity: 0.85,

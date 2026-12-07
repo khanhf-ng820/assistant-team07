@@ -16,6 +16,7 @@ export interface HttpResponse {
   readonly ok: boolean;
   readonly status: number;
   readonly requestId?: string;
+  readonly ledgerRevision?: number;
   readonly body:
     | { readonly ok: true; readonly data: unknown }
     | { readonly ok: false };
@@ -76,11 +77,17 @@ export function createFetchTransport(options: FetchTransportOptions = {}): HttpT
         }
 
         const requestId = response.headers?.get?.('X-Request-ID') ?? undefined;
+        const rawRevision = response.headers?.get?.('X-Ledger-Revision');
+        const trimmedRevision = typeof rawRevision === 'string' ? rawRevision.trim() : '';
+        const ledgerRevision = /^\d+$/.test(trimmedRevision)
+          ? Number(trimmedRevision)
+          : undefined;
         if (request.parseJson === false) {
           return {
             ok: response.ok,
             status: response.status,
             requestId,
+            ledgerRevision,
             body: { ok: false },
           };
         }
@@ -110,6 +117,7 @@ export function createFetchTransport(options: FetchTransportOptions = {}): HttpT
           ok: response.ok,
           status: response.status,
           requestId,
+          ledgerRevision,
           body,
         };
       } finally {

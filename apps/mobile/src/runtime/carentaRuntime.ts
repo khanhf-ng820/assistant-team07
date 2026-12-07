@@ -95,11 +95,12 @@ export interface FallbackReadOptions extends RequestOptions {
 }
 
 export type ReadResult<T> =
-  | { readonly data: T; readonly fromCache: false }
+  | { readonly data: T; readonly fromCache: false; readonly ledgerRevision?: number }
   | {
       readonly data: T;
       readonly fromCache: true;
       readonly cachedAt: number;
+      readonly ledgerRevision?: number;
       readonly error: ApiError;
     };
 
@@ -284,7 +285,28 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
   let storageQueue: Promise<void> = Promise.resolve();
 
   const listeners = new Set<() => void>();
-  const offlineCache = new Map<string, { data: unknown; cachedAt: number }>();
+  const offlineCache = new Map<
+    string,
+    { data: unknown; cachedAt: number; ledgerRevision?: number }
+  >();
+
+  function invalidateLedgerCache(): void {
+    const scope = getCacheScope();
+    if (!scope) {
+      return;
+    }
+    const prefix = `${scope}::`;
+    for (const key of [...offlineCache.keys()]) {
+      if (
+        key.startsWith(`${prefix}budget:summary:`) ||
+        key.startsWith(`${prefix}transactions:list:`) ||
+        key.startsWith(`${prefix}reports:`) ||
+        key.startsWith(`${prefix}assistant:`)
+      ) {
+        offlineCache.delete(key);
+      }
+    }
+  }
 
   function commitSnapshot(next: Omit<AuthSnapshot, 'isApiConfigured'>): void {
     if (
@@ -718,7 +740,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
     }
   }
 
-  async function requestJson<T>(
+  async function requestJsonWithMeta<T>(
     path: string,
     parse: (raw: unknown) => T,
     config: {
@@ -730,7 +752,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       allowRetryOn401?: boolean;
       allowEmptyBody?: boolean;
     } = {}
-  ): Promise<T> {
+  ): Promise<{ data: T; ledgerRevision?: number }> {
     if (!cleanBaseUrl) {
       throw new ApiError({
         code: 'CONFIG_MISSING',
@@ -842,7 +864,10 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
     }
 
     if (config.allowEmptyBody && (response.status === 204 || !response.body.ok)) {
-      return parse(response.body.ok ? response.body.data : undefined);
+      return {
+        data: parse(response.body.ok ? response.body.data : undefined),
+        ledgerRevision: response.ledgerRevision,
+      };
     }
 
     if (!response.body.ok) {
@@ -856,26 +881,47 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       });
     }
 
-    return parse(response.body.data);
+    return {
+      data: parse(response.body.data),
+      ledgerRevision: response.ledgerRevision,
+    };
+  }
+
+  async function requestJson<T>(
+    path: string,
+    parse: (raw: unknown) => T,
+    config: {
+      method?: HttpMethod;
+      body?: unknown;
+      signal?: AbortSignal;
+      authenticated?: boolean;
+      timeoutMs?: number;
+      allowRetryOn401?: boolean;
+      allowEmptyBody?: boolean;
+    } = {}
+  ): Promise<T> {
+    const result = await requestJsonWithMeta(path, parse, config);
+    return result.data;
   }
 
   async function readWithFallback<T>(
     cacheKey: string,
-    fetcher: () => Promise<T>,
+    fetcher: () => Promise<{ data: T; ledgerRevision?: number }>,
     readOptions?: FallbackReadOptions
   ): Promise<ReadResult<T>> {
     const allowFallback = readOptions?.allowOfflineFallback ?? true;
     const startScope = getCacheScope();
 
     try {
-      const data = await fetcher();
+      const { data, ledgerRevision } = await fetcher();
       if (startScope && getCacheScope() === startScope) {
         offlineCache.set(`${startScope}::${cacheKey}`, {
           data,
           cachedAt: nowMs(),
+          ledgerRevision,
         });
       }
-      return { data, fromCache: false };
+      return { data, fromCache: false, ledgerRevision };
     } catch (err) {
       if (
         allowFallback &&
@@ -889,6 +935,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
             data: cached.data as T,
             fromCache: true,
             cachedAt: cached.cachedAt,
+            ledgerRevision: cached.ledgerRevision,
             error: err,
           };
         }
@@ -919,7 +966,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       return readWithFallback(
         `budget:summary:${qs ? qs.slice(1) : 'default'}`,
         () =>
-          requestJson(`/api/v1/budget/summary${qs}`, parseBudgetSummary, {
+          requestJsonWithMeta(`/api/v1/budget/summary${qs}`, parseBudgetSummary, {
             signal: readOptions?.signal,
           }),
         readOptions
@@ -930,19 +977,22 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       return readWithFallback(
         `reports:${qs ? qs.slice(1) : 'default'}`,
         () =>
-          requestJson(`/api/v1/reports${qs}`, parseSpendingReport, {
+          requestJsonWithMeta(`/api/v1/reports${qs}`, parseSpendingReport, {
             timeoutMs: REPORT_TIMEOUT_MS,
             signal: readOptions?.signal,
           }),
         readOptions
       );
     },
-    configureBudget: (payload, reqOptions) =>
-      requestJson('/api/v1/budget/config', parseBudgetConfigResponse, {
+    configureBudget: async (payload, reqOptions) => {
+      const res = await requestJson('/api/v1/budget/config', parseBudgetConfigResponse, {
         method: 'POST',
         body: payload,
         signal: reqOptions?.signal,
-      }),
+      });
+      invalidateLedgerCache();
+      return res;
+    },
     listTransactions: (query, readOptions) => {
       const qs = buildQuery({
         start_date: query?.start_date,
@@ -952,37 +1002,45 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       return readWithFallback(
         `transactions:list:${qs ? qs.slice(1) : 'default'}`,
         () =>
-          requestJson(`/api/v1/transactions${qs}`, parseTransactionList, {
+          requestJsonWithMeta(`/api/v1/transactions${qs}`, parseTransactionList, {
             signal: readOptions?.signal,
           }),
         readOptions
       );
     },
-    createTransaction: (payload, reqOptions) =>
-      requestJson('/api/v1/transactions', parseTransaction, {
+    createTransaction: async (payload, reqOptions) => {
+      const res = await requestJson('/api/v1/transactions', parseTransaction, {
         method: 'POST',
         body: payload,
         signal: reqOptions?.signal,
-      }),
+      });
+      invalidateLedgerCache();
+      return res;
+    },
     getTransaction: (id, reqOptions) =>
       requestJson(`/api/v1/transactions/${encodeURIComponent(id)}`, parseTransaction, {
         signal: reqOptions?.signal,
       }),
-    deleteTransaction: (id, reqOptions) =>
-      requestJson(`/api/v1/transactions/${encodeURIComponent(id)}`, () => undefined, {
+    deleteTransaction: async (id, reqOptions) => {
+      await requestJson(`/api/v1/transactions/${encodeURIComponent(id)}`, () => undefined, {
         method: 'DELETE',
         allowEmptyBody: true,
         signal: reqOptions?.signal,
-      }),
+      });
+      invalidateLedgerCache();
+    },
     getHabitSuggestion: (reqOptions) =>
       requestJson('/api/v1/habits/suggestion', parseHabitSuggestion, {
         signal: reqOptions?.signal,
       }),
-    confirmHabit: (id, reqOptions) =>
-      requestJson(`/api/v1/habits/${encodeURIComponent(id)}/confirm`, parseTransaction, {
+    confirmHabit: async (id, reqOptions) => {
+      const res = await requestJson(`/api/v1/habits/${encodeURIComponent(id)}/confirm`, parseTransaction, {
         method: 'POST',
         signal: reqOptions?.signal,
-      }),
+      });
+      invalidateLedgerCache();
+      return res;
+    },
     dismissHabit: (id, reqOptions) =>
       requestJson(`/api/v1/habits/${encodeURIComponent(id)}/dismiss`, parseHabitSuggestion, {
         method: 'POST',
@@ -1003,7 +1061,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       return readWithFallback(
         `goal:active:${today || 'default'}`,
         () =>
-          requestJson(`/api/v1/goal${qs}`, parseGoal, {
+          requestJsonWithMeta(`/api/v1/goal${qs}`, parseGoal, {
             signal: readOptions?.signal,
           }),
         readOptions
@@ -1031,7 +1089,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       readWithFallback(
         'assistant:snapshot',
         () =>
-          requestJson('/api/v1/assistant/snapshot', parseAssistantSnapshotResponse, {
+          requestJsonWithMeta('/api/v1/assistant/snapshot', parseAssistantSnapshotResponse, {
             signal: readOptions?.signal,
           }),
         readOptions
@@ -1040,7 +1098,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       readWithFallback(
         'assistant:triggers',
         () =>
-          requestJson('/api/v1/assistant/triggers', parseProactiveTriggerListResponse, {
+          requestJsonWithMeta('/api/v1/assistant/triggers', parseProactiveTriggerListResponse, {
             signal: readOptions?.signal,
           }),
         readOptions

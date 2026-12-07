@@ -296,7 +296,7 @@ def test_reports_quota_dedup_severity_badge_and_daily_avg_rounding() -> None:
     rep = build_spending_report([tx_small], period="week", today=dt.date(2026, 11, 25))
     watch_cards = [n for n in rep.coaching_nudges if n.id.startswith("watch-")]
     assert len(watch_cards) == 1
-    assert "500" in watch_cards[0].message
+    assert "~500 ₫/ngày" in watch_cards[0].message
 
     normalized = _normalize_cards(
         [
