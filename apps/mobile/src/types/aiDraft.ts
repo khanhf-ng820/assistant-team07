@@ -1,6 +1,6 @@
 import { CATEGORIES, CategoryId, Transaction } from './transaction';
 
-export type AiCaptureSource = 'ocr' | 'voice';
+export type AiCaptureSource = 'ocr' | 'voice' | 'transport';
 
 /** Matches backend/PostgreSQL transaction upper bound (10^12 VND). */
 export const MAX_DRAFT_AMOUNT_VND = 1_000_000_000_000;
