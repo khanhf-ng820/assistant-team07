@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   GestureResponderEvent,
@@ -25,10 +25,12 @@ export function usePressScaleAnimation({
 }: PressScaleOptions = {}) {
   const [scaleAnim] = useState(() => new Animated.Value(1));
   const [opacityAnim] = useState(() => new Animated.Value(1));
+  const activeAnimRef = useRef<Animated.CompositeAnimation | null>(null);
 
   const animateTo = useCallback(
     (scale: number, opacity: number) => {
-      Animated.parallel([
+      activeAnimRef.current?.stop();
+      const anim = Animated.parallel([
         Animated.spring(scaleAnim, {
           toValue: scale,
           useNativeDriver: true,
@@ -40,10 +42,25 @@ export function usePressScaleAnimation({
           duration: 90,
           useNativeDriver: true,
         }),
-      ]).start();
+      ]);
+      activeAnimRef.current = anim;
+      anim.start(() => {
+        if (activeAnimRef.current === anim) {
+          activeAnimRef.current = null;
+        }
+      });
     },
     [opacityAnim, scaleAnim]
   );
+
+  useEffect(() => {
+    return () => {
+      activeAnimRef.current?.stop();
+      activeAnimRef.current = null;
+      scaleAnim.stopAnimation();
+      opacityAnim.stopAnimation();
+    };
+  }, [opacityAnim, scaleAnim]);
 
   const onPressIn = useCallback(() => {
     if (!disabled) {
