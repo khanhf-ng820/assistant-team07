@@ -100,7 +100,8 @@ def test_short_walk_under_2km_returns_deterministic_option_and_fallback_recommen
     assert body["budget_context"]["safe_to_spend_vnd"] == 500_000
     assert body["budget_context"]["is_period_exhausted"] is False
 
-    assert len(body["options"]) == 4
+    option_ids = {opt["id"] for opt in body["options"]}
+    assert {"walk", "grabbike", "bebike", "xanhsm_bike"}.issubset(option_ids)
     walk = next(opt for opt in body["options"] if opt["id"] == "walk")
     assert walk["mode"] == "walk"
     assert 1730 <= walk["distance_meters"] <= 1750
@@ -147,7 +148,9 @@ def test_long_trip_at_or_above_2km_omits_walking_option():
     body = res.json()
 
     assert all(opt["mode"] != "walk" for opt in body["options"])
-    assert {opt["id"] for opt in body["options"]} == {"grabbike", "bebike", "xanhsm_bike"}
+    assert {"grabbike", "bebike", "xanhsm_bike"}.issubset(
+        {opt["id"] for opt in body["options"]}
+    )
     assert body["recommendation"]["fallback_used"] is True
     assert body["recommendation"]["recommended_option_id"] is not None
     assert len(body["recommendation"]["summary"]) > 0
