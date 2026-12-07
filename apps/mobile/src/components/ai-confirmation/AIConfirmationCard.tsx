@@ -31,6 +31,7 @@ export interface AIConfirmationCardProps {
 const SOURCE_LABELS: Record<AiExpenseDraft['source'], { badge: string; title: string }> = {
   ocr: { badge: 'Quét hóa đơn', title: 'Xác nhận hóa đơn AI' },
   voice: { badge: 'Ghi âm giọng nói', title: 'Xác nhận ghi âm AI' },
+  transport: { badge: 'Gợi ý di chuyển', title: 'Xác nhận chi phí di chuyển' },
 };
 
 export function AIConfirmationCard({

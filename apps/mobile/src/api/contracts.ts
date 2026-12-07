@@ -861,3 +861,295 @@ export function parseVoiceCaptureDraft(body: unknown): VoiceCaptureDraft {
     has_low_confidence: asBoolean(obj, 'has_low_confidence', 'VoiceCaptureDraft'),
   };
 }
+
+export type TransportMode = 'walk' | 'bus' | 'metro' | 'ride_hail';
+export type TransitLegMode = 'walk' | 'bus' | 'metro';
+export type TransportBudgetFit = 'within_budget' | 'over_budget';
+export type TransportBadge = 'cheapest' | 'fastest' | 'recommended';
+export type TransportProviderMode = 'mock' | 'vietmap';
+
+export interface TransportPoint {
+  lat: number;
+  lng: number;
+  label?: string | null;
+}
+
+export interface TransportPlaceSuggestion {
+  ref_id: string;
+  name: string;
+  address: string;
+  lat?: number | null;
+  lng?: number | null;
+}
+
+export interface TransportAutocompleteResponse {
+  items: TransportPlaceSuggestion[];
+  provider_mode: TransportProviderMode;
+}
+
+export interface TransportPlaceDetail {
+  ref_id: string;
+  name: string;
+  address: string;
+  lat: number;
+  lng: number;
+}
+
+export interface TransportRecommendRequest {
+  origin: TransportPoint;
+  destination: TransportPoint;
+  departure_time?: string | null;
+  is_student?: boolean;
+  has_bus_monthly_pass?: boolean;
+  has_metro_monthly_pass?: boolean;
+  is_raining?: boolean;
+  is_urgent?: boolean;
+}
+
+export interface TransitLeg {
+  mode: TransitLegMode;
+  instruction: string;
+  distance_meters: number;
+  duration_minutes: number;
+  route_code?: string | null;
+  from_stop?: string | null;
+  to_stop?: string | null;
+}
+
+export interface FareEstimate {
+  min_vnd: number;
+  max_vnd: number;
+  is_exact: boolean;
+  currency: 'VND';
+}
+
+export interface TransportOption {
+  id: string;
+  mode: TransportMode;
+  provider: string;
+  title: string;
+  distance_meters: number;
+  duration_minutes: number;
+  fare: FareEstimate;
+  budget_fit: TransportBudgetFit;
+  budget_impact_percent: number;
+  savings_vs_fastest_vnd: number;
+  badges: TransportBadge[];
+  warnings: string[];
+  legs: TransitLeg[];
+}
+
+export interface TransportBudgetContext {
+  safe_to_spend_vnd: number;
+  remaining_today_vnd: number;
+  daily_budget_vnd: number;
+  is_period_exhausted: boolean;
+}
+
+export interface TransportAiRecommendation {
+  summary: string;
+  fallback_used: boolean;
+  recommended_option_id?: string | null;
+}
+
+export interface TransportRecommendResponse {
+  origin: TransportPoint;
+  destination: TransportPoint;
+  straight_line_distance_meters: number;
+  budget_context: TransportBudgetContext;
+  options: TransportOption[];
+  recommendation: TransportAiRecommendation;
+  pricing_disclaimer: string;
+  provider_mode: TransportProviderMode;
+  transit_notice?: string | null;
+}
+
+const VALID_LEG_MODES: readonly TransitLegMode[] = ['walk', 'bus', 'metro'];
+const VALID_TRANSPORT_MODES: readonly TransportMode[] = ['walk', 'bus', 'metro', 'ride_hail'];
+const VALID_BUDGET_FITS: readonly TransportBudgetFit[] = ['within_budget', 'over_budget'];
+const VALID_BADGES: readonly TransportBadge[] = ['cheapest', 'fastest', 'recommended'];
+
+function parseTransportPoint(body: unknown, label: string): TransportPoint {
+  const obj = asRecord(body, label);
+  return {
+    lat: asFiniteNumber(obj, 'lat', label),
+    lng: asFiniteNumber(obj, 'lng', label),
+    label: asNullableString(obj, 'label', label) ?? null,
+  };
+}
+
+function parseTransitLeg(body: unknown): TransitLeg {
+  const obj = asRecord(body, 'TransitLeg');
+  const mode = asString(obj, 'mode', 'TransitLeg');
+  if (!VALID_LEG_MODES.includes(mode as TransitLegMode)) {
+    unexpected('Expected valid TransitLeg.mode');
+  }
+  return {
+    mode: mode as TransitLegMode,
+    instruction: asString(obj, 'instruction', 'TransitLeg'),
+    distance_meters: asSafeInteger(obj, 'distance_meters', 'TransitLeg'),
+    duration_minutes: asSafeInteger(obj, 'duration_minutes', 'TransitLeg'),
+    route_code: asNullableString(obj, 'route_code', 'TransitLeg') ?? null,
+    from_stop: asNullableString(obj, 'from_stop', 'TransitLeg') ?? null,
+    to_stop: asNullableString(obj, 'to_stop', 'TransitLeg') ?? null,
+  };
+}
+
+function parseFareEstimate(body: unknown): FareEstimate {
+  const obj = asRecord(body, 'FareEstimate');
+  if (obj.currency !== 'VND') {
+    unexpected('Expected FareEstimate.currency to be VND');
+  }
+  return {
+    min_vnd: asSafeInteger(obj, 'min_vnd', 'FareEstimate'),
+    max_vnd: asSafeInteger(obj, 'max_vnd', 'FareEstimate'),
+    is_exact: asBoolean(obj, 'is_exact', 'FareEstimate'),
+    currency: 'VND',
+  };
+}
+
+function parseStringArray(value: unknown, label: string): string[] {
+  if (!Array.isArray(value)) {
+    unexpected(`Expected array for ${label}`);
+  }
+  return value.map((item) => {
+    if (typeof item !== 'string') {
+      unexpected(`Expected string element in ${label}`);
+    }
+    return item;
+  });
+}
+
+function parseTransportOption(body: unknown): TransportOption {
+  const obj = asRecord(body, 'TransportOption');
+  const mode = asString(obj, 'mode', 'TransportOption');
+  if (!VALID_TRANSPORT_MODES.includes(mode as TransportMode)) {
+    unexpected('Expected valid TransportOption.mode');
+  }
+  const budgetFit = asString(obj, 'budget_fit', 'TransportOption');
+  if (!VALID_BUDGET_FITS.includes(budgetFit as TransportBudgetFit)) {
+    unexpected('Expected valid TransportOption.budget_fit');
+  }
+  const rawBadges = parseStringArray(obj.badges, 'TransportOption.badges');
+  for (const badge of rawBadges) {
+    if (!VALID_BADGES.includes(badge as TransportBadge)) {
+      unexpected('Expected valid TransportOption.badges entry');
+    }
+  }
+  if (!Array.isArray(obj.legs)) {
+    unexpected('Expected array TransportOption.legs');
+  }
+  return {
+    id: asString(obj, 'id', 'TransportOption'),
+    mode: mode as TransportMode,
+    provider: asString(obj, 'provider', 'TransportOption'),
+    title: asString(obj, 'title', 'TransportOption'),
+    distance_meters: asSafeInteger(obj, 'distance_meters', 'TransportOption'),
+    duration_minutes: asSafeInteger(obj, 'duration_minutes', 'TransportOption'),
+    fare: parseFareEstimate(obj.fare),
+    budget_fit: budgetFit as TransportBudgetFit,
+    budget_impact_percent: asSafeInteger(obj, 'budget_impact_percent', 'TransportOption'),
+    savings_vs_fastest_vnd: asSafeInteger(obj, 'savings_vs_fastest_vnd', 'TransportOption'),
+    badges: rawBadges as TransportBadge[],
+    warnings: parseStringArray(obj.warnings, 'TransportOption.warnings'),
+    legs: obj.legs.map(parseTransitLeg),
+  };
+}
+
+function parseTransportBudgetContext(body: unknown): TransportBudgetContext {
+  const obj = asRecord(body, 'TransportBudgetContext');
+  return {
+    safe_to_spend_vnd: asSafeInteger(obj, 'safe_to_spend_vnd', 'TransportBudgetContext'),
+    remaining_today_vnd: asSafeInteger(obj, 'remaining_today_vnd', 'TransportBudgetContext'),
+    daily_budget_vnd: asSafeInteger(obj, 'daily_budget_vnd', 'TransportBudgetContext'),
+    is_period_exhausted: asBoolean(obj, 'is_period_exhausted', 'TransportBudgetContext'),
+  };
+}
+
+function parseTransportAiRecommendation(body: unknown): TransportAiRecommendation {
+  const obj = asRecord(body, 'TransportAiRecommendation');
+  return {
+    summary: asString(obj, 'summary', 'TransportAiRecommendation'),
+    fallback_used: asBoolean(obj, 'fallback_used', 'TransportAiRecommendation'),
+    recommended_option_id:
+      asNullableString(obj, 'recommended_option_id', 'TransportAiRecommendation') ?? null,
+  };
+}
+
+export function parseTransportRecommendResponse(body: unknown): TransportRecommendResponse {
+  const obj = asRecord(body, 'TransportRecommendResponse');
+  if (!Array.isArray(obj.options)) {
+    unexpected('Expected array TransportRecommendResponse.options');
+  }
+  const providerMode = obj.provider_mode;
+  if (providerMode !== 'mock' && providerMode !== 'vietmap') {
+    unexpected('Expected valid TransportRecommendResponse.provider_mode');
+  }
+  return {
+    origin: parseTransportPoint(obj.origin, 'TransportRecommendResponse.origin'),
+    destination: parseTransportPoint(obj.destination, 'TransportRecommendResponse.destination'),
+    straight_line_distance_meters: asSafeInteger(
+      obj,
+      'straight_line_distance_meters',
+      'TransportRecommendResponse'
+    ),
+    budget_context: parseTransportBudgetContext(obj.budget_context),
+    options: obj.options.map(parseTransportOption),
+    recommendation: parseTransportAiRecommendation(obj.recommendation),
+    pricing_disclaimer: asString(obj, 'pricing_disclaimer', 'TransportRecommendResponse'),
+    provider_mode: providerMode,
+    transit_notice: asNullableString(obj, 'transit_notice', 'TransportRecommendResponse') ?? null,
+  };
+}
+
+function asNullableFiniteNumber(
+  obj: Record<string, unknown>,
+  field: string,
+  label: string
+): number | null {
+  const val = obj[field];
+  if (val === undefined || val === null) {
+    return null;
+  }
+  if (typeof val !== 'number' || !Number.isFinite(val)) {
+    unexpected(`Expected nullable finite number ${label}.${field}`);
+  }
+  return val;
+}
+
+function parseTransportPlaceSuggestion(body: unknown): TransportPlaceSuggestion {
+  const obj = asRecord(body, 'TransportPlaceSuggestion');
+  return {
+    ref_id: asString(obj, 'ref_id', 'TransportPlaceSuggestion'),
+    name: asString(obj, 'name', 'TransportPlaceSuggestion'),
+    address: asString(obj, 'address', 'TransportPlaceSuggestion'),
+    lat: asNullableFiniteNumber(obj, 'lat', 'TransportPlaceSuggestion'),
+    lng: asNullableFiniteNumber(obj, 'lng', 'TransportPlaceSuggestion'),
+  };
+}
+
+export function parseTransportAutocompleteResponse(body: unknown): TransportAutocompleteResponse {
+  const obj = asRecord(body, 'TransportAutocompleteResponse');
+  if (!Array.isArray(obj.items)) {
+    unexpected('Expected array TransportAutocompleteResponse.items');
+  }
+  const providerMode = obj.provider_mode;
+  if (providerMode !== 'mock' && providerMode !== 'vietmap') {
+    unexpected('Expected valid TransportAutocompleteResponse.provider_mode');
+  }
+  return {
+    items: obj.items.map(parseTransportPlaceSuggestion),
+    provider_mode: providerMode,
+  };
+}
+
+export function parseTransportPlaceDetail(body: unknown): TransportPlaceDetail {
+  const obj = asRecord(body, 'TransportPlaceDetail');
+  return {
+    ref_id: asString(obj, 'ref_id', 'TransportPlaceDetail'),
+    name: asString(obj, 'name', 'TransportPlaceDetail'),
+    address: asString(obj, 'address', 'TransportPlaceDetail'),
+    lat: asFiniteNumber(obj, 'lat', 'TransportPlaceDetail'),
+    lng: asFiniteNumber(obj, 'lng', 'TransportPlaceDetail'),
+  };
+}
