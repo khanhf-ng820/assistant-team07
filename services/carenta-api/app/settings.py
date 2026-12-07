@@ -155,3 +155,31 @@ def load_gemini_settings(environ: Mapping[str, str] | None = None) -> GeminiSett
         model=model,
         timeout_ms=DEFAULT_GEMINI_TIMEOUT_MS,
     )
+
+
+DEFAULT_VIETMAP_BASE_URL = "https://maps.vietmap.vn/api"
+DEFAULT_VIETMAP_TIMEOUT_MS = 8_000
+
+
+@dataclass(frozen=True)
+class VietMapSettings:
+    """Backend-only VietMap Maps API v4 configuration with secret-wrapped API key."""
+
+    api_key: SecretStr
+    base_url: str = DEFAULT_VIETMAP_BASE_URL
+    timeout_ms: int = DEFAULT_VIETMAP_TIMEOUT_MS
+
+
+def load_vietmap_settings(environ: Mapping[str, str] | None = None) -> VietMapSettings | None:
+    """Return VietMap v4 settings, or ``None`` when ``VIETMAP_API_KEY`` is unset."""
+    env = os.environ if environ is None else environ
+    api_key = env.get("VIETMAP_API_KEY", "").strip()
+    if not api_key:
+        return None
+
+    base_url = env.get("VIETMAP_BASE_URL", "").strip() or DEFAULT_VIETMAP_BASE_URL
+    return VietMapSettings(
+        api_key=SecretStr(api_key),
+        base_url=base_url.rstrip("/"),
+        timeout_ms=DEFAULT_VIETMAP_TIMEOUT_MS,
+    )

@@ -47,3 +47,15 @@ _Avoid_: AI transaction, Parsed transaction, Auto-saved expense
 **Voice Capture**:
 A bounded, single-purchase Vietnamese audio recording (at most 30 seconds) converted into a recognized transcript and Capture Draft.
 _Avoid_: Voice note, Voice transaction, Itemized voice split
+
+**Transport Recommendation**:
+A budget-aware comparison of travel options (public transit, ride-hail estimates, and walking) between an origin and destination for one Student Identity, paired with optional AI phrasing against Safe-to-Spend.
+_Avoid_: Ride quote, Live fare, Map route
+
+**Fare Estimate**:
+A deterministic integer-VND travel cost—exact for public transit (bus or Metro Line 1) or a `[min, max]` range for ride-hail tiers—computed from versioned public tariffs and never invented by an LLM.
+_Avoid_: Real-time price, AI price, Surge quote
+
+**Transit Leg**:
+One contiguous segment of a public-transport itinerary (walking to a stop, riding one bus route or Metro Line 1 segment, or transferring between stops) derived from CARENTA's local HCMC transit network.
+_Avoid_: Map step, Polyline

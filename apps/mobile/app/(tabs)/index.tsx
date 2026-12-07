@@ -111,6 +111,22 @@ export default function StatsScreen() {
             <Text style={styles.viewDetailButtonText}>Lịch sử giao dịch</Text>
             <Text style={styles.viewDetailChevron}>›</Text>
           </PressableScale>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel="Tìm đường tiết kiệm"
+            onPress={() => router.push('/transport')}
+            hitSlop={8}
+            style={({ pressed }) => [styles.transportQuickAction, pressed && styles.pressed]}
+            testID="home-transport-quick-action"
+          >
+            <View style={styles.transportQuickActionTextGroup}>
+              <Text style={styles.transportQuickActionTitle}>Tìm đường tiết kiệm</Text>
+              <Text style={styles.transportQuickActionSubtitle}>
+                So sánh chi phí đi lại theo Safe-to-Spend
+              </Text>
+            </View>
+            <Text style={styles.viewDetailChevron}>›</Text>
+          </PressableScale>
         </View>
 
         {/* Monthly Budget Summary Card */}
@@ -163,6 +179,33 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     gap: 8,
+  },
+  transportQuickAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 56,
+    borderRadius: 14,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.primaryLight,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    gap: 12,
+  },
+  transportQuickActionTextGroup: {
+    flex: 1,
+    gap: 2,
+  },
+  transportQuickActionTitle: {
+    ...type.bodyBold,
+    color: colors.primary,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  transportQuickActionSubtitle: {
+    ...type.caption,
+    color: colors.textSecondary,
   },
   viewDetailButtonText: {
     ...type.bodyBold,

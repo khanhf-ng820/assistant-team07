@@ -23,6 +23,10 @@ import {
   type TransactionListQuery,
   type TransactionListResponse,
   type TransactionResponse,
+  type TransportAutocompleteResponse,
+  type TransportPlaceDetail,
+  type TransportRecommendRequest,
+  type TransportRecommendResponse,
   type TriggerDismissResponse,
   type VoiceCaptureDraft,
   type VoiceCaptureRequest,
@@ -42,6 +46,9 @@ import {
   parseSpendingReport,
   parseTransaction,
   parseTransactionList,
+  parseTransportAutocompleteResponse,
+  parseTransportPlaceDetail,
+  parseTransportRecommendResponse,
   parseTriggerDismissResponse,
   parseVoiceCaptureDraft,
 } from '../api/contracts';
@@ -170,6 +177,18 @@ export interface CarentaApiClient {
     payload: VoiceCaptureRequest,
     options?: RequestOptions
   ) => Promise<VoiceCaptureDraft>;
+  recommendTransport: (
+    payload: TransportRecommendRequest,
+    options?: RequestOptions
+  ) => Promise<TransportRecommendResponse>;
+  autocompleteTransportPlaces: (
+    query: string,
+    options?: RequestOptions
+  ) => Promise<TransportAutocompleteResponse>;
+  getTransportPlaceDetail: (
+    refId: string,
+    options?: RequestOptions
+  ) => Promise<TransportPlaceDetail>;
 }
 
 export type RuntimeAuthMode =
@@ -1062,6 +1081,28 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
         timeoutMs: VOICE_CAPTURE_TIMEOUT_MS,
         signal: reqOptions?.signal,
       }),
+    recommendTransport: (payload, reqOptions) =>
+      requestJson('/api/v1/transport/recommend', parseTransportRecommendResponse, {
+        method: 'POST',
+        body: payload,
+        signal: reqOptions?.signal,
+      }),
+    autocompleteTransportPlaces: (query, reqOptions) =>
+      requestJson(
+        `/api/v1/transport/autocomplete${buildQuery({ q: query })}`,
+        parseTransportAutocompleteResponse,
+        {
+          signal: reqOptions?.signal,
+        }
+      ),
+    getTransportPlaceDetail: (refId, reqOptions) =>
+      requestJson(
+        `/api/v1/transport/place${buildQuery({ ref_id: refId })}`,
+        parseTransportPlaceDetail,
+        {
+          signal: reqOptions?.signal,
+        }
+      ),
   };
 
   return {
