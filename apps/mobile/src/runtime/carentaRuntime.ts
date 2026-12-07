@@ -75,6 +75,7 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 const HEALTH_TIMEOUT_MS = 5_000;
 const RECEIPT_TIMEOUT_MS = 30_000;
 const VOICE_CAPTURE_TIMEOUT_MS = 25_000;
+const REPORT_TIMEOUT_MS = 20_000;
 const REFRESH_LEEWAY_SECONDS = 30;
 
 export interface RequestOptions {
@@ -911,6 +912,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
         `reports:${qs ? qs.slice(1) : 'default'}`,
         () =>
           requestJson(`/api/v1/reports${qs}`, parseSpendingReport, {
+            timeoutMs: REPORT_TIMEOUT_MS,
             signal: readOptions?.signal,
           }),
         readOptions

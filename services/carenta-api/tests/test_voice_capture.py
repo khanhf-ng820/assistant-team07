@@ -750,3 +750,103 @@ def test_normalize_voice_draft_multi_item_preserves_valid_items_with_partial_neg
     assert len(draft.items) == 2
     assert [item.amount for item in draft.items] == [45_000, 5_000]
     assert all(item.occurred_on == dt.date(2026, 11, 28) for item in draft.items)
+
+
+def test_normalize_voice_draft_legacy_recovery_multi_day_negation_and_clock_time():
+    now_utc = dt.datetime(2026, 11, 29, 3, 0, tzinfo=dt.timezone.utc)  # 10:00 +07:00
+
+    # 1. Legacy single draft recovers amount from recognized_text even when description lacks amount
+    legacy_single = normalize_voice_draft(
+        {"recognized_text": "Ăn phở 45k", "amount": None, "category": "food", "description": "Ăn phở"},
+        now=now_utc,
+    )
+    assert legacy_single.amount == 45_000
+    assert legacy_single.has_low_confidence is False
+
+    # Legacy single draft detects 2 amounts in transcript even with short description
+    legacy_multi = normalize_voice_draft(
+        {
+            "recognized_text": "Ăn phở 45k và gửi xe 5k",
+            "amount": 45_000,
+            "category": "food",
+            "description": "Ăn phở",
+        },
+        now=now_utc,
+    )
+    assert legacy_multi.amount is None
+    assert legacy_multi.has_low_confidence is True
+
+    # 2. Multi-day clip resolves per-clause dates and flags ambiguous unmatched items
+    multi_day = normalize_voice_draft(
+        {
+            "recognized_text": "Hôm qua ăn phở 45k, hôm nay gửi xe 5k",
+            "items": [
+                {"amount": 45_000, "category": "food", "description": "Ăn phở"},
+                {"amount": 5_000, "category": "transport", "description": "Gửi xe"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert multi_day.items[0].occurred_on == dt.date(2026, 11, 28)
+    assert multi_day.items[1].occurred_on == dt.date(2026, 11, 29)
+
+    ambiguous_day = normalize_voice_draft(
+        {
+            "recognized_text": "Hôm qua ăn gì đó, hôm nay mua gì đó",
+            "items": [
+                {"amount": 45_000, "category": "food", "description": "Khoản 1"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert ambiguous_day.items[0].occurred_on is None
+    assert "occurred_on" in ambiguous_day.items[0].uncertain_fields
+    assert ambiguous_day.items[0].has_low_confidence is True
+
+    # 3. Full-clip negation rejects even when provider returns an item
+    full_negated = normalize_voice_draft(
+        {
+            "recognized_text": "Không mua cà phê 25k",
+            "items": [
+                {"amount": 25_000, "category": "food", "description": "Cà phê"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert full_negated.amount is None
+    assert full_negated.has_low_confidence is True
+    assert full_negated.items == []
+
+    # Mixed-clip negation excludes negated item while preserving valid items
+    mixed_negated = normalize_voice_draft(
+        {
+            "recognized_text": "Ăn phở 45k, không mua trà sữa 35k",
+            "items": [
+                {"amount": 45_000, "category": "food", "description": "Ăn phở"},
+                {
+                    "amount": 35_000,
+                    "category": "food",
+                    "description": "Trà sữa",
+                    "has_low_confidence": True,
+                },
+            ],
+        },
+        now=now_utc,
+    )
+    assert len(mixed_negated.items) == 1
+    assert mixed_negated.items[0].description == "Ăn phở"
+    assert mixed_negated.items[0].amount == 45_000
+
+    # 4. Single item inside items[] recovers spoken clock time from recognized_text
+    timed_single = normalize_voice_draft(
+        {
+            "recognized_text": "Hôm qua uống cà phê 25k lúc 8h sáng",
+            "items": [
+                {"amount": 25_000, "category": "food", "description": "Cà phê"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert len(timed_single.items) == 1
+    assert timed_single.items[0].timestamp is not None
+    assert timed_single.items[0].timestamp.hour == 8

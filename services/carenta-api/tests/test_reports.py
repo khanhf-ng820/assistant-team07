@@ -269,3 +269,108 @@ def test_reports_normalize_english_category_keys_and_handle_blocked_response_tex
     assert cats["Di chuyển"]["amount"] == 50_000
     assert "food" not in cats
     assert "transport" not in cats
+
+
+def test_reports_quota_dedup_severity_badge_and_daily_avg_rounding() -> None:
+    import asyncio
+    from app.reports import build_spending_report
+    from app.reports_gemini import (
+        ReportCoachQuotaTracker,
+        SpendingReportService,
+        _GeminiCoachCard,
+        _normalize_cards,
+    )
+    from app.schemas import CoachingNudgeItem, TransactionResponse
+
+    now = dt.datetime(2026, 11, 25, 10, 0, tzinfo=dt.timezone.utc)
+    tx_small = TransactionResponse(
+        id="t-small",
+        amount=3_500,
+        kind="expense",
+        category="food",
+        date=dt.date(2026, 11, 25),
+        note="Trà đá",
+        idempotency_key="tx-small-1",
+        created_at=now,
+    )
+    rep = build_spending_report([tx_small], period="week", today=dt.date(2026, 11, 25))
+    watch_cards = [n for n in rep.coaching_nudges if n.id.startswith("watch-")]
+    assert len(watch_cards) == 1
+    assert "500" in watch_cards[0].message
+
+    normalized = _normalize_cards(
+        [
+            _GeminiCoachCard(
+                title="Cảnh báo",
+                message="Chi nhiều",
+                advice="Giảm bớt",
+                severity="warning",
+                badge_label="Tiếp tục phát huy",
+                category="food",
+                suggested_daily_cut=10_000,
+            )
+        ]
+    )
+    assert normalized[0].badge_label == "Cần điều chỉnh gấp"
+    assert normalized[0].category == "Ăn uống"
+
+    class _SlowCountingCoach:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def generate_nudges(self, *, report, recent_expenses):
+            self.calls += 1
+            await asyncio.sleep(0.02)
+            return [
+                CoachingNudgeItem(
+                    id="c1",
+                    title="Tiêu đề",
+                    message=f"Tổng {report.total_expense}",
+                    advice="Theo dõi tiếp",
+                    severity="info",
+                    badge_label="Theo dõi",
+                    category="Ăn uống",
+                    suggested_daily_cut=0,
+                )
+            ]
+
+    async def _exercise() -> None:
+        coach = _SlowCountingCoach()
+        tracker = ReportCoachQuotaTracker(
+            per_user_daily_limit=1,
+            service_daily_limit=5,
+            clock=lambda: dt.date(2026, 11, 25),
+        )
+        service = SpendingReportService(coach=coach, quota_tracker=tracker)
+        r1, r2 = await asyncio.gather(
+            service.build_report(
+                user_id="u1",
+                transactions=[tx_small],
+                ledger_revision=1,
+                period="week",
+                today=dt.date(2026, 11, 25),
+            ),
+            service.build_report(
+                user_id="u1",
+                transactions=[tx_small],
+                ledger_revision=1,
+                period="week",
+                today=dt.date(2026, 11, 25),
+            ),
+        )
+        assert r1.engine == "gemini_report_coach"
+        assert r2.engine == "gemini_report_coach"
+        assert coach.calls == 1
+
+        # Next revision hits per_user_daily_limit=1 and falls back cleanly without calling Gemini
+        r3 = await service.build_report(
+            user_id="u1",
+            transactions=[tx_small],
+            ledger_revision=2,
+            period="week",
+            today=dt.date(2026, 11, 25),
+        )
+        assert r3.engine == "deterministic_zero_llm_math"
+        assert coach.calls == 1
+
+    asyncio.run(_exercise())

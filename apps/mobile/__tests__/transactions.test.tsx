@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
 import { Alert, Text } from 'react-native';
 import type { BudgetSummaryResponse, TransactionResponse } from '../src/api/contracts';
+import { ApiError } from '../src/api/errors';
 import { AuthProvider } from '../src/auth/AuthContext';
-import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
+import { LedgerProvider, resolveCategoryId, useLedger } from '../src/context/LedgerContext';
 import type { CarentaApiClient, CarentaRuntime } from '../src/runtime/carentaRuntime';
 import TransactionsHistoryScreen from '../app/transactions';
 
@@ -236,6 +237,190 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
     await waitFor(() => {
       expect(screen.getByTestId('probe-cat')).toHaveTextContent('food');
       expect(screen.getByTestId('probe-limit')).toHaveTextContent('0');
+    });
+  });
+
+  it('guards resolveCategoryId against Object.prototype keys, reconciles 404 delete & dailyBudget, and preserves concurrent saves during hydration', async () => {
+    expect(resolveCategoryId('toString')).toBe('other');
+    expect(resolveCategoryId('constructor')).toBe('other');
+
+    let resolveHydrateList!: (value: {
+      data: { items: TransactionResponse[]; total: number; total_income: number; total_expense: number };
+      fromCache: false;
+    }) => void;
+    let listCallCount = 0;
+    const listTransactions = jest.fn(async () => {
+      listCallCount += 1;
+      if (listCallCount === 1) {
+        return new Promise<{
+          data: { items: TransactionResponse[]; total: number; total_income: number; total_expense: number };
+          fromCache: false;
+        }>((resolve) => {
+          resolveHydrateList = resolve;
+        });
+      }
+      return {
+        data: {
+          items: [
+            {
+              id: 'tx-concurrent',
+              amount: 45000,
+              kind: 'expense' as const,
+              category: 'food',
+              date: '2026-12-06',
+              note: 'Bún bò',
+              idempotency_key: 'tx-concurrent-1',
+              created_at: '2026-12-06T03:00:00Z',
+            },
+          ],
+          total: 1,
+          total_income: 0,
+          total_expense: 45000,
+        },
+        fromCache: false as const,
+      };
+    });
+
+    const getBudgetSummary = jest
+      .fn()
+      .mockResolvedValueOnce({
+        data: {
+          cash: 500000,
+          total_income: 0,
+          total_expense: 0,
+          unpaid_commitments: 0,
+          savings_allocated: 0,
+          savings_reserved: 0,
+          protected: 0,
+          safe_to_spend: 500000,
+          funding_shortfall: 0,
+          days_remaining: 25,
+          daily_budget: 20000,
+          spent_today: 0,
+          remaining_today: 20000,
+          is_overspent_today: false,
+          overspent_amount_today: 0,
+          subsequent_daily_budget: 0,
+          is_period_exhausted: false,
+          engine: 'deterministic_zero_llm_math',
+        } satisfies BudgetSummaryResponse,
+        fromCache: false as const,
+      })
+      .mockResolvedValue({
+        data: {
+          cash: 500000,
+          total_income: 0,
+          total_expense: 0,
+          unpaid_commitments: 0,
+          savings_allocated: 0,
+          savings_reserved: 0,
+          protected: 0,
+          safe_to_spend: 500000,
+          funding_shortfall: 0,
+          days_remaining: 25,
+          daily_budget: 25000,
+          spent_today: 0,
+          remaining_today: 25000,
+          is_overspent_today: false,
+          overspent_amount_today: 0,
+          subsequent_daily_budget: 0,
+          is_period_exhausted: false,
+          engine: 'deterministic_zero_llm_math',
+        } satisfies BudgetSummaryResponse,
+        fromCache: false as const,
+      });
+
+    const deleteTransactionApi = jest.fn(async () => {
+      throw new ApiError({
+        code: 'NOT_FOUND',
+        message: 'Not found',
+        status: 404,
+        retryable: false,
+      });
+    });
+
+    const apiClient = {
+      getBudgetSummary,
+      getActiveGoal: jest.fn(async () => {
+        throw new Error('none');
+      }),
+      listTransactions,
+      deleteTransaction: deleteTransactionApi,
+    } as unknown as CarentaApiClient;
+
+    const snapshot = {
+      status: 'local_dev' as const,
+      isApiConfigured: true,
+      authMode: { kind: 'local_dev' as const },
+      student: null,
+      error: null,
+      canRetryRestore: false,
+      apiBaseUrl: 'http://localhost:8000',
+    };
+    const runtime: CarentaRuntime = {
+      getSnapshot: () => snapshot,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient,
+    };
+
+    let ledgerRef!: ReturnType<typeof useLedger>;
+    function Probe() {
+      const ctx = useLedger();
+      ledgerRef = ctx;
+      return (
+        <>
+          <Text testID="race-count">{String(ctx.transactions.length)}</Text>
+          <Text testID="race-limit">{String(ctx.dailyBudgetLimit)}</Text>
+        </>
+      );
+    }
+
+    await render(
+      <AuthProvider runtime={runtime}>
+        <LedgerProvider>
+          <Probe />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(listTransactions).toHaveBeenCalledTimes(1));
+
+    // Confirm an expense BEFORE the first stale hydration snapshot returns
+    await act(async () => {
+      ledgerRef.addConfirmedExpense({
+        id: 'tx-concurrent',
+        amount: 45000,
+        kind: 'expense',
+        category: 'food',
+        date: '2026-12-06',
+        note: 'Bún bò',
+        idempotency_key: 'tx-concurrent-1',
+        created_at: '2026-12-06T03:00:00Z',
+      });
+
+      resolveHydrateList({
+        data: { items: [], total: 0, total_income: 0, total_expense: 0 },
+        fromCache: false,
+      });
+    });
+
+    await waitFor(() => {
+      expect(listTransactions).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('race-count')).toHaveTextContent('1');
+    });
+
+    // 404 on DELETE is treated as already absent and refreshes dailyBudgetLimit
+    let delResult!: Awaited<ReturnType<typeof ledgerRef.deleteTransaction>>;
+    await act(async () => {
+      delResult = await ledgerRef.deleteTransaction('tx-concurrent');
+    });
+    expect(delResult).toEqual({ ok: true });
+    await waitFor(() => {
+      expect(screen.getByTestId('race-count')).toHaveTextContent('0');
+      expect(screen.getByTestId('race-limit')).toHaveTextContent('25000');
     });
   });
 });

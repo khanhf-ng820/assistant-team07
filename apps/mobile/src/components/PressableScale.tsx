@@ -6,6 +6,7 @@ import {
   PressableProps,
   PressableStateCallbackType,
   StyleProp,
+  StyleSheet,
   ViewStyle,
 } from 'react-native';
 
@@ -65,7 +66,7 @@ export function usePressScaleAnimation({
     [disabled, opacityAnim, scaleAnim]
   );
 
-  return { onPressIn, onPressOut, animatedStyle };
+  return { onPressIn, onPressOut, animatedStyle, scaleAnim, opacityAnim };
 }
 
 export interface PressableScaleProps extends Omit<PressableProps, 'style'> {
@@ -90,7 +91,8 @@ export function PressableScale({
   const {
     onPressIn: animatePressIn,
     onPressOut: animatePressOut,
-    animatedStyle,
+    scaleAnim,
+    opacityAnim,
   } = usePressScaleAnimation({ activeScale, activeOpacity, disabled });
 
   const handlePressIn = (event: GestureResponderEvent) => {
@@ -108,7 +110,15 @@ export function PressableScale({
   };
 
   const baseStyle = typeof style === 'function' ? style({ pressed }) : style;
+  const flatBaseStyle = baseStyle ? StyleSheet.flatten(baseStyle) : undefined;
+  const callerTransforms = Array.isArray(flatBaseStyle?.transform) ? flatBaseStyle.transform : [];
   const styleItems = Array.isArray(baseStyle) ? baseStyle : [baseStyle];
+  const composedAnimatedStyle = disabled
+    ? undefined
+    : {
+        opacity: opacityAnim,
+        transform: [...callerTransforms, { scale: scaleAnim }],
+      };
 
   return (
     <AnimatedPressable
@@ -116,7 +126,7 @@ export function PressableScale({
       disabled={disabled}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
-      style={[...styleItems, animatedStyle]}
+      style={[...styleItems, composedAnimatedStyle]}
     >
       {typeof children === 'function' ? children({ pressed }) : children}
     </AnimatedPressable>

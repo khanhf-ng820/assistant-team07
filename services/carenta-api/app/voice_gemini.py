@@ -85,7 +85,7 @@ def _build_voice_prompt(reference_now: dt.datetime, duration_ms: int | None) -> 
         "  * uncertain_fields: list of field names with uncertainty (e.g. ['amount']).\n"
         "  * has_low_confidence: true if negated/not purchased, or missing/ambiguous amount.\n"
         "- Also populate top-level amount, currency, category, merchant, description, occurred_on, timestamp, uncertain_fields, has_low_confidence from the FIRST item in items (or null/true if no valid expense).\n"
-        "Rules: Never invent missing amounts or merchants. If the clip is silence, noise, or negation/non-purchase (e.g. 'không mua cà phê'), set items=[], amount=null, currency=null, has_low_confidence=true, and include 'amount' in uncertain_fields. Split distinct purchases into separate items in items[]."
+        "Rules: Never invent missing amounts or merchants. If the clip is silence, noise, or full negation/non-purchase (e.g. 'không mua cà phê'), set items=[], amount=null, currency=null, has_low_confidence=true, and include 'amount' in uncertain_fields. Split distinct purchases into separate items in items[]. For mixed clips with a negated non-purchase (e.g. 'ăn phở 45k, không mua trà sữa 35k'), omit the negated non-purchase from items[] and include only actual purchases."
     )
 
 

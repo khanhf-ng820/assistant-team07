@@ -50,16 +50,54 @@ export function Button({
   });
 
   const flatStyle = style ? StyleSheet.flatten(style) : undefined;
-  const wrapperLayoutStyle: ViewStyle | undefined = flatStyle
-    ? {
-        ...(flatStyle.flex !== undefined ? { flex: flatStyle.flex } : {}),
-        ...(flatStyle.flexGrow !== undefined ? { flexGrow: flatStyle.flexGrow } : {}),
-        ...(flatStyle.flexShrink !== undefined ? { flexShrink: flatStyle.flexShrink } : {}),
-        ...(flatStyle.flexBasis !== undefined ? { flexBasis: flatStyle.flexBasis } : {}),
-        ...(flatStyle.width !== undefined ? { width: flatStyle.width } : {}),
-        ...(flatStyle.alignSelf !== undefined ? { alignSelf: flatStyle.alignSelf } : {}),
-      }
-    : undefined;
+  let wrapperLayoutStyle: ViewStyle | undefined;
+  let innerStyle: ViewStyle | undefined;
+  if (flatStyle) {
+    const {
+      flex,
+      flexGrow,
+      flexShrink,
+      flexBasis,
+      width,
+      minWidth,
+      maxWidth,
+      alignSelf,
+      margin,
+      marginTop,
+      marginBottom,
+      marginLeft,
+      marginRight,
+      marginHorizontal,
+      marginVertical,
+      ...restStyle
+    } = flatStyle;
+    wrapperLayoutStyle = {
+      ...(flex !== undefined ? { flex } : {}),
+      ...(flexGrow !== undefined ? { flexGrow } : {}),
+      ...(flexShrink !== undefined ? { flexShrink } : {}),
+      ...(flexBasis !== undefined ? { flexBasis } : {}),
+      ...(width !== undefined ? { width } : {}),
+      ...(minWidth !== undefined ? { minWidth } : {}),
+      ...(maxWidth !== undefined ? { maxWidth } : {}),
+      ...(alignSelf !== undefined ? { alignSelf } : {}),
+      ...(margin !== undefined ? { margin } : {}),
+      ...(marginTop !== undefined ? { marginTop } : {}),
+      ...(marginBottom !== undefined ? { marginBottom } : {}),
+      ...(marginLeft !== undefined ? { marginLeft } : {}),
+      ...(marginRight !== undefined ? { marginRight } : {}),
+      ...(marginHorizontal !== undefined ? { marginHorizontal } : {}),
+      ...(marginVertical !== undefined ? { marginVertical } : {}),
+    };
+    innerStyle = restStyle;
+  }
+  const shouldFillWrapper = Boolean(
+    wrapperLayoutStyle &&
+      (wrapperLayoutStyle.width !== undefined ||
+        wrapperLayoutStyle.flex !== undefined ||
+        wrapperLayoutStyle.flexGrow !== undefined ||
+        wrapperLayoutStyle.flexBasis !== undefined ||
+        wrapperLayoutStyle.alignSelf === 'stretch')
+  );
 
   // Sizing maps (maintaining >= 48x48dp touch target)
   const sizeStyles: Record<ButtonSize, ViewStyle> = {
@@ -103,9 +141,10 @@ export function Button({
           styles.base,
           sizeStyles[size],
           variantStyles[variant],
+          shouldFillWrapper && styles.fillWrapper,
           disabled && styles.disabled,
           pressed && isInteractive && styles.pressed,
-          style,
+          innerStyle,
         ]}
       >
         {loading ? (
@@ -141,6 +180,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: radius.md,
     gap: spacing.sm,
+  },
+  fillWrapper: {
+    width: '100%',
   },
   pressed: {
     opacity: 0.85,

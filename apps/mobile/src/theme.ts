@@ -35,6 +35,7 @@ export const colors = {
   warningLight: '#FFFBEB',
   warningBorder: '#FDE68A',
   warningText: '#B45309',
+  infoSoft: '#DBEAFE',
 
   // Surfaces & Backgrounds
   background: '#F8FAFC',

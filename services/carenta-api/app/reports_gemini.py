@@ -8,11 +8,12 @@ import inspect
 import json
 import logging
 import threading
+from collections.abc import Callable
 from typing import Any, Literal, Protocol
 
 from google import genai
 from google.genai import errors as genai_errors, types
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.reports import build_spending_report, resolve_report_category_label
 from app.repository import get_current_date
@@ -114,8 +115,10 @@ def _normalize_cards(raw_cards: list[_GeminiCoachCard]) -> list[CoachingNudgeIte
         if not title or not message or not advice:
             continue
         severity = card.severity
-        badge = (card.badge_label or "").strip() or _DEFAULT_BADGE_LABELS[severity]
+        badge = _DEFAULT_BADGE_LABELS[severity]
         daily_cut = max(0, int(card.suggested_daily_cut)) if severity != "positive" else 0
+        raw_cat = card.category.strip() if isinstance(card.category, str) else ""
+        normalized_category = resolve_report_category_label(raw_cat) if raw_cat else None
         normalized.append(
             CoachingNudgeItem(
                 id=f"gemini-card-{idx}",
@@ -124,7 +127,7 @@ def _normalize_cards(raw_cards: list[_GeminiCoachCard]) -> list[CoachingNudgeIte
                 advice=advice,
                 severity=severity,
                 badge_label=badge,
-                category=card.category.strip() if isinstance(card.category, str) and card.category.strip() else None,
+                category=normalized_category,
                 suggested_daily_cut=daily_cut,
             )
         )
@@ -192,18 +195,79 @@ class GeminiReportCoach:
         return cards or None
 
 
+class ReportCoachQuotaTracker:
+    """Thread-safe daily and concurrency quota tracker for AI report coaching."""
+
+    def __init__(
+        self,
+        *,
+        per_user_daily_limit: int = 20,
+        service_daily_limit: int = 200,
+        max_in_flight: int = 10,
+        clock: Callable[[], dt.date] | None = None,
+    ) -> None:
+        if per_user_daily_limit <= 0 or service_daily_limit <= 0 or max_in_flight <= 0:
+            raise ValueError("Report coach quota limits must be positive integers.")
+        self._per_user_daily_limit = per_user_daily_limit
+        self._service_daily_limit = service_daily_limit
+        self._max_in_flight = max_in_flight
+        self._clock = clock or get_current_date
+        self._lock = threading.Lock()
+        self._current_date: dt.date | None = None
+        self._service_count = 0
+        self._user_counts: dict[str, int] = {}
+        self._in_flight = 0
+
+    def try_reserve(self, user_id: str) -> bool:
+        """Atomically reserve one daily and in-flight coach slot, or return False when exhausted."""
+        today = self._clock()
+        with self._lock:
+            if today != self._current_date:
+                self._current_date = today
+                self._service_count = 0
+                self._user_counts.clear()
+
+            user_count = self._user_counts.get(user_id, 0)
+            if (
+                user_count >= self._per_user_daily_limit
+                or self._service_count >= self._service_daily_limit
+                or self._in_flight >= self._max_in_flight
+            ):
+                return False
+
+            self._user_counts[user_id] = user_count + 1
+            self._service_count += 1
+            self._in_flight += 1
+            return True
+
+    def release_in_flight(self) -> None:
+        """Release one in-flight slot after provider generation completes or fails."""
+        with self._lock:
+            self._in_flight = max(0, self._in_flight - 1)
+
+
 class SpendingReportService:
     """Builds spending reports with Gemini AI coaching cards + revision-scoped cache."""
 
-    def __init__(self, coach: ReportCoachProtocol | None = None) -> None:
+    def __init__(
+        self,
+        coach: ReportCoachProtocol | None = None,
+        quota_tracker: ReportCoachQuotaTracker | None = None,
+    ) -> None:
         self._coach = coach
+        self._quota_tracker = quota_tracker or ReportCoachQuotaTracker()
         self._lock = threading.Lock()
         self._cache: dict[tuple[str, ReportPeriod, str, int], list[CoachingNudgeItem]] = {}
+        self._in_flight: dict[
+            tuple[str, ReportPeriod, str, int],
+            asyncio.Future[list[CoachingNudgeItem] | None],
+        ] = {}
 
     def set_coach(self, coach: ReportCoachProtocol | None) -> None:
         with self._lock:
             self._coach = coach
             self._cache.clear()
+            self._in_flight.clear()
 
     async def build_report(
         self,
@@ -224,11 +288,58 @@ class SpendingReportService:
             return report
 
         cache_key = (user_id, period, ref_date.isoformat(), ledger_revision)
+        loop = asyncio.get_running_loop()
+        leader_future: asyncio.Future[list[CoachingNudgeItem] | None] | None = None
+        existing_future: asyncio.Future[list[CoachingNudgeItem] | None] | None = None
+
         with self._lock:
             cached = self._cache.get(cache_key)
-        if cached is not None:
+            if cached is not None:
+                return report.model_copy(
+                    update={"coaching_nudges": cached, "engine": "gemini_report_coach"}
+                )
+            existing = self._in_flight.get(cache_key)
+            if existing is not None and existing.get_loop() is loop:
+                existing_future = existing
+
+        if existing_future is not None:
+            try:
+                shared_nudges = await asyncio.shield(existing_future)
+            except Exception:
+                return report
+            if not shared_nudges:
+                return report
             return report.model_copy(
-                update={"coaching_nudges": cached, "engine": "gemini_report_coach"}
+                update={"coaching_nudges": shared_nudges, "engine": "gemini_report_coach"}
+            )
+
+        if not self._quota_tracker.try_reserve(user_id):
+            return report
+
+        with self._lock:
+            cached = self._cache.get(cache_key)
+            if cached is not None:
+                self._quota_tracker.release_in_flight()
+                return report.model_copy(
+                    update={"coaching_nudges": cached, "engine": "gemini_report_coach"}
+                )
+            existing = self._in_flight.get(cache_key)
+            if existing is not None and existing.get_loop() is loop:
+                existing_future = existing
+            else:
+                leader_future = loop.create_future()
+                self._in_flight[cache_key] = leader_future
+
+        if existing_future is not None:
+            self._quota_tracker.release_in_flight()
+            try:
+                shared_nudges = await asyncio.shield(existing_future)
+            except Exception:
+                return report
+            if not shared_nudges:
+                return report
+            return report.model_copy(
+                update={"coaching_nudges": shared_nudges, "engine": "gemini_report_coach"}
             )
 
         in_period_expenses = sorted(
@@ -241,19 +352,29 @@ class SpendingReportService:
             reverse=True,
         )
 
-        maybe_nudges = active_coach.generate_nudges(
-            report=report,
-            recent_expenses=in_period_expenses,
-        )
-        nudges = await maybe_nudges if inspect.isawaitable(maybe_nudges) else maybe_nudges
+        nudges: list[CoachingNudgeItem] | None = None
+        try:
+            maybe_nudges = active_coach.generate_nudges(
+                report=report,
+                recent_expenses=in_period_expenses,
+            )
+            nudges = await maybe_nudges if inspect.isawaitable(maybe_nudges) else maybe_nudges
+            if nudges:
+                with self._lock:
+                    if len(self._cache) >= _MAX_CACHE_ENTRIES:
+                        oldest_key = next(iter(self._cache))
+                        self._cache.pop(oldest_key, None)
+                    self._cache[cache_key] = nudges
+        finally:
+            with self._lock:
+                if leader_future is not None and self._in_flight.get(cache_key) is leader_future:
+                    self._in_flight.pop(cache_key, None)
+            if leader_future is not None and not leader_future.done():
+                leader_future.set_result(nudges)
+            self._quota_tracker.release_in_flight()
+
         if not nudges:
             return report
-
-        with self._lock:
-            if len(self._cache) >= _MAX_CACHE_ENTRIES:
-                oldest_key = next(iter(self._cache))
-                self._cache.pop(oldest_key, None)
-            self._cache[cache_key] = nudges
 
         return report.model_copy(
             update={"coaching_nudges": nudges, "engine": "gemini_report_coach"}

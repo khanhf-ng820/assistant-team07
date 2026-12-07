@@ -386,3 +386,60 @@ def test_delete_habit_confirmed_transaction_cleans_habit_map():
     # Retrying confirm_habit after deletion must not crash with KeyError
     retried = repository.confirm_habit(owner, suggestion.id, today=today)
     assert retried is None or retried.id != confirmed.id
+
+
+def test_delete_transaction_endpoint_notifies_orchestrator_only_on_success():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.auth import AuthIdentity
+    from app.main import create_router
+    from app.repository import InMemoryRepository
+
+    class _SpyOrchestrator:
+        def __init__(self) -> None:
+            self.recorded: list[str] = []
+            self.mutated: list[str] = []
+
+        def on_transaction_recorded(self, user_id: str, _tx) -> None:
+            self.recorded.append(user_id)
+
+        def on_ledger_mutated(self, user_id: str) -> None:
+            self.mutated.append(user_id)
+
+    spy = _SpyOrchestrator()
+    repo = InMemoryRepository()
+    router = create_router(
+        get_current_identity=lambda: AuthIdentity(
+            user_id="del-orch-user",
+            email="del@hcmus.edu.vn",
+            role="authenticated",
+            auth_mode="local_dev",
+        ),
+        repo=repo,
+        orchestrator=spy,  # type: ignore[arg-type]
+    )
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    client = TestClient(app)
+
+    missing_res = client.delete("/api/v1/transactions/does-not-exist")
+    assert missing_res.status_code == 404
+    assert spy.mutated == []
+
+    created_res = client.post(
+        "/api/v1/transactions",
+        json={
+            "amount": 25000,
+            "kind": "expense",
+            "category": "food",
+            "date": "2026-11-26",
+            "idempotency_key": "del-orch-1",
+        },
+    )
+    assert created_res.status_code == 201
+    tx_id = created_res.json()["id"]
+
+    del_res = client.delete(f"/api/v1/transactions/{tx_id}")
+    assert del_res.status_code == 204
+    assert spy.mutated == ["del-orch-user"]

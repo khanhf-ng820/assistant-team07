@@ -71,7 +71,7 @@ interface LedgerDataContextType {
   setActiveYearMonth: (year: number, month: number) => void;
   transactions: Transaction[];
   addTransaction: (tx: Omit<Transaction, 'id' | 'createdAt'>) => void;
-  addConfirmedExpense: (tx: TransactionResponse) => void;
+  addConfirmedExpense: (tx: TransactionResponse, overrides?: { time?: string }) => void;
   deleteTransaction: (id: string) => Promise<DeleteTransactionResult>;
   monthlySummary: MonthlyBudgetSummary;
   dailySummaries: Record<string, DailyExpenseSummary>;
@@ -129,7 +129,8 @@ export function resolveCategoryId(raw: string): CategoryId {
   if (Object.hasOwn(CATEGORIES, trimmed)) {
     return trimmed as CategoryId;
   }
-  return CATEGORY_NAME_MAP[trimmed.toLowerCase()] ?? 'other';
+  const normalized = trimmed.toLowerCase();
+  return Object.hasOwn(CATEGORY_NAME_MAP, normalized) ? CATEGORY_NAME_MAP[normalized] : 'other';
 }
 
 export function mapApiTransactionToLocal(tx: TransactionResponse): Transaction {
@@ -188,6 +189,7 @@ export function LedgerProvider({
     new Map()
   );
   const draftIdempotencyKeysRef = useRef<Map<string, string>>(new Map());
+  const ledgerMutationSeqRef = useRef(0);
 
   const isApiSessionReady = Boolean(
     auth?.isApiConfigured && (auth.status === 'authenticated' || auth.status === 'local_dev')
@@ -210,93 +212,101 @@ export function LedgerProvider({
 
     const hydrateFromApi = async () => {
       try {
-        const [summaryResult, goalResult, txListResult] = await Promise.all([
-          auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: true }),
-          typeof auth.apiClient.getActiveGoal === 'function'
-            ? auth.apiClient
-                .getActiveGoal(undefined, { allowOfflineFallback: true })
-                .catch(() => null)
-            : Promise.resolve(null),
-          typeof auth.apiClient.listTransactions === 'function'
-            ? auth.apiClient
-                .listTransactions(undefined, { allowOfflineFallback: true })
-                .catch(() => null)
-            : Promise.resolve(null),
-        ]);
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const startSeq = ledgerMutationSeqRef.current;
+          const [summaryResult, goalResult, txListResult] = await Promise.all([
+            auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: true }),
+            typeof auth.apiClient.getActiveGoal === 'function'
+              ? auth.apiClient
+                  .getActiveGoal(undefined, { allowOfflineFallback: true })
+                  .catch(() => null)
+              : Promise.resolve(null),
+            typeof auth.apiClient.listTransactions === 'function'
+              ? auth.apiClient
+                  .listTransactions(undefined, { allowOfflineFallback: true })
+                  .catch(() => null)
+              : Promise.resolve(null),
+          ]);
 
-        if (cancelled) {
-          return;
-        }
+          if (cancelled) {
+            return;
+          }
 
-        const summary = summaryResult.data;
-        const mappedTransactions = txListResult
-          ? txListResult.data.items
-              .filter((item) => item.kind === 'expense')
-              .map(mapApiTransactionToLocal)
-          : null;
+          if (ledgerMutationSeqRef.current !== startSeq) {
+            continue;
+          }
 
-        if (mappedTransactions !== null) {
-          setLedger({
-            transactions: mappedTransactions,
-            balanceBeforeRecordedExpenses: summary.cash + sumExpenses(mappedTransactions),
-          });
-          setDailyBudgetLimit(Math.max(0, summary.daily_budget));
-        }
+          const summary = summaryResult.data;
+          const mappedTransactions = txListResult
+            ? txListResult.data.items
+                .filter((item) => item.kind === 'expense')
+                .map(mapApiTransactionToLocal)
+            : null;
 
-        const hasServerState =
-          summary.cash !== 0 ||
-          summary.unpaid_commitments !== 0 ||
-          summary.savings_reserved !== 0 ||
-          summary.total_income !== 0 ||
-          summary.total_expense !== 0 ||
-          goalResult !== null ||
-          (mappedTransactions !== null && mappedTransactions.length > 0);
+          if (mappedTransactions !== null) {
+            setLedger({
+              transactions: mappedTransactions,
+              balanceBeforeRecordedExpenses: summary.cash + sumExpenses(mappedTransactions),
+            });
+            setDailyBudgetLimit(Math.max(0, summary.daily_budget));
+          }
 
-        if (!hasServerState) {
-          return;
-        }
+          const hasServerState =
+            summary.cash !== 0 ||
+            summary.unpaid_commitments !== 0 ||
+            summary.savings_reserved !== 0 ||
+            summary.total_income !== 0 ||
+            summary.total_expense !== 0 ||
+            goalResult !== null ||
+            (mappedTransactions !== null && mappedTransactions.length > 0);
 
-        if (mappedTransactions === null) {
-          reconcileBalance(summary.cash);
-          setDailyBudgetLimit(Math.max(0, summary.daily_budget));
-        }
+          if (!hasServerState) {
+            return;
+          }
 
-        if (goalResult) {
-          const activeGoal = goalResult.data;
-          // BudgetSummaryResponse exposes aggregate `unpaid_commitments` only until an
-          // itemized commitments endpoint exists; keep existing itemized entries when
-          // their sum still matches the server total so re-entering onboarding preserves them.
-          setOnboardingProfile((prev) => {
-            const prevCommitmentsTotal = (prev?.commitments ?? []).reduce(
-              (sum, item) => sum + item.amountVnd,
-              0
-            );
-            const commitments =
-              prev && prev.commitments.length > 0 && prevCommitmentsTotal === summary.unpaid_commitments
-                ? prev.commitments
-                : summary.unpaid_commitments > 0
-                  ? [
-                      {
-                        id: 'server-commitments',
-                        title: 'Khoản cố định đã lưu',
-                        amountVnd: summary.unpaid_commitments,
-                        dueDay: 1,
-                      },
-                    ]
-                  : [];
+          if (mappedTransactions === null) {
+            reconcileBalance(summary.cash);
+            setDailyBudgetLimit(Math.max(0, summary.daily_budget));
+          }
 
-            return {
-              monthlyAllowanceVnd: summary.cash,
-              commitments,
-              goal: {
-                title: activeGoal.title,
-                targetVnd: activeGoal.target_amount,
-                deadline: activeGoal.deadline,
-                initialSavedVnd: activeGoal.allocated_amount,
-              },
-              completedAt: activeGoal.created_at,
-            };
-          });
+          if (goalResult) {
+            const activeGoal = goalResult.data;
+            // BudgetSummaryResponse exposes aggregate `unpaid_commitments` only until an
+            // itemized commitments endpoint exists; keep existing itemized entries when
+            // their sum still matches the server total so re-entering onboarding preserves them.
+            setOnboardingProfile((prev) => {
+              const prevCommitmentsTotal = (prev?.commitments ?? []).reduce(
+                (sum, item) => sum + item.amountVnd,
+                0
+              );
+              const commitments =
+                prev && prev.commitments.length > 0 && prevCommitmentsTotal === summary.unpaid_commitments
+                  ? prev.commitments
+                  : summary.unpaid_commitments > 0
+                    ? [
+                        {
+                          id: 'server-commitments',
+                          title: 'Khoản cố định đã lưu',
+                          amountVnd: summary.unpaid_commitments,
+                          dueDay: 1,
+                        },
+                      ]
+                    : [];
+
+              return {
+                monthlyAllowanceVnd: summary.cash,
+                commitments,
+                goal: {
+                  title: activeGoal.title,
+                  targetVnd: activeGoal.target_amount,
+                  deadline: activeGoal.deadline,
+                  initialSavedVnd: activeGoal.allocated_amount,
+                },
+                completedAt: activeGoal.created_at,
+              };
+            });
+          }
+          break;
         }
       } catch {
         // Keep current state when server hydration is temporarily unavailable
@@ -372,6 +382,7 @@ export function LedgerProvider({
         createdAt: new Date().toISOString(),
       };
 
+      ledgerMutationSeqRef.current += 1;
       setLedger((previous) => ({ ...previous, transactions: [newTx, ...previous.transactions] }));
     },
     []
@@ -451,6 +462,7 @@ export function LedgerProvider({
           }
 
           setOnboardingProfile(profile);
+          ledgerMutationSeqRef.current += 1;
           reconcileBalance(authoritativeBalance);
           setDailyBudgetLimit(authoritativeDailyLimit);
           return { ok: true, persistedToApi: true };
@@ -491,14 +503,19 @@ export function LedgerProvider({
     [auth, isApiSessionReady, reconcileBalance]
   );
 
-  const addConfirmedExpense = useCallback((tx: TransactionResponse) => {
-    if (tx.kind !== 'expense') return;
-    const entry = mapApiTransactionToLocal(tx);
-    setLedger((previous) => {
-      if (previous.transactions.some((item) => item.id === tx.id)) return previous;
-      return { ...previous, transactions: [entry, ...previous.transactions] };
-    });
-  }, []);
+  const addConfirmedExpense = useCallback(
+    (tx: TransactionResponse, overrides?: { time?: string }) => {
+      if (tx.kind !== 'expense') return;
+      const mapped = mapApiTransactionToLocal(tx);
+      const entry = overrides?.time ? { ...mapped, time: overrides.time } : mapped;
+      ledgerMutationSeqRef.current += 1;
+      setLedger((previous) => {
+        if (previous.transactions.some((item) => item.id === tx.id)) return previous;
+        return { ...previous, transactions: [entry, ...previous.transactions] };
+      });
+    },
+    []
+  );
 
   const confirmAiDraft = useCallback(
     async (
@@ -620,23 +637,45 @@ export function LedgerProvider({
         try {
           await auth.apiClient.deleteTransaction(id);
         } catch (error) {
-          const message = isApiError(error)
-            ? error.userMessage
-            : error instanceof Error && error.message
-              ? error.message
-              : 'Không thể xóa giao dịch. Vui lòng thử lại.';
-          return { ok: false, error: message };
+          const isAlreadyAbsent =
+            isApiError(error) && (error.code === 'NOT_FOUND' || error.status === 404);
+          if (!isAlreadyAbsent) {
+            const message = isApiError(error)
+              ? error.userMessage
+              : error instanceof Error && error.message
+                ? error.message
+                : 'Không thể xóa giao dịch. Vui lòng thử lại.';
+            return { ok: false, error: message };
+          }
         }
       }
 
+      ledgerMutationSeqRef.current += 1;
       setLedger((previous) => ({
         ...previous,
         transactions: previous.transactions.filter((tx) => tx.id !== id),
       }));
       setToastMessage('Đã xóa giao dịch');
+
+      if (
+        auth?.isApiConfigured &&
+        isApiSessionReady &&
+        typeof auth.apiClient.getBudgetSummary === 'function'
+      ) {
+        try {
+          const summaryResult = await auth.apiClient.getBudgetSummary(undefined, {
+            allowOfflineFallback: false,
+          });
+          setDailyBudgetLimit(Math.max(0, summaryResult.data.daily_budget));
+          reconcileBalance(summaryResult.data.cash);
+        } catch {
+          // Preserve successful deletion if post-delete budget refresh fails
+        }
+      }
+
       return { ok: true };
     },
-    [auth, isApiSessionReady]
+    [auth, isApiSessionReady, reconcileBalance]
   );
 
   // Recorded balance may go negative when spending exceeds current funds.

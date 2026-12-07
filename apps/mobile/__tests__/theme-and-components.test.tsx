@@ -314,9 +314,28 @@ describe('PressableScale Component', () => {
     await fireEvent.press(screen.getByTestId('pressable-scale-disabled'));
     expect(disabledPress).not.toHaveBeenCalled();
 
-    // Button forwards flex layout props to outer Animated.View wrapper
-    await render(<Button title="Chia đều" style={{ flex: 1 }} testID="flex-btn" />);
+    // Button forwards width/flex layout props only to outer Animated.View wrapper and fills inner Pressable
+    await render(<Button title="Chia đều" style={{ flex: 1, width: '50%' }} testID="flex-btn" />);
     const flexBtn = screen.getByTestId('flex-btn');
-    expect(StyleSheet.flatten(flexBtn.parent?.props.style)).toMatchObject({ flex: 1 });
+    expect(StyleSheet.flatten(flexBtn.parent?.props.style)).toMatchObject({ flex: 1, width: '50%' });
+    expect(StyleSheet.flatten(flexBtn.props.style)).toMatchObject({ width: '100%' });
+
+    // PressableScale composes animated scale with caller transforms (enabled & disabled)
+    await render(
+      <PressableScale
+        testID="transformed-pressable"
+        style={{ transform: [{ translateY: -18 }] }}
+      >
+        <Text>Add</Text>
+      </PressableScale>
+    );
+    const transformed = screen.getByTestId('transformed-pressable');
+    const resolvedTransform = StyleSheet.flatten(transformed.props.style)?.transform;
+    expect(resolvedTransform).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ translateY: -18 }),
+        expect.objectContaining({ scale: expect.anything() }),
+      ])
+    );
   });
 });

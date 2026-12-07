@@ -31,7 +31,6 @@ from app.auth import (
 from app.errors import ApiHttpError, register_error_handlers
 from app.receipt_ocr import ReceiptExtractor, build_receipt_router
 from app.habits import HabitSuggestionResponse
-from app.reports import build_spending_report
 from app.reports_gemini import (
     GeminiReportCoach,
     ReportCoachProtocol,
@@ -216,6 +215,7 @@ def create_router(
     ) -> None:
         if not repo.delete_transaction(identity.user_id, transaction_id):
             raise HTTPException(status_code=404, detail="Transaction not found")
+        active_orchestrator.on_ledger_mutated(identity.user_id)
 
     @router.get("/habits/suggestion", response_model=HabitSuggestionResponse)
     def get_habit_suggestion(
@@ -263,8 +263,8 @@ def create_router(
         today: Optional[dt.date] = Query(None, description="Reference date (defaults to UTC+7 today)"),
         identity: AuthIdentity = Depends(get_current_identity),
     ) -> SpendingReportResponse:
-        items = repo.list_transactions(identity.user_id)
         revision = repo.get_ledger_revision(identity.user_id)
+        items = repo.list_transactions(identity.user_id)
         return await active_report_service.build_report(
             user_id=identity.user_id,
             transactions=items,

@@ -137,7 +137,7 @@ const styles = StyleSheet.create({
   },
   geminiBadge: {
     color: colors.blue,
-    backgroundColor: '#DBEAFE',
+    backgroundColor: colors.infoSoft,
   },
   list: { gap: 12 },
   nudgeBox: {
@@ -174,7 +174,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.successSoft,
   },
   infoPill: {
-    backgroundColor: '#DBEAFE',
+    backgroundColor: colors.infoSoft,
   },
   statusPillText: {
     ...type.captionBold,

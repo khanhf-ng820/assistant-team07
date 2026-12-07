@@ -240,7 +240,7 @@ def _build_coaching_nudges(
     # 4. Watch / top-category guidance card so user always receives balanced multi-card coaching
     if categories and len(nudges) < 3:
         watch_cat = next((c for c in categories if c.category not in covered_categories), categories[0])
-        daily_avg = max(1000, ((watch_cat.amount // max(1, period_days)) // 1000) * 1000)
+        daily_avg = round(watch_cat.amount / max(1, period_days))
         nudges.append(
             CoachingNudgeItem(
                 id=f"watch-{watch_cat.category}",

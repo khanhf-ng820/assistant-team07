@@ -103,7 +103,12 @@ describe('Spending reports & AI coaching (#55)', () => {
   });
 
   it('fetches Gemini AI coaching cards from API when configured and displays positive/warning cards', async () => {
-    const todayKey = todayInVietnam();
+    jest.useFakeTimers({
+      doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+    });
+    jest.setSystemTime(new Date('2026-12-06T05:00:00Z'));
+    try {
+      const todayKey = todayInVietnam();
     const serverReport: SpendingReportResponse = {
       period: 'week',
       start_date: todayKey,
@@ -229,5 +234,8 @@ describe('Spending reports & AI coaching (#55)', () => {
     expect(getByText('Cần điều chỉnh gấp')).toBeTruthy();
     expect(getByText('Nấu ăn ở nhà 2 bữa/tuần để giảm 20.000 ₫/ngày.')).toBeTruthy();
     expect(getByTestId('report-total-expense')).toHaveTextContent('250.000 ₫');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

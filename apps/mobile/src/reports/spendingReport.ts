@@ -240,7 +240,7 @@ export function buildLocalSpendingReport(
 
     if (categories.length > 0 && nudges.length < 3) {
       const watchCat = categories.find((c) => !coveredCategories.has(c.category)) ?? categories[0];
-      const dailyAvg = Math.max(1000, Math.floor(watchCat.amount / Math.max(1, days) / 1000) * 1000);
+      const dailyAvg = Math.round(watchCat.amount / Math.max(1, days));
       nudges.push({
         id: `watch-${watchCat.category}`,
         title: `Theo dõi nhóm ${watchCat.category}`,

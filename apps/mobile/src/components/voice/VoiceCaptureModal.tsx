@@ -13,6 +13,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type {
+  TransactionCreate,
+  TransactionResponse,
   VoiceCaptureDraft,
   VoiceCaptureDraftItem,
   VoiceCaptureRequest,
@@ -117,15 +119,52 @@ function resolveVoiceError(error: unknown): { message: string; isOffline: boolea
   };
 }
 
-function extractTimeFromDraft(draft: VoiceDraftLike): string {
+function extractExplicitTimeFromDraft(draft: Pick<VoiceDraftLike, 'timestamp'>): string | undefined {
   if (draft.timestamp) {
     const match = /T(\d{2}:\d{2})/.exec(draft.timestamp);
     if (match?.[1]) {
       return match[1];
     }
   }
-  const now = new Date();
-  return `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+  return undefined;
+}
+
+class BatchItemError {
+  constructor(
+    readonly origIdx: number,
+    readonly amount: number,
+    readonly error: unknown
+  ) {}
+}
+
+function isDefinitiveRejection(error: unknown): boolean {
+  if (!isApiError(error)) return false;
+  if (
+    error.status === 400 ||
+    error.status === 401 ||
+    error.status === 403 ||
+    error.status === 404 ||
+    error.status === 422
+  ) {
+    return true;
+  }
+  return (
+    error.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED' ||
+    error.code === 'VALIDATION_ERROR' ||
+    error.code === 'TRANSACTION_DATE_IN_FUTURE' ||
+    error.code === 'LEDGER_LIMIT_EXCEEDED' ||
+    error.code === 'BAD_REQUEST'
+  );
+}
+
+function extractTimeFromDraft(draft: VoiceDraftLike): string {
+  return (
+    extractExplicitTimeFromDraft(draft) ??
+    (() => {
+      const now = new Date();
+      return `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+    })()
+  );
 }
 
 async function ensureMicPermission(
@@ -242,11 +281,19 @@ function VoiceCaptureModalBody({
   const [capturedRecording, setCapturedRecording] = useState<VoiceRecordingResult | null>(null);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [needsLargeConfirmation, setNeedsLargeConfirmation] = useState(false);
+  const [pendingLargeSingleAmount, setPendingLargeSingleAmount] = useState<number | null>(null);
+  const [pendingLargeItem, setPendingLargeItem] = useState<{
+    origIdx: number;
+    amount: number;
+  } | null>(null);
   const [draftVersion, setDraftVersion] = useState(0);
   const [savedMultiIndices, setSavedMultiIndices] = useState<number[]>([]);
+  const [lockedMultiIndices, setLockedMultiIndices] = useState<number[]>([]);
   const draftSaveKey = useRef<string | null>(null);
   const savedMultiIndicesRef = useRef<Set<number>>(new Set());
+  const pendingMultiAttemptsRef = useRef<
+    Map<number, { payload: TransactionCreate; spokenTime?: string }>
+  >(new Map());
 
   const adapterRef = useRef(adapter);
   const parseRef = useRef(effectiveParseVoiceCapture);
@@ -368,9 +415,12 @@ function VoiceCaptureModalBody({
       clearRevealTimer();
       draftSaveKey.current = null;
       savedMultiIndicesRef.current.clear();
+      pendingMultiAttemptsRef.current.clear();
       setSavedMultiIndices([]);
+      setLockedMultiIndices([]);
       setSaveError(null);
-      setNeedsLargeConfirmation(false);
+      setPendingLargeSingleAmount(null);
+      setPendingLargeItem(null);
       setDraftVersion((v) => v + 1);
       const steps = buildRevealSteps(parsedDraft.recognized_text);
       setFlowState('revealing');
@@ -520,9 +570,12 @@ function VoiceCaptureModalBody({
     clearRevealTimer();
     draftSaveKey.current = null;
     savedMultiIndicesRef.current.clear();
+    pendingMultiAttemptsRef.current.clear();
     setSavedMultiIndices([]);
+    setLockedMultiIndices([]);
     setSaveError(null);
-    setNeedsLargeConfirmation(false);
+    setPendingLargeSingleAmount(null);
+    setPendingLargeItem(null);
     setIsCapturedFallback(false);
     setIsOfflineError(false);
     setRevealedText('');
@@ -553,6 +606,9 @@ function VoiceCaptureModalBody({
 
       const fallbackDate = auth?.isApiConfigured ? todayInVietnam() : (ledger?.selectedDate ?? todayIsoDate());
       const entry = draftToTransactionInput(draftToSave, fallbackDate);
+      const spokenTime = extractExplicitTimeFromDraft(draftToSave);
+      const allowLargeOverride =
+        pendingLargeSingleAmount !== null && pendingLargeSingleAmount === entry.amount;
       savingDraftRef.current = true;
       setIsSavingDraft(true);
       setSaveError(null);
@@ -566,11 +622,12 @@ function VoiceCaptureModalBody({
             note: entry.note,
             date: entry.date,
             idempotency_key: draftSaveKey.current,
-            ...(needsLargeConfirmation ? { confirm_large_amount: true } : {}),
+            ...(allowLargeOverride ? { confirm_large_amount: true } : {}),
           });
           if (!isMountedRef.current) return;
+          setPendingLargeSingleAmount(null);
           if (created?.id) {
-            ledger?.addConfirmedExpense(created);
+            ledger?.addConfirmedExpense(created, spokenTime ? { time: spokenTime } : undefined);
           } else {
             ledger?.addTransaction(entry);
           }
@@ -581,7 +638,7 @@ function VoiceCaptureModalBody({
       } catch (error) {
         if (isMountedRef.current) {
           if (isApiError(error) && error.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED') {
-            setNeedsLargeConfirmation(true);
+            setPendingLargeSingleAmount(entry.amount);
           }
           setSaveError(isApiError(error) ? error.userMessage : 'Không thể lưu khoản chi. Vui lòng thử lại.');
         }
@@ -592,7 +649,7 @@ function VoiceCaptureModalBody({
       }
       handleClose();
     },
-    [auth, handleClose, ledger, needsLargeConfirmation, savingDraftRef]
+    [auth, handleClose, ledger, pendingLargeSingleAmount, savingDraftRef]
   );
 
   const handleConfirmMultiple = useCallback(
@@ -634,18 +691,55 @@ function VoiceCaptureModalBody({
           );
 
           if (auth?.isApiConfigured) {
-            const created = await auth.apiClient.createTransaction({
-              kind: 'expense',
-              amount: entry.amount,
-              category: entry.categoryId,
-              note: entry.note,
-              date: entry.date,
-              idempotency_key: `${baseKey}-${origIdx}`,
-              ...(needsLargeConfirmation ? { confirm_large_amount: true } : {}),
-            });
+            const existingAttempt = pendingMultiAttemptsRef.current.get(origIdx);
+            const spokenTime = existingAttempt
+              ? existingAttempt.spokenTime
+              : extractExplicitTimeFromDraft(item);
+            const allowLargeOverride =
+              !existingAttempt &&
+              pendingLargeItem !== null &&
+              pendingLargeItem.origIdx === origIdx &&
+              pendingLargeItem.amount === entry.amount;
+            const payload: TransactionCreate = existingAttempt
+              ? existingAttempt.payload
+              : {
+                  kind: 'expense',
+                  amount: entry.amount,
+                  category: entry.categoryId,
+                  note: entry.note,
+                  date: entry.date,
+                  idempotency_key: `${baseKey}-${origIdx}`,
+                  ...(allowLargeOverride ? { confirm_large_amount: true } : {}),
+                };
+            if (!existingAttempt) {
+              pendingMultiAttemptsRef.current.set(origIdx, { payload, spokenTime });
+            }
+
+            let created: TransactionResponse;
+            try {
+              created = await auth.apiClient.createTransaction(payload);
+            } catch (itemError) {
+              if (isDefinitiveRejection(itemError)) {
+                pendingMultiAttemptsRef.current.delete(origIdx);
+                if (isMountedRef.current) {
+                  setLockedMultiIndices((prev) => prev.filter((id) => id !== origIdx));
+                }
+              } else if (isMountedRef.current) {
+                setLockedMultiIndices((prev) =>
+                  prev.includes(origIdx) ? prev : [...prev, origIdx]
+                );
+              }
+              throw new BatchItemError(origIdx, payload.amount, itemError);
+            }
+
+            pendingMultiAttemptsRef.current.delete(origIdx);
             if (!isMountedRef.current) return;
+            setLockedMultiIndices((prev) => prev.filter((id) => id !== origIdx));
+            if (allowLargeOverride) {
+              setPendingLargeItem(null);
+            }
             if (created?.id) {
-              ledger?.addConfirmedExpense(created);
+              ledger?.addConfirmedExpense(created, spokenTime ? { time: spokenTime } : undefined);
             } else {
               ledger?.addTransaction(entry);
             }
@@ -660,13 +754,19 @@ function VoiceCaptureModalBody({
           savedCount += 1;
         }
         ledger?.showSuccessToast(`Đã lưu ${savedCount} khoản chi vào sổ chi tiêu`);
-      } catch (error) {
+      } catch (caught) {
+        const itemFailure = caught instanceof BatchItemError ? caught : null;
+        const actualError = itemFailure ? itemFailure.error : caught;
         if (isMountedRef.current) {
-          if (isApiError(error) && error.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED') {
-            setNeedsLargeConfirmation(true);
+          if (isApiError(actualError) && actualError.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED') {
+            if (itemFailure) {
+              setPendingLargeItem({ origIdx: itemFailure.origIdx, amount: itemFailure.amount });
+            }
           }
           setSaveError(
-            isApiError(error) ? error.userMessage : 'Không thể lưu các khoản chi. Vui lòng thử lại.'
+            isApiError(actualError)
+              ? actualError.userMessage
+              : 'Không thể lưu các khoản chi. Vui lòng thử lại.'
           );
         }
         return;
@@ -676,7 +776,7 @@ function VoiceCaptureModalBody({
       }
       handleClose();
     },
-    [auth, handleClose, ledger, needsLargeConfirmation, savingDraftRef]
+    [auth, handleClose, ledger, pendingLargeItem, savingDraftRef]
   );
 
   const handleOpenSettings = useCallback(() => {
@@ -786,8 +886,13 @@ function VoiceCaptureModalBody({
                   draft={activeDraft}
                   saving={isSavingDraft}
                   saveError={saveError}
-                  needsLargeConfirmation={needsLargeConfirmation}
+                  needsLargeConfirmation={
+                    pendingLargeSingleAmount !== null &&
+                    pendingLargeSingleAmount === activeDraft.amount
+                  }
                   savedIndices={savedMultiIndices}
+                  pendingIndices={lockedMultiIndices}
+                  pendingLargeItem={pendingLargeItem}
                   onConfirm={(draft) => void handleConfirmDraft(draft)}
                   onConfirmMultiple={(items, indices) => void handleConfirmMultiple(items, indices)}
                   onEditManual={manualEntryHandler ? handleManualFallback : undefined}

@@ -18,6 +18,8 @@ export interface VoiceDraftReviewSheetProps {
   saveError?: string | null;
   needsLargeConfirmation?: boolean;
   savedIndices?: number[];
+  pendingIndices?: number[];
+  pendingLargeItem?: { origIdx: number; amount: number } | null;
   onConfirm: (draft: VoiceDraftLike) => void;
   onConfirmMultiple?: (items: VoiceCaptureDraftItem[], originalIndices?: number[]) => void;
   onEditManual?: (prefill: ManualEntryPrefill) => void;
@@ -25,6 +27,26 @@ export interface VoiceDraftReviewSheetProps {
 }
 
 const MAX_INLINE_AMOUNT_VND = 1_000_000_000_000;
+const PLAIN_DIGITS_AMOUNT_RE = /^\d+$/;
+const GROUPED_VND_AMOUNT_RE = /^(?:\d{1,3}(?:\.\d{3})+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:\s\d{3})+)$/;
+
+export function parseStrictVndAmountInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (!PLAIN_DIGITS_AMOUNT_RE.test(trimmed) && !GROUPED_VND_AMOUNT_RE.test(trimmed)) {
+    return null;
+  }
+  const normalizedDigits = trimmed.replace(/[.,\s]/g, '');
+  const parsedAmount = Number(normalizedDigits);
+  if (
+    !Number.isSafeInteger(parsedAmount) ||
+    parsedAmount <= 0 ||
+    parsedAmount > MAX_INLINE_AMOUNT_VND
+  ) {
+    return null;
+  }
+  return parsedAmount;
+}
 
 const UNCERTAIN_FIELD_LABELS: Record<string, string> = {
   amount: 'Số tiền',
@@ -58,6 +80,8 @@ export function VoiceDraftReviewSheet({
   saveError,
   needsLargeConfirmation = false,
   savedIndices = [],
+  pendingIndices = [],
+  pendingLargeItem = null,
   onConfirm,
   onConfirmMultiple,
   onEditManual,
@@ -95,14 +119,14 @@ export function VoiceDraftReviewSheet({
   );
 
   const toggleItem = (idx: number) => {
-    if (savedIndices.includes(idx)) return;
+    if (saving || savedIndices.includes(idx) || pendingIndices.includes(idx)) return;
     setExcludedIndices((prev) =>
       prev.includes(idx) ? prev.filter((item) => item !== idx) : [...prev, idx]
     );
   };
 
   const openInlineEdit = (idx: number, item: VoiceCaptureDraftItem) => {
-    if (savedIndices.includes(idx)) return;
+    if (saving || savedIndices.includes(idx) || pendingIndices.includes(idx)) return;
     setEditingIndex(idx);
     setEditAmountText(
       item.amount !== null && Number.isSafeInteger(item.amount) && item.amount > 0
@@ -114,13 +138,8 @@ export function VoiceDraftReviewSheet({
   };
 
   const saveInlineEdit = (idx: number, original: VoiceCaptureDraftItem) => {
-    const parsedAmount = parseInt(editAmountText.replace(/[^\d]/g, ''), 10);
-    const nextAmount =
-      Number.isSafeInteger(parsedAmount) &&
-      parsedAmount > 0 &&
-      parsedAmount <= MAX_INLINE_AMOUNT_VND
-        ? parsedAmount
-        : null;
+    if (saving || savedIndices.includes(idx) || pendingIndices.includes(idx)) return;
+    const nextAmount = parseStrictVndAmountInput(editAmountText);
     const trimmedNote = editNoteText.trim();
     setEditedItems((prev) => ({
       ...prev,
@@ -157,10 +176,12 @@ export function VoiceDraftReviewSheet({
           {resolvedItems.map((item, idx) => {
             const isExcluded = excludedIndices.includes(idx);
             const isSaved = savedIndices.includes(idx);
+            const isPending = !isSaved && pendingIndices.includes(idx);
+            const isLocked = isSaved || isPending;
             const itemValid = hasValidConfirmableDraft(item);
             const catInfo = item.category ? CATEGORIES[item.category] : null;
             const itemNote = item.description?.trim() || item.merchant?.trim() || 'Chưa có ghi chú';
-            const isEditing = !isSaved && editingIndex === idx;
+            const isEditing = !isLocked && editingIndex === idx;
 
             return (
               <View
@@ -178,17 +199,24 @@ export function VoiceDraftReviewSheet({
                       >
                         Đã lưu
                       </Text>
+                    ) : isPending ? (
+                      <Text
+                        style={styles.multiItemWarnBadge}
+                        testID={`voice-draft-item-pending-${idx}`}
+                      >
+                        Chờ đồng bộ
+                      </Text>
                     ) : !itemValid || item.has_low_confidence ? (
                       <Text style={styles.multiItemWarnBadge}>Cần kiểm tra</Text>
                     ) : null}
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`Sửa khoản ${idx + 1}`}
-                      disabled={saving || isSaved}
+                      disabled={saving || isLocked}
                       onPress={() =>
                         isEditing ? setEditingIndex(null) : openInlineEdit(idx, item)
                       }
-                      style={[styles.miniButton, (saving || isSaved) && styles.miniButtonDisabled]}
+                      style={[styles.miniButton, (saving || isLocked) && styles.miniButtonDisabled]}
                       testID={`voice-draft-item-edit-${idx}`}
                     >
                       <Text style={styles.miniButtonText}>{isEditing ? 'Đóng' : 'Sửa'}</Text>
@@ -196,12 +224,12 @@ export function VoiceDraftReviewSheet({
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={isExcluded ? `Giữ lại khoản ${idx + 1}` : `Bỏ khoản ${idx + 1}`}
-                      disabled={saving || isSaved}
+                      disabled={saving || isLocked}
                       onPress={() => toggleItem(idx)}
                       style={[
                         styles.miniButton,
                         isExcluded && styles.miniButtonKeep,
-                        (saving || isSaved) && styles.miniButtonDisabled,
+                        (saving || isLocked) && styles.miniButtonDisabled,
                       ]}
                       testID={`voice-draft-item-toggle-${idx}`}
                     >
@@ -215,6 +243,7 @@ export function VoiceDraftReviewSheet({
                     <TextInput
                       value={editAmountText}
                       onChangeText={setEditAmountText}
+                      editable={!saving}
                       keyboardType="numeric"
                       maxLength={12}
                       placeholder="Số tiền (VND)"
@@ -225,6 +254,7 @@ export function VoiceDraftReviewSheet({
                     <TextInput
                       value={editNoteText}
                       onChangeText={setEditNoteText}
+                      editable={!saving}
                       placeholder="Ghi chú khoản chi"
                       placeholderTextColor={colors.subtle}
                       style={styles.inlineInput}
@@ -241,6 +271,7 @@ export function VoiceDraftReviewSheet({
                           <Pressable
                             key={cat.id}
                             accessibilityRole="button"
+                            disabled={saving}
                             onPress={() => setEditCategory(cat.id)}
                             style={[styles.inlineCatChip, active && styles.inlineCatChipActive]}
                             testID={`voice-draft-item-cat-${idx}-${cat.id}`}
@@ -259,8 +290,9 @@ export function VoiceDraftReviewSheet({
                     </ScrollView>
                     <Pressable
                       accessibilityRole="button"
+                      disabled={saving}
                       onPress={() => saveInlineEdit(idx, item)}
-                      style={styles.inlineSaveBtn}
+                      style={[styles.inlineSaveBtn, saving && styles.miniButtonDisabled]}
                       testID={`voice-draft-item-save-${idx}`}
                     >
                       <Text style={styles.inlineSaveText}>Lưu thay đổi</Text>
@@ -306,12 +338,17 @@ export function VoiceDraftReviewSheet({
           <Button
             testID="voice-draft-confirm-multiple-button"
             title={
-              needsLargeConfirmation
+              needsLargeConfirmation ||
+              (pendingLargeItem !== null &&
+                selectedValidPairs.some(
+                  ({ item, idx }) =>
+                    idx === pendingLargeItem.origIdx && item.amount === pendingLargeItem.amount
+                ))
                 ? `Xác nhận ${selectedValidItems.length} khoản chi lớn`
                 : `Xác nhận tất cả (${selectedValidItems.length} khoản)`
             }
             variant="primary"
-            disabled={selectedValidItems.length === 0 || saving}
+            disabled={selectedValidItems.length === 0 || saving || editingIndex !== null}
             loading={saving}
             onPress={() => {
               if (onConfirmMultiple) {
