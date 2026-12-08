@@ -26,7 +26,8 @@ via the CARENTA API. If the original exceeds 5 MB, the app makes a temporary
 JPEG and caps its longest edge at 2400 pixels before uploading. The upload still
 has a 5 MB limit. A successful read opens the confirmation screen. Check the
 amount, category, and date, use **Sửa nhanh** to correct anything, then tap
-**Xác nhận** to save. If the read fails, retry with the same image or choose
+**Xác nhận** to save. Applied edits stay in the current draft if you close and
+reopen confirmation. If the read fails, retry with the same image or choose
 **Nhập thủ công**.
 
 Issue #48 also covers a transfer screenshot that the student selects manually.

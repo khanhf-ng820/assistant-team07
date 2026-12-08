@@ -11,6 +11,7 @@ import { isApiError } from '../../src/api/errors';
 import { useAuth } from '../../src/auth/AuthContext';
 import { Button } from '../../src/components/Button';
 import { Header } from '../../src/components/Header';
+import { AiConfirmationModal } from '../../src/components/ai-confirmation/AiConfirmationModal';
 import { useLedger } from '../../src/context/LedgerContext';
 import { formatVnd } from '../../src/format';
 import { colors, radius, spacing, typography } from '../../src/theme';
@@ -31,17 +32,21 @@ function removeTemporaryImage(uri: string | null) {
   }
 }
 
-function DraftResult({ draft }: { draft: ReceiptOcrDraft }) {
+function DraftResult({
+  documentType,
+  draft,
+}: {
+  documentType: ReceiptOcrDraft['document_type'];
+  draft: AiExpenseDraft;
+}) {
   const documentLabels = { receipt: 'Hóa đơn', bank_transfer: 'Chuyển khoản' };
-  const timestamp = draft.timestamp && Number.isFinite(Date.parse(draft.timestamp))
-    ? new Date(draft.timestamp).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
-    : null;
+  const date = formatVietnameseDate(draft.date);
   const fields = [
-    ['Loại ảnh', draft.document_type ? documentLabels[draft.document_type] : null],
+    ['Loại ảnh', documentType ? documentLabels[documentType] : null],
     ['Người bán', draft.merchant],
-    ['Nội dung', draft.description],
-    ['Danh mục', draft.category ? CATEGORIES[draft.category].name : null],
-    ['Thời gian', timestamp ?? (draft.occurred_on ? formatVietnameseDate(draft.occurred_on) : null)],
+    ['Nội dung', draft.note || null],
+    ['Danh mục', draft.categoryId ? CATEGORIES[draft.categoryId].name : null],
+    ['Thời gian', draft.time ? `${date} ${draft.time}` : date],
   ];
 
   return (
@@ -49,7 +54,7 @@ function DraftResult({ draft }: { draft: ReceiptOcrDraft }) {
       <Text accessibilityRole="header" style={styles.resultHeading}>Bản nháp từ ảnh</Text>
       <Text style={styles.detail}>Kiểm tra kết quả đọc ảnh trước khi ghi giao dịch.</Text>
       <Text style={styles.amount}>{draft.amount === null ? 'Chưa rõ số tiền' : formatVnd(draft.amount)}</Text>
-      {draft.amount !== null && draft.confidence.amount < 0.75 ? (
+      {draft.amount !== null && draft.uncertainFields?.includes('Số tiền') ? (
         <Text style={styles.detail}>Cần kiểm tra lại số tiền trên ảnh.</Text>
       ) : null}
       {fields.map(([label, value]) => (
@@ -65,12 +70,16 @@ function DraftResult({ draft }: { draft: ReceiptOcrDraft }) {
 export default function ReceiptCaptureScreen() {
   const router = useRouter();
   const { apiClient } = useAuth();
-  const { openAiConfirmation, openManualEntry } = useLedger();
+  const { openManualEntry } = useLedger();
   const [permission, requestPermission] = useCameraPermissions();
   const [cameraOpen, setCameraOpen] = useState(false);
   const [ready, setReady] = useState(false);
   const [photo, setPhoto] = useState<string | null>(null);
-  const [draft, setDraft] = useState<{ receipt: ReceiptOcrDraft; review: AiExpenseDraft } | null>(null);
+  const [draft, setDraft] = useState<{
+    documentType: ReceiptOcrDraft['document_type'];
+    review: AiExpenseDraft;
+    isReviewOpen: boolean;
+  } | null>(null);
   const [busy, setBusy] = useState<'photo' | 'ocr' | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const camera = useRef<CameraView>(null);
@@ -201,9 +210,11 @@ export default function ReceiptCaptureScreen() {
       const result = await apiClient.extractReceipt(encoded, { signal });
       if (signal.aborted) return;
       setSelectedImage(null);
-      const review = fromReceiptOcrDraft(result);
-      setDraft({ receipt: result, review });
-      openAiConfirmation(review);
+      setDraft({
+        documentType: result.document_type,
+        review: fromReceiptOcrDraft(result),
+        isReviewOpen: true,
+      });
     });
   }
 
@@ -216,8 +227,10 @@ export default function ReceiptCaptureScreen() {
       <ScrollView contentContainerStyle={styles.content}>
         {draft ? (
           <>
-            <DraftResult draft={draft.receipt} />
-            <Button title="Kiểm tra và xác nhận" onPress={() => openAiConfirmation(draft.review)} />
+            <DraftResult documentType={draft.documentType} draft={draft.review} />
+            <Button title="Kiểm tra và xác nhận" onPress={() => {
+              setDraft((current) => current && { ...current, isReviewOpen: true });
+            }} />
             <Button title="Quét ảnh khác" variant="outline" onPress={() => setDraft(null)} />
           </>
         ) : (
@@ -291,6 +304,15 @@ export default function ReceiptCaptureScreen() {
           </>
         )}
       </ScrollView>
+      {draft ? (
+        <AiConfirmationModal
+          draft={draft.review}
+          visible={draft.isReviewOpen}
+          onClose={() => setDraft((current) => current && { ...current, isReviewOpen: false })}
+          onDraftChange={(review) => setDraft((current) => current && { ...current, review })}
+          onNavigateToStats={() => router.replace('/')}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }

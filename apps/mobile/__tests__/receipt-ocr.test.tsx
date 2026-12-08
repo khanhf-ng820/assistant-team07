@@ -9,6 +9,7 @@ import { LedgerProvider } from '../src/context/LedgerContext';
 
 const mockExtractReceipt = jest.fn();
 const mockCreateTransaction = jest.fn();
+const mockReplace = jest.fn();
 const mockAuth = {
   isApiConfigured: true,
   status: 'local_dev',
@@ -61,7 +62,7 @@ jest.mock('expo-image-picker', () => ({
 }));
 
 jest.mock('expo-router', () => ({
-  useRouter: () => ({ canGoBack: () => true, back: jest.fn() }),
+  useRouter: () => ({ canGoBack: () => true, back: jest.fn(), replace: mockReplace }),
   useFocusEffect: (callback: () => void | (() => void)) => require('react').useEffect(callback, [callback]),
 }));
 
@@ -115,7 +116,7 @@ it('captures a photo once the camera is ready and lets the user discard it', asy
   expect(mockExtractReceipt).not.toHaveBeenCalled();
 });
 
-it('opens the review after reading an image, then saves only after explicit confirmation', async () => {
+it('keeps an edited receipt after closing and reopening, then saves it once on confirmation', async () => {
   await renderReceiptCapture();
   await fireEvent.press(screen.getByRole('button', { name: 'Chọn ảnh từ thư viện' }));
   expect(screen.getByLabelText('Ảnh đã chọn')).toBeVisible();
@@ -130,19 +131,31 @@ it('opens the review after reading an image, then saves only after explicit conf
   expect(mockCreateTransaction).not.toHaveBeenCalled();
   expect(mockDelete).toHaveBeenCalledTimes(1);
 
+  await fireEvent.press(confirmation.getByTestId('ai-quick-edit-button'));
+  for (const key of ['delete', 'delete', 'delete', 'delete', 'delete', '4', '0', '000']) {
+    await fireEvent.press(screen.getByTestId(`numpad-key-${key}`));
+  }
+  await fireEvent.press(screen.getByTestId('quick-edit-apply-button'));
+  expect(confirmation.getByTestId('ai-confirm-amount')).toHaveTextContent('40.000 ₫');
+  expect(mockCreateTransaction).not.toHaveBeenCalled();
+
   await fireEvent.press(confirmation.getByRole('button', { name: 'Đóng xác nhận AI' }));
   expect(screen.getByRole('header', { name: 'Bản nháp từ ảnh' })).toBeVisible();
   expect(screen.getByText('Chuyển khoản')).toBeVisible();
+  expect(screen.getByText('40.000 ₫')).toBeVisible();
   expect(mockCreateTransaction).not.toHaveBeenCalled();
+  expect(mockReplace).not.toHaveBeenCalled();
 
   await fireEvent.press(screen.getByRole('button', { name: 'Kiểm tra và xác nhận' }));
+  expect(screen.getByTestId('ai-confirm-amount')).toHaveTextContent('40.000 ₫');
   await fireEvent.press(screen.getByTestId('ai-confirm-submit-button'));
   expect(mockCreateTransaction).toHaveBeenCalledTimes(1);
   expect(mockCreateTransaction).toHaveBeenCalledWith({
-    amount: 35000, kind: 'expense', category: 'food', date: '2026-11-26', note: 'Bữa trưa',
+    amount: 40000, kind: 'expense', category: 'food', date: '2026-11-26', note: 'Bữa trưa',
     idempotency_key: expect.any(String),
   });
   expect(screen.queryByTestId('ai-confirmation-modal')).toBeNull();
+  expect(mockReplace).toHaveBeenCalledWith('/');
 });
 
 it('keeps the preview available after a transient OCR failure and accepts a retry', async () => {
