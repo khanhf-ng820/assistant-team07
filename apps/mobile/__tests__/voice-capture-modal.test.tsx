@@ -1981,6 +1981,163 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
       expect(sentBatchPayloads.some((p) => p.note === 'Khoản bị bỏ')).toBe(false);
 
       await resumed.unmount();
+
+      // 4. Clearing explicit preloaded date resets to fallback date, and pending item with null original date keeps frozen payload date across midnight
+      const clearedDateConfirm = jest.fn();
+      const clearedSheet = await render(
+        <VoiceDraftReviewSheet
+          draft={{
+            amount: 30000,
+            currency: 'VND',
+            category: 'food',
+            merchant: null,
+            description: 'Cơm tấm',
+            recognized_text: 'cơm tấm 30k, gửi xe 5k',
+            occurred_on: '2026-12-01',
+            timestamp: null,
+            uncertain_fields: ['occurred_on'],
+            has_low_confidence: true,
+            items: [
+              {
+                amount: 30000,
+                currency: 'VND',
+                category: 'food',
+                merchant: null,
+                description: 'Cơm tấm',
+                occurred_on: '2026-12-01',
+                timestamp: null,
+                uncertain_fields: ['occurred_on'],
+                has_low_confidence: true,
+              },
+              {
+                amount: 5000,
+                currency: 'VND',
+                category: 'transport',
+                merchant: null,
+                description: 'Gửi xe',
+                occurred_on: '2026-12-06',
+                timestamp: null,
+                uncertain_fields: [],
+                has_low_confidence: false,
+              },
+            ],
+          }}
+          fallbackDate="2026-12-06"
+          onConfirm={jest.fn()}
+          onConfirmMultiple={clearedDateConfirm}
+          onCancel={jest.fn()}
+        />
+      );
+      await fireEvent.press(screen.getByTestId('voice-draft-item-edit-0'));
+      await fireEvent.changeText(screen.getByTestId('voice-draft-item-date-input-0'), '');
+      await fireEvent.press(screen.getByTestId('voice-draft-item-save-0'));
+      await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
+      expect(clearedDateConfirm).toHaveBeenCalledWith(
+        [
+          expect.objectContaining({ description: 'Cơm tấm', occurred_on: '2026-12-06' }),
+          expect.objectContaining({ description: 'Gửi xe', occurred_on: '2026-12-06' }),
+        ],
+        [0, 1]
+      );
+      await clearedSheet.unmount();
+
+      // Next-day recovery displays the frozen payload date (2026-12-06), not today (2026-12-07)
+      let failOnceMidnight = true;
+      const midnightRuntime: CarentaRuntime = {
+        ...batchRuntime,
+        apiClient: {
+          ...batchRuntime.apiClient,
+          createTransaction: jest.fn(async (payload: TransactionCreate) => {
+            if (failOnceMidnight) {
+              failOnceMidnight = false;
+              throw new ApiError({ code: 'TIMEOUT', status: 504, retryable: true, message: 'Timeout' });
+            }
+            return {
+              id: 'midnight-tx',
+              amount: payload.amount,
+              kind: 'expense' as const,
+              category: payload.category,
+              date: payload.date,
+              note: payload.note ?? null,
+              idempotency_key: payload.idempotency_key,
+              created_at: '2026-12-06T03:00:00Z',
+            };
+          }),
+        } as unknown as CarentaApiClient,
+      };
+      const day1Render = await render(
+        <AuthProvider runtime={midnightRuntime}>
+          <LedgerProvider initialTransactions={[]}>
+            <VoiceCaptureProvider>
+              <VoiceCaptureModal
+                visible
+                onClose={jest.fn()}
+                adapter={adapter}
+                parseVoiceCapture={async () => ({
+                  amount: 15000,
+                  currency: 'VND',
+                  category: 'food',
+                  merchant: null,
+                  description: 'Trà đá',
+                  recognized_text: 'trà đá 15k, bánh mì 20k',
+                  occurred_on: null,
+                  timestamp: null,
+                  uncertain_fields: [],
+                  has_low_confidence: false,
+                  items: [
+                    {
+                      amount: 15000,
+                      currency: 'VND',
+                      category: 'food',
+                      merchant: null,
+                      description: 'Trà đá',
+                      occurred_on: null,
+                      timestamp: null,
+                      uncertain_fields: [],
+                      has_low_confidence: false,
+                    },
+                    {
+                      amount: 20000,
+                      currency: 'VND',
+                      category: 'food',
+                      merchant: null,
+                      description: 'Bánh mì',
+                      occurred_on: '2026-12-06',
+                      timestamp: null,
+                      uncertain_fields: [],
+                      has_low_confidence: false,
+                    },
+                  ],
+                })}
+              />
+            </VoiceCaptureProvider>
+          </LedgerProvider>
+        </AuthProvider>
+      );
+      await waitFor(() => expect(screen.getByTestId('voice-recording-bar')).toBeTruthy());
+      await fireEvent.press(screen.getByTestId('voice-stop-button'));
+      await waitFor(() => expect(screen.getByTestId('voice-draft-confirm-multiple-button')).toBeTruthy(), {
+        timeout: 3000,
+      });
+      await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
+      await waitFor(() => expect(screen.getByTestId('voice-draft-item-pending-0')).toBeTruthy());
+      await day1Render.unmount();
+
+      todaySpy.mockReturnValue('2026-12-07');
+      const day2Render = await render(
+        <AuthProvider runtime={midnightRuntime}>
+          <LedgerProvider initialTransactions={[]}>
+            <VoiceCaptureProvider>
+              <VoiceCaptureModal visible onClose={jest.fn()} adapter={revokedAdapter} />
+            </VoiceCaptureProvider>
+          </LedgerProvider>
+        </AuthProvider>
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId('voice-draft-item-pending-0')).toBeTruthy();
+        expect(within(screen.getByTestId('voice-draft-item-0')).getByText(/6 tháng 12, 2026/)).toBeTruthy();
+      });
+      await day2Render.unmount();
     } finally {
       todaySpy.mockRestore();
       clearPendingVoiceBatch();

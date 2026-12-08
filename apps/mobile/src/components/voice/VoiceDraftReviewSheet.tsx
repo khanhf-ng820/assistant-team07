@@ -248,7 +248,11 @@ export function VoiceDraftReviewSheet({
         field !== 'merchant' &&
         (!dateConfirmed || field !== 'occurred_on')
     );
-    const nextOccurredOn = trimmedDate ? trimmedDate : original.occurred_on;
+    const nextOccurredOn = trimmedDate
+      ? trimmedDate
+      : editDateTouched
+        ? null
+        : original.occurred_on;
     const nextEditedItems: Record<number, VoiceCaptureDraftItem> = {
       ...editedItems,
       [idx]: {

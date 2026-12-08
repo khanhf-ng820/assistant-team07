@@ -831,10 +831,10 @@ function VoiceCaptureModalBody({
         }
         excludedMultiIndicesRef.current = [];
         editedMultiItemsRef.current = {};
-        setInitialExcludedMultiIndices([]);
-        setInitialEditedMultiItems({});
         clearPendingVoiceBatch(accountKey);
         if (!isMountedRef.current) return;
+        setInitialExcludedMultiIndices([]);
+        setInitialEditedMultiItems({});
         ledger?.showSuccessToast(`Đã lưu ${savedCount} khoản chi vào sổ chi tiêu`);
       } catch (caught) {
         const itemFailure = caught instanceof BatchItemError ? caught : null;
@@ -853,25 +853,23 @@ function VoiceCaptureModalBody({
           for (const [pendingIdx, attempt] of pendingMultiAttemptsRef.current.entries()) {
             const existingEdited = persistedEditedItems[pendingIdx];
             const baseItem = existingEdited ?? baseItems[pendingIdx];
-            if (!baseItem || !hasValidConfirmableDraft(baseItem)) {
-              const payloadCat = Object.hasOwn(CATEGORIES, attempt.payload.category)
-                ? (attempt.payload.category as CategoryId)
-                : (baseItem?.category ?? 'other');
-              const remainingUncertain = (baseItem?.uncertain_fields ?? []).filter(
-                (f) => f !== 'amount' && f !== 'category'
-              );
-              persistedEditedItems[pendingIdx] = {
-                amount: attempt.payload.amount,
-                currency: 'VND',
-                category: payloadCat,
-                merchant: baseItem?.merchant ?? null,
-                description: attempt.payload.note ?? baseItem?.description ?? null,
-                occurred_on: attempt.payload.date,
-                timestamp: baseItem?.timestamp ?? null,
-                uncertain_fields: remainingUncertain,
-                has_low_confidence: remainingUncertain.length > 0,
-              };
-            }
+            const payloadCat = Object.hasOwn(CATEGORIES, attempt.payload.category)
+              ? (attempt.payload.category as CategoryId)
+              : (baseItem?.category ?? 'other');
+            const remainingUncertain = (baseItem?.uncertain_fields ?? []).filter(
+              (f) => f !== 'amount' && f !== 'category'
+            );
+            persistedEditedItems[pendingIdx] = {
+              amount: attempt.payload.amount,
+              currency: 'VND',
+              category: payloadCat,
+              merchant: baseItem?.merchant ?? null,
+              description: attempt.payload.note ?? baseItem?.description ?? null,
+              occurred_on: attempt.payload.date,
+              timestamp: baseItem?.timestamp ?? null,
+              uncertain_fields: remainingUncertain,
+              has_low_confidence: remainingUncertain.length > 0,
+            };
           }
           editedMultiItemsRef.current = persistedEditedItems;
           savePendingVoiceBatch({

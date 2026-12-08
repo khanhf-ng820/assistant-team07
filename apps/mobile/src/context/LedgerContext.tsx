@@ -450,8 +450,14 @@ export function LedgerProvider({
 
     void hydrateFromApi();
 
+    const deleteTimers = deleteRefreshTimersRef.current;
     return () => {
       cancelled = true;
+      ledgerMutationSeqRef.current += 1;
+      for (const timer of deleteTimers) {
+        clearTimeout(timer);
+      }
+      deleteTimers.clear();
       if (retryTimer !== null) {
         clearTimeout(retryTimer);
         retryTimer = null;

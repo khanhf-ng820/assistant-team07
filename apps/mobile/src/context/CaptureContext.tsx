@@ -202,7 +202,11 @@ export function CaptureProvider({
         return;
       }
 
-      if (method === 'voice' && hasPendingVoiceBatch(resolveVoiceAccountKey(auth))) {
+      if (
+        method === 'voice' &&
+        (onVoiceGranted || voiceCapture) &&
+        hasPendingVoiceBatch(resolveVoiceAccountKey(auth))
+      ) {
         resetToIdle();
         if (onVoiceGranted) {
           onVoiceGranted();

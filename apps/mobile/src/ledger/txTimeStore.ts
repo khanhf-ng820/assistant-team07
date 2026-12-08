@@ -84,31 +84,38 @@ function enqueueSerialized(task: (expectedEpoch: number) => Promise<void>): void
   );
 }
 
+async function persistMergedLocked(expectedEpoch: number): Promise<void> {
+  if (!storageHydrated || expectedEpoch !== storeEpoch) {
+    return;
+  }
+  const snapshot = applyPendingUpdates(memoryCache);
+  memoryCache = snapshot;
+  try {
+    await SecureStore.setItemAsync(TX_TIME_OVERRIDES_KEY, JSON.stringify(snapshot));
+    if (expectedEpoch !== storeEpoch) {
+      return;
+    }
+    for (const [id, queuedValue] of pendingUpdates.entries()) {
+      if (queuedValue === null) {
+        if (!Object.hasOwn(snapshot, id)) {
+          pendingUpdates.delete(id);
+        }
+      } else if (snapshot[id] === queuedValue) {
+        pendingUpdates.delete(id);
+      }
+    }
+  } catch {
+    // Retain pendingUpdates and memoryCache when storage write fails
+  }
+}
+
 function enqueuePersist(): void {
   enqueueSerialized(async (expectedEpoch) => {
     const ready = await hydrateFromStorageLocked(expectedEpoch);
     if (!ready || expectedEpoch !== storeEpoch) {
       return;
     }
-    const snapshot = applyPendingUpdates(memoryCache);
-    memoryCache = snapshot;
-    try {
-      await SecureStore.setItemAsync(TX_TIME_OVERRIDES_KEY, JSON.stringify(snapshot));
-      if (expectedEpoch !== storeEpoch) {
-        return;
-      }
-      for (const [id, queuedValue] of pendingUpdates.entries()) {
-        if (queuedValue === null) {
-          if (!Object.hasOwn(snapshot, id)) {
-            pendingUpdates.delete(id);
-          }
-        } else if (snapshot[id] === queuedValue) {
-          pendingUpdates.delete(id);
-        }
-      }
-    } catch {
-      // Retain pendingUpdates and memoryCache when storage write fails
-    }
+    await persistMergedLocked(expectedEpoch);
   });
 }
 
@@ -116,13 +123,21 @@ export async function loadTxTimeOverrides(): Promise<Record<string, string>> {
   const expectedEpoch = storeEpoch;
   const loadTask = writeChain.then(
     async () => {
-      if (expectedEpoch === storeEpoch && !storageHydrated) {
-        await hydrateFromStorageLocked(expectedEpoch);
+      if (expectedEpoch !== storeEpoch) {
+        return;
+      }
+      const ready = storageHydrated || (await hydrateFromStorageLocked(expectedEpoch));
+      if (ready && expectedEpoch === storeEpoch && pendingUpdates.size > 0) {
+        await persistMergedLocked(expectedEpoch);
       }
     },
     async () => {
-      if (expectedEpoch === storeEpoch && !storageHydrated) {
-        await hydrateFromStorageLocked(expectedEpoch);
+      if (expectedEpoch !== storeEpoch) {
+        return;
+      }
+      const ready = storageHydrated || (await hydrateFromStorageLocked(expectedEpoch));
+      if (ready && expectedEpoch === storeEpoch && pendingUpdates.size > 0) {
+        await persistMergedLocked(expectedEpoch);
       }
     }
   );

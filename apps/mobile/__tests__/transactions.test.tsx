@@ -1176,17 +1176,20 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
       // While read fails, SecureStore MUST NOT be overwritten with partial map
       expect(setSpy).not.toHaveBeenCalled();
 
-      // Once SecureStore recovers, next write/load merges pending overrides with existing entries
+      // Once SecureStore recovers, loadTxTimeOverrides() alone flushes pending tx-new merged with tx-old
       failRead = false;
-      setTxTimeOverride('tx-second', '10:15');
-      await flushTxTimeStoreForTest();
+      const flushedOnLoad = await loadTxTimeOverrides();
+      expect(flushedOnLoad).toEqual({
+        'tx-old': '07:10',
+        'tx-new': '09:45',
+      });
+      expect(setSpy).toHaveBeenCalledTimes(1);
 
       clearTxTimeOverridesForTest();
       const restored = await loadTxTimeOverrides();
       expect(restored).toEqual({
         'tx-old': '07:10',
         'tx-new': '09:45',
-        'tx-second': '10:15',
       });
     } finally {
       getSpy.mockRestore();
