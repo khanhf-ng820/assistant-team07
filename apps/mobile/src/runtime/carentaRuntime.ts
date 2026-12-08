@@ -289,8 +289,10 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
     string,
     { data: unknown; cachedAt: number; ledgerRevision?: number }
   >();
+  let ledgerCacheGeneration = 0;
 
   function invalidateLedgerCache(): void {
+    ledgerCacheGeneration += 1;
     const scope = getCacheScope();
     if (!scope) {
       return;
@@ -911,10 +913,15 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
   ): Promise<ReadResult<T>> {
     const allowFallback = readOptions?.allowOfflineFallback ?? true;
     const startScope = getCacheScope();
+    const startGeneration = ledgerCacheGeneration;
 
     try {
       const { data, ledgerRevision } = await fetcher();
-      if (startScope && getCacheScope() === startScope) {
+      if (
+        startScope &&
+        getCacheScope() === startScope &&
+        ledgerCacheGeneration === startGeneration
+      ) {
         offlineCache.set(`${startScope}::${cacheKey}`, {
           data,
           cachedAt: nowMs(),

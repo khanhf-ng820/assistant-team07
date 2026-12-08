@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
+
+import pytest
 from fastapi.testclient import TestClient
 
 from app.auth import AuthConfig, AuthIdentity
@@ -437,3 +440,119 @@ def test_reports_quota_dedup_severity_badge_and_daily_avg_rounding() -> None:
         assert fallback.total_expense == 3_500
 
     asyncio.run(_exercise())
+
+
+def test_report_coach_requires_explicit_opt_in_and_initializes_independently_of_voice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from app.auth import AuthConfig
+    from app.repository import InMemoryRepository
+    from app.schemas import TransactionCreate
+
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza-report-gate-test")
+    monkeypatch.delenv("GEMINI_REPORT_COACH_ENABLED", raising=False)
+
+    created_clients = 0
+
+    class _DummyAsyncModels:
+        async def generate_content(self, **_kwargs):
+            raise AssertionError("Gemini must not be called when report coach is disabled")
+
+    class _DummyAio:
+        models = _DummyAsyncModels()
+
+        async def aclose(self) -> None:
+            return None
+
+    class _DummyClient:
+        aio = _DummyAio()
+
+        def close(self) -> None:
+            return None
+
+    def _fake_build_client(_settings):
+        nonlocal created_clients
+        created_clients += 1
+        return _DummyClient()
+
+    monkeypatch.setattr("app.main.build_gemini_client", _fake_build_client)
+
+    class _StubVoiceParser:
+        async def parse(self, audio_bytes: bytes, mime_type: str, *, duration_ms: int | None = None):
+            return {"recognized_text": "Trà đá 5k", "amount": 5000, "category": "food"}
+
+    repo = InMemoryRepository()
+    repo.create_transaction(
+        "local-dev-user",
+        TransactionCreate(
+            amount=40_000,
+            kind="expense",
+            category="food",
+            date=dt.date(2026, 11, 25),
+            note="Ghi chú riêng tư",
+            idempotency_key="privacy-gate-1",
+        ),
+    )
+
+    # Without GEMINI_REPORT_COACH_ENABLED, report coach stays disabled even when GEMINI_API_KEY is set
+    app_disabled = create_app(
+        auth_config=AuthConfig(local_dev_auth=True, local_dev_user_id="local-dev-user"),
+        repository=repo,
+    )
+    with TestClient(app_disabled) as client:
+        res = client.get("/api/v1/reports?period=week&today=2026-11-25")
+        assert res.status_code == 200
+        assert res.json()["engine"] == "deterministic_zero_llm_math"
+    assert created_clients == 1
+
+    # With GEMINI_REPORT_COACH_ENABLED=true and an injected voice_parser, report coach initializes independently
+    class _SuccessAsyncModels:
+        async def generate_content(self, **_kwargs):
+            return type(
+                "Resp",
+                (),
+                {
+                    "text": json.dumps(
+                        {
+                            "cards": [
+                                {
+                                    "title": "Ăn uống ổn định",
+                                    "message": "Tuần này bạn chi 40.000 ₫.",
+                                    "advice": "Tiếp tục ghi chép đều đặn.",
+                                    "severity": "positive",
+                                    "category": "Ăn uống",
+                                    "suggested_daily_cut": 0,
+                                }
+                            ]
+                        },
+                        ensure_ascii=False,
+                    )
+                },
+            )()
+
+    class _SuccessAio:
+        models = _SuccessAsyncModels()
+
+        async def aclose(self) -> None:
+            return None
+
+    class _SuccessClient:
+        aio = _SuccessAio()
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setenv("GEMINI_REPORT_COACH_ENABLED", "true")
+    monkeypatch.setattr("app.main.build_gemini_client", lambda _s: _SuccessClient())
+
+    app_independent = create_app(
+        auth_config=AuthConfig(local_dev_auth=True, local_dev_user_id="local-dev-user"),
+        repository=repo,
+        voice_parser=_StubVoiceParser(),
+    )
+    with TestClient(app_independent) as client:
+        res = client.get("/api/v1/reports?period=week&today=2026-11-25")
+        assert res.status_code == 200
+        assert res.json()["engine"] == "gemini_report_coach"

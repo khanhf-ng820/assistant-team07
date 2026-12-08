@@ -11,6 +11,7 @@ Verifies:
 """
 
 import asyncio
+import datetime as dt
 import pytest
 import httpx
 
@@ -450,6 +451,7 @@ def test_deleted_transaction_idempotency_tombstone_and_revision_headers():
     from fastapi.testclient import TestClient
 
     from app.auth import AuthIdentity
+    from app.errors import register_error_handlers
     from app.main import create_router
     from app.repository import InMemoryRepository
 
@@ -477,6 +479,7 @@ def test_deleted_transaction_idempotency_tombstone_and_revision_headers():
         orchestrator=spy,  # type: ignore[arg-type]
     )
     app = FastAPI()
+    register_error_handlers(app)
     app.include_router(router, prefix="/api/v1")
     client = TestClient(app)
 
@@ -511,10 +514,16 @@ def test_deleted_transaction_idempotency_tombstone_and_revision_headers():
     assert after_delete_list.headers["X-Ledger-Revision"] == "2"
     assert after_delete_list.json()["total"] == 0
 
-    # Retrying create with same idempotency_key & payload replays the deleted result without reinserting
+    after_delete_summary = client.get("/api/v1/budget/summary")
+    assert after_delete_summary.status_code == 200
+    assert after_delete_summary.headers["X-Ledger-Revision"] == "2"
+    assert after_delete_summary.json()["total_expense"] == 0
+    assert after_delete_summary.json()["cash"] == 0
+
+    # Retrying create with same idempotency_key & payload returns 410 IDEMPOTENCY_KEY_DELETED without reinserting
     replay_res = client.post("/api/v1/transactions", json=payload)
-    assert replay_res.status_code == 201
-    assert replay_res.json()["id"] == tx_id
+    assert replay_res.status_code == 410
+    assert replay_res.json()["error"]["code"] == "IDEMPOTENCY_KEY_DELETED"
     assert client.get("/api/v1/transactions").json()["total"] == 0
     assert spy.recorded == [tx_id]
 
@@ -524,3 +533,87 @@ def test_deleted_transaction_idempotency_tombstone_and_revision_headers():
         json={**payload, "amount": 99000},
     )
     assert conflict_res.status_code == 409
+
+
+def test_confirm_habit_rejects_deleted_habit_idempotency_tombstone_and_goal_revision_header():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.auth import AuthIdentity
+    from app.errors import register_error_handlers
+    from app.main import create_router
+    from app.repository import InMemoryRepository, get_current_date
+
+    repo = InMemoryRepository()
+    user_id = "habit-tombstone-user"
+    router = create_router(
+        get_current_identity=lambda: AuthIdentity(
+            user_id=user_id,
+            email="habit@hcmus.edu.vn",
+            role="authenticated",
+            auth_mode="local_dev",
+        ),
+        repo=repo,
+    )
+    app = FastAPI()
+    register_error_handlers(app)
+    app.include_router(router, prefix="/api/v1")
+    client = TestClient(app)
+
+    today = get_current_date()
+    for offset in range(1, 6):
+        res = client.post(
+            "/api/v1/transactions",
+            json={
+                "amount": 25000,
+                "kind": "expense",
+                "category": "food",
+                "date": (today - dt.timedelta(days=offset)).isoformat(),
+                "note": "Cà phê sáng",
+                "idempotency_key": f"seed-habit-{offset}",
+            },
+        )
+        assert res.status_code == 201
+
+    sug_res = client.get("/api/v1/habits/suggestion")
+    assert sug_res.status_code == 200
+    suggestion = sug_res.json()["suggestion"]
+    assert suggestion is not None
+    suggestion_id = suggestion["id"]
+
+    # Simulate a regular transaction created with the same habit key & payload, then deleted
+    manual_habit_tx = client.post(
+        "/api/v1/transactions",
+        json={
+            "amount": suggestion["amount"],
+            "kind": "expense",
+            "category": suggestion["category"],
+            "date": suggestion["date"],
+            "note": suggestion["note"],
+            "idempotency_key": f"habit-{suggestion_id}",
+        },
+    )
+    assert manual_habit_tx.status_code == 201
+    manual_tx_id = manual_habit_tx.json()["id"]
+    assert client.delete(f"/api/v1/transactions/{manual_tx_id}").status_code == 204
+
+    # Confirming the habit MUST NOT treat the tombstone as a live expense -> returns 409 HABIT_STALE
+    confirm_res = client.post(f"/api/v1/habits/{suggestion_id}/confirm")
+    assert confirm_res.status_code == 409
+    assert confirm_res.json()["error"]["code"] == "HABIT_STALE"
+
+    # Goal endpoint returns matching X-Ledger-Revision header
+    goal_res = client.post(
+        "/api/v1/goal",
+        json={
+            "title": "Laptop",
+            "target_amount": 10_000_000,
+            "deadline": (today + dt.timedelta(days=60)).isoformat(),
+        },
+    )
+    assert goal_res.status_code == 201
+    goal_get = client.get("/api/v1/goal")
+    assert goal_get.status_code == 200
+    assert goal_get.headers["X-Ledger-Revision"] == client.get("/api/v1/budget/summary").headers[
+        "X-Ledger-Revision"
+    ]

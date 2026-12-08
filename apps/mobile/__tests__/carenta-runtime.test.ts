@@ -1603,7 +1603,87 @@ describe('CarentaRuntime parseVoiceCapture (#115)', () => {
 
     await runtime.apiClient.deleteTransaction('tx-1');
 
-    // Subsequent offline read must NOT return the pre-delete cached transaction list
+    // Subsequent offline read must NOT return the pre-delete cached transaction list or budget summary
+    offline = true;
+    await expect(
+      runtime.apiClient.listTransactions(undefined, { allowOfflineFallback: true })
+    ).rejects.toMatchObject({ code: 'NETWORK_UNAVAILABLE' });
+    await expect(
+      runtime.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: true })
+    ).rejects.toMatchObject({ code: 'NETWORK_UNAVAILABLE' });
+
+    // Restoring network returns fresh revision 2 for both list and summary
+    offline = false;
+    const postDeleteList = await runtime.apiClient.listTransactions();
+    const postDeleteSummary = await runtime.apiClient.getBudgetSummary();
+    expect(postDeleteList.ledgerRevision).toBe(2);
+    expect(postDeleteList.data.items).toHaveLength(0);
+    expect(postDeleteSummary.ledgerRevision).toBe(2);
+    expect(postDeleteSummary.data.total_expense).toBe(0);
+  });
+
+  it('prevents an in-flight read started before deleteTransaction from repopulating offlineCache', async () => {
+    let offline = false;
+    let deleted = false;
+    let resolveInflightList!: () => void;
+    let listRequestCount = 0;
+
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/transactions/tx-race') && init?.method === 'DELETE') {
+        deleted = true;
+        return new Response(null, { status: 204 }) as unknown as Response;
+      }
+      if (offline) {
+        throw new Error('Network down');
+      }
+      if (url.includes('/api/v1/transactions')) {
+        listRequestCount += 1;
+        if (listRequestCount === 1) {
+          await new Promise<void>((resolve) => {
+            resolveInflightList = resolve;
+          });
+        }
+        return jsonResponse(
+          {
+            items: [
+              {
+                id: 'tx-race',
+                amount: 30000,
+                kind: 'expense',
+                category: 'food',
+                date: '2026-12-06',
+                note: 'Bún riêu',
+                idempotency_key: 'tx-race-key',
+                created_at: '2026-12-06T03:00:00Z',
+              },
+            ],
+            total: 1,
+            total_income: 0,
+            total_expense: 30000,
+          },
+          200,
+          { 'X-Ledger-Revision': deleted ? '2' : '1' }
+        );
+      }
+      return jsonResponse({}, 200);
+    });
+
+    const runtime = createCarentaRuntime({
+      apiBaseUrl: 'http://192.168.1.10:8000',
+      authMode: { kind: 'local_dev' },
+      httpTransport: createFetchTransport({ fetchImpl: fetchMock as unknown as typeof fetch }),
+    });
+
+    // Start in-flight list read before delete completes
+    const inflightReadPromise = runtime.apiClient.listTransactions();
+    await new Promise((r) => setTimeout(r, 0));
+
+    await runtime.apiClient.deleteTransaction('tx-race');
+    resolveInflightList();
+    await inflightReadPromise;
+
+    // Offline read MUST fail instead of returning the stale pre-delete in-flight payload
     offline = true;
     await expect(
       runtime.apiClient.listTransactions(undefined, { allowOfflineFallback: true })

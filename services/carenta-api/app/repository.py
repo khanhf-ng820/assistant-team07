@@ -65,6 +65,11 @@ class IdempotencyConflictError(Exception):
     pass
 
 
+class DeletedIdempotencyKeyError(Exception):
+    """Raised when an idempotency key belongs to an already-deleted transaction."""
+    pass
+
+
 class ActiveGoalExistsError(Exception):
     """Raised when creating a goal while one is already active."""
     pass
@@ -227,13 +232,14 @@ class InMemoryRepository:
 
     @staticmethod
     def _existing_for_key(ledger: _OwnerLedger, data: TransactionCreate) -> Optional[dict]:
-        """Return the active or deleted transaction stored for this idempotency key, if any."""
+        """Return the active transaction stored for this idempotency key, or raise if deleted/conflicting."""
         existing_id = ledger.idempotency_map.get(data.idempotency_key)
-        record = (
-            ledger.transactions[existing_id]
-            if existing_id is not None
-            else ledger.deleted_idempotency_keys.get(data.idempotency_key)
-        )
+        is_deleted = False
+        if existing_id is not None:
+            record = ledger.transactions.get(existing_id)
+        else:
+            record = ledger.deleted_idempotency_keys.get(data.idempotency_key)
+            is_deleted = record is not None
         if record is None:
             return None
         # Plan §9: A retry with mismatched payload must return a conflict
@@ -246,6 +252,10 @@ class InMemoryRepository:
         ):
             raise IdempotencyConflictError(
                 "Idempotency key conflict: payload does not match the original transaction"
+            )
+        if is_deleted:
+            raise DeletedIdempotencyKeyError(
+                "Transaction for this idempotency key was already deleted"
             )
         return record
 
@@ -493,15 +503,18 @@ class InMemoryRepository:
             if not match or match[0].id != suggestion_id:
                 return None
             suggestion, _ = match
-            snapshot, _ = self._create_transaction_locked(ledger, TransactionCreate(
-                amount=suggestion.amount,
-                kind="expense",
-                category=suggestion.category,
-                date=suggestion.date,
-                note=suggestion.note,
-                idempotency_key=f"habit-{suggestion.id}",
-                confirm_large_amount=True,
-            ), current_date)
+            try:
+                snapshot, _ = self._create_transaction_locked(ledger, TransactionCreate(
+                    amount=suggestion.amount,
+                    kind="expense",
+                    category=suggestion.category,
+                    date=suggestion.date,
+                    note=suggestion.note,
+                    idempotency_key=f"habit-{suggestion.id}",
+                    confirm_large_amount=True,
+                ), current_date)
+            except DeletedIdempotencyKeyError:
+                return None
             ledger.habit_confirmations[suggestion_id] = snapshot["id"]
             ledger.habit_handled_on = current_date
             return TransactionResponse(**snapshot)
@@ -607,14 +620,23 @@ class InMemoryRepository:
         return self._format_goal(snapshot, current_date)
 
     def get_active_goal(self, user_id: str, today: Optional[dt.date] = None) -> Optional[GoalResponse]:
+        goal, _ = self.get_active_goal_with_revision(user_id, today=today)
+        return goal
+
+    def get_active_goal_with_revision(
+        self, user_id: str, today: Optional[dt.date] = None
+    ) -> tuple[Optional[GoalResponse], int]:
         owner_id = _require_owner_id(user_id)
         current_date = today or get_current_date()
         with self._lock:
-            _, record = self._active_goal_record(owner_id)
+            ledger, record = self._active_goal_record(owner_id)
+            if ledger is None:
+                return None, 0
+            revision = ledger.revision
             if record is None:
-                return None
+                return None, revision
             snapshot = dict(record)
-        return self._format_goal(snapshot, current_date)
+        return self._format_goal(snapshot, current_date), revision
 
     def list_goals(self, user_id: str, today: Optional[dt.date] = None) -> list[GoalResponse]:
         owner_id = _require_owner_id(user_id)

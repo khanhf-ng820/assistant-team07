@@ -22,6 +22,12 @@ import {
   calculateOnboardingBudgetPreview,
   type OnboardingProfile,
 } from '../onboarding/financialOnboarding';
+import {
+  getCachedTxTimeOverride,
+  loadTxTimeOverrides,
+  removeTxTimeOverride,
+  setTxTimeOverride,
+} from '../ledger/txTimeStore';
 import { todayInVietnam } from '../savings/goal';
 import {
   AiExpenseDraft,
@@ -43,8 +49,11 @@ export type ApplyOnboardingProfileResult =
   | { readonly ok: true; readonly persistedToApi: boolean }
   | { readonly ok: false; readonly error: string };
 
-function sumExpenses(transactions: readonly Transaction[]): number {
-  return transactions.reduce((sum, tx) => sum + tx.amount, 0);
+function computeNetCashDelta(transactions: readonly Transaction[]): number {
+  return transactions.reduce(
+    (sum, tx) => sum + (tx.kind === 'income' ? tx.amount : -tx.amount),
+    0
+  );
 }
 
 export type ConfirmAiDraftResult =
@@ -70,6 +79,7 @@ interface LedgerDataContextType {
   activeMonth: number;
   setActiveYearMonth: (year: number, month: number) => void;
   transactions: Transaction[];
+  historyTransactions: Transaction[];
   addTransaction: (tx: Omit<Transaction, 'id' | 'createdAt'>) => void;
   addConfirmedExpense: (tx: TransactionResponse, overrides?: { time?: string }) => void;
   deleteTransaction: (id: string) => Promise<DeleteTransactionResult>;
@@ -133,16 +143,23 @@ export function resolveCategoryId(raw: string): CategoryId {
   return Object.hasOwn(CATEGORY_NAME_MAP, normalized) ? CATEGORY_NAME_MAP[normalized] : 'other';
 }
 
-export function mapApiTransactionToLocal(tx: TransactionResponse): Transaction {
+export function mapApiTransactionToLocal(
+  tx: TransactionResponse,
+  timeOverride?: string
+): Transaction {
   const categoryId = resolveCategoryId(tx.category);
-  const time = new Intl.DateTimeFormat('en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: 'Asia/Ho_Chi_Minh',
-  }).format(new Date(tx.created_at));
+  const resolvedOverride = timeOverride ?? getCachedTxTimeOverride(tx.id);
+  const time =
+    resolvedOverride ??
+    new Intl.DateTimeFormat('en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'Asia/Ho_Chi_Minh',
+    }).format(new Date(tx.created_at));
   return {
     id: tx.id,
     amount: tx.amount,
+    kind: tx.kind,
     categoryId,
     date: tx.date,
     note: tx.note ?? CATEGORIES[categoryId].name,
@@ -169,14 +186,19 @@ export function LedgerProvider({
   const [selectedDate, setSelectedDate] = useState<string>(defaultDate);
   const [activeYear, setActiveYear] = useState<number>(parsedDefault.year);
   const [activeMonth, setActiveMonth] = useState<number>(parsedDefault.month);
-  const [{ transactions, balanceBeforeRecordedExpenses }, setLedger] = useState(() => {
+  const [{ transactions: allTransactions, balanceBeforeRecordedExpenses }, setLedger] = useState(() => {
     const seedTransactions =
       initialTransactions ?? (auth?.isApiConfigured ? [] : INITIAL_TRANSACTIONS);
     return {
       transactions: seedTransactions,
-      balanceBeforeRecordedExpenses: INITIAL_AVAILABLE_BALANCE + sumExpenses(seedTransactions),
+      balanceBeforeRecordedExpenses:
+        INITIAL_AVAILABLE_BALANCE - computeNetCashDelta(seedTransactions),
     };
   });
+  const transactions = useMemo(
+    () => allTransactions.filter((tx) => tx.kind !== 'income'),
+    [allTransactions]
+  );
   const [dailyBudgetLimit, setDailyBudgetLimit] = useState<number>(DAILY_BUDGET_LIMIT);
   const [onboardingProfile, setOnboardingProfile] = useState<OnboardingProfile | null>(null);
   const [isDaySheetOpen, setIsDaySheetOpen] = useState<boolean>(false);
@@ -198,7 +220,7 @@ export function LedgerProvider({
   const reconcileBalance = useCallback((cash: number) => {
     setLedger((previous) => ({
       ...previous,
-      balanceBeforeRecordedExpenses: cash + sumExpenses(previous.transactions),
+      balanceBeforeRecordedExpenses: cash - computeNetCashDelta(previous.transactions),
     }));
   }, []);
 
@@ -215,7 +237,15 @@ export function LedgerProvider({
 
     const hydrateFromApi = async (): Promise<void> => {
       let completed = false;
+      let sawMismatchOrInterruption = false;
+      let shouldScheduleRetry = false;
       try {
+        const persistedTimeOverrides = await loadTxTimeOverrides().catch(
+          (): Record<string, string> => ({})
+        );
+        if (cancelled) {
+          return;
+        }
         for (let attempt = 0; attempt < 3; attempt += 1) {
           const startSeq = ledgerMutationSeqRef.current;
           const allowOfflineFallback =
@@ -243,33 +273,50 @@ export function LedgerProvider({
           }
 
           if (ledgerMutationSeqRef.current !== startSeq) {
+            sawMismatchOrInterruption = true;
             continue;
           }
 
           const summaryRev = summaryResult.ledgerRevision;
           const txRev = txListResult?.ledgerRevision;
+          const goalRev = goalResult?.ledgerRevision;
           if (
-            summaryRev !== undefined &&
-            txRev !== undefined &&
-            summaryRev !== txRev
+            (summaryRev !== undefined && txRev !== undefined && summaryRev !== txRev) ||
+            (summaryRev !== undefined && goalRev !== undefined && summaryRev !== goalRev) ||
+            (txRev !== undefined && goalRev !== undefined && txRev !== goalRev)
           ) {
+            sawMismatchOrInterruption = true;
             continue;
           }
 
           const summary = summaryResult.data;
-          if (txListFailed && summary.total_expense > 0 && attempt < 2) {
-            continue;
+          if (txListFailed && (summary.total_expense > 0 || summary.total_income > 0)) {
+            if (attempt < 2) {
+              sawMismatchOrInterruption = true;
+              continue;
+            }
+            reconcileBalance(summary.cash);
+            setDailyBudgetLimit(Math.max(0, summary.daily_budget));
+            shouldScheduleRetry = true;
+            break;
           }
+
           const mappedTransactions = txListResult
-            ? txListResult.data.items
-                .filter((item) => item.kind === 'expense')
-                .map(mapApiTransactionToLocal)
+            ? txListResult.data.items.map((item) =>
+                mapApiTransactionToLocal(
+                  item,
+                  Object.hasOwn(persistedTimeOverrides, item.id)
+                    ? persistedTimeOverrides[item.id]
+                    : undefined
+                )
+              )
             : null;
 
           if (mappedTransactions !== null) {
             setLedger({
               transactions: mappedTransactions,
-              balanceBeforeRecordedExpenses: summary.cash + sumExpenses(mappedTransactions),
+              balanceBeforeRecordedExpenses:
+                summary.cash - computeNetCashDelta(mappedTransactions),
             });
             setDailyBudgetLimit(Math.max(0, summary.daily_budget));
           }
@@ -333,7 +380,7 @@ export function LedgerProvider({
           completed = true;
           break;
         }
-        if (!cancelled && !completed && scheduledRetries < 5) {
+        if (!cancelled && !completed && (sawMismatchOrInterruption || shouldScheduleRetry) && scheduledRetries < 5) {
           scheduledRetries += 1;
           retryTimer = setTimeout(() => {
             retryTimer = null;
@@ -342,8 +389,21 @@ export function LedgerProvider({
             }
           }, 250);
         }
-      } catch {
-        // Keep current state when server hydration is temporarily unavailable
+      } catch (err) {
+        if (
+          !cancelled &&
+          !completed &&
+          scheduledRetries < 5 &&
+          (sawMismatchOrInterruption || (isApiError(err) && err.retryable))
+        ) {
+          scheduledRetries += 1;
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            if (!cancelled) {
+              void hydrateFromApi();
+            }
+          }, 250);
+        }
       }
     };
 
@@ -544,12 +604,24 @@ export function LedgerProvider({
 
   const addConfirmedExpense = useCallback(
     (tx: TransactionResponse, overrides?: { time?: string }) => {
-      if (tx.kind !== 'expense') return;
-      const mapped = mapApiTransactionToLocal(tx);
-      const entry = overrides?.time ? { ...mapped, time: overrides.time } : mapped;
+      if (overrides?.time) {
+        setTxTimeOverride(tx.id, overrides.time);
+      }
+      const entry = mapApiTransactionToLocal(tx, overrides?.time);
       ledgerMutationSeqRef.current += 1;
       setLedger((previous) => {
-        if (previous.transactions.some((item) => item.id === tx.id)) return previous;
+        const existingIndex = previous.transactions.findIndex((item) => item.id === tx.id);
+        if (existingIndex >= 0) {
+          if (!overrides?.time || previous.transactions[existingIndex].time === entry.time) {
+            return previous;
+          }
+          const updatedTransactions = [...previous.transactions];
+          updatedTransactions[existingIndex] = {
+            ...updatedTransactions[existingIndex],
+            time: entry.time,
+          };
+          return { ...previous, transactions: updatedTransactions };
+        }
         return { ...previous, transactions: [entry, ...previous.transactions] };
       });
     },
@@ -692,6 +764,7 @@ export function LedgerProvider({
         }
       }
 
+      removeTxTimeOverride(id);
       ledgerMutationSeqRef.current += 1;
       setLedger((previous) => ({
         ...previous,
@@ -706,12 +779,34 @@ export function LedgerProvider({
       ) {
         const refreshSeq = ledgerMutationSeqRef.current;
         try {
-          const summaryResult = await auth.apiClient.getBudgetSummary(undefined, {
-            allowOfflineFallback: false,
-          });
+          const [summaryResult, txListResult] = await Promise.all([
+            auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: false }),
+            typeof auth.apiClient.listTransactions === 'function'
+              ? auth.apiClient
+                  .listTransactions(undefined, { allowOfflineFallback: false })
+                  .catch(() => null)
+              : Promise.resolve(null),
+          ]);
           if (ledgerMutationSeqRef.current === refreshSeq) {
             setDailyBudgetLimit(Math.max(0, summaryResult.data.daily_budget));
-            reconcileBalance(summaryResult.data.cash);
+            const summaryRev = summaryResult.ledgerRevision;
+            const txRev = txListResult?.ledgerRevision;
+            const coherentList =
+              txListResult !== null &&
+              !txListResult.data.items.some((item) => item.id === id) &&
+              (summaryRev === undefined || txRev === undefined || summaryRev === txRev);
+            if (coherentList) {
+              const mappedAll = txListResult.data.items.map((item) =>
+                mapApiTransactionToLocal(item)
+              );
+              setLedger({
+                transactions: mappedAll,
+                balanceBeforeRecordedExpenses:
+                  summaryResult.data.cash - computeNetCashDelta(mappedAll),
+              });
+            } else {
+              reconcileBalance(summaryResult.data.cash);
+            }
           }
         } catch {
           // Preserve successful deletion if post-delete budget refresh fails
@@ -725,8 +820,8 @@ export function LedgerProvider({
 
   // Recorded balance may go negative when spending exceeds current funds.
   const availableBalance = useMemo(
-    () => balanceBeforeRecordedExpenses - sumExpenses(transactions),
-    [balanceBeforeRecordedExpenses, transactions]
+    () => balanceBeforeRecordedExpenses + computeNetCashDelta(allTransactions),
+    [balanceBeforeRecordedExpenses, allTransactions]
   );
 
   // Daily summaries dynamically generated for the active year and month
@@ -765,6 +860,7 @@ export function LedgerProvider({
       activeMonth,
       setActiveYearMonth,
       transactions,
+      historyTransactions: allTransactions,
       addTransaction,
       addConfirmedExpense,
       deleteTransaction,
@@ -785,6 +881,7 @@ export function LedgerProvider({
     activeMonth,
     setActiveYearMonth,
     transactions,
+    allTransactions,
     addTransaction,
     addConfirmedExpense,
     deleteTransaction,

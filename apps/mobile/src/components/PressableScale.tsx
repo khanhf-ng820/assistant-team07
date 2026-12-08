@@ -142,11 +142,19 @@ export function PressableScale({
   const baseStyle = typeof style === 'function' ? style({ pressed: isPressed }) : style;
   const flatBaseStyle = baseStyle ? StyleSheet.flatten(baseStyle) : undefined;
   const callerTransforms = Array.isArray(flatBaseStyle?.transform) ? flatBaseStyle.transform : [];
+  const callerOpacity = typeof flatBaseStyle?.opacity === 'number' ? flatBaseStyle.opacity : 1;
+  const composedOpacity =
+    callerOpacity === 1
+      ? opacityAnim
+      : opacityAnim.interpolate({
+          inputRange: [0, 1],
+          outputRange: [0, callerOpacity],
+        });
   const styleItems = Array.isArray(baseStyle) ? baseStyle : [baseStyle];
   const composedAnimatedStyle = disabled
     ? undefined
     : {
-        opacity: opacityAnim,
+        opacity: composedOpacity,
         transform: [...callerTransforms, { scale: scaleAnim }],
       };
 

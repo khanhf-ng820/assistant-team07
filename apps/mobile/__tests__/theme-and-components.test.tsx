@@ -299,6 +299,17 @@ describe('PressableScale Component', () => {
 
     const btn = screen.getByTestId('pressable-scale-btn');
     await fireEvent(btn, 'pressIn');
+    const pressedStyle = StyleSheet.flatten(btn.props.style);
+    const readAnim = (val: unknown): number => {
+      if (typeof val === 'number') return val;
+      if (typeof val === 'object' && val !== null && '__getValue' in val) {
+        return (val as { __getValue: () => number }).__getValue();
+      }
+      return Number(val);
+    };
+    // Caller opacity (0.5) must be composed with opacityAnim rather than overwritten
+    expect(readAnim(pressedStyle?.opacity)).toBeCloseTo(0.5, 1);
+
     await fireEvent(btn, 'pressOut');
     await fireEvent.press(btn);
     expect(onPressIn).toHaveBeenCalledTimes(1);

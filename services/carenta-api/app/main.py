@@ -40,6 +40,7 @@ from app.orchestrator import AssistantOrchestrator, InsightProviderProtocol
 from app.validation import MAX_AMOUNT_VND, FinancialInputError
 from app.repository import (
     ActiveGoalExistsError,
+    DeletedIdempotencyKeyError,
     IdempotencyConflictError,
     InMemoryRepository,
     repository as default_repository,
@@ -64,6 +65,7 @@ from app.schemas import (
 from app.settings import (
     SchedulerSettings,
     load_gemini_settings,
+    load_report_coach_enabled,
     load_scheduler_settings,
     load_vietmap_settings,
 )
@@ -211,6 +213,10 @@ def create_router(
             created = repo.create_transaction(identity.user_id, payload)
         except IdempotencyConflictError as exc:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+        except DeletedIdempotencyKeyError as exc:
+            raise ApiHttpError(
+                status.HTTP_410_GONE, "IDEMPOTENCY_KEY_DELETED", str(exc)
+            ) from exc
         except FinancialInputError as exc:
             # #56: future dates, ledger overflow, and MU01 large-amount confirmation.
             raise ApiHttpError(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.code, exc.message) from exc
@@ -330,10 +336,12 @@ def create_router(
 
     @router.get("/goal", response_model=GoalResponse)
     def get_active_goal(
+        response: Response,
         today: Optional[dt.date] = Query(None, description="Calculation reference date"),
         identity: AuthIdentity = Depends(get_current_identity),
     ) -> GoalResponse:
-        goal = repo.get_active_goal(identity.user_id, today=today)
+        goal, revision = repo.get_active_goal_with_revision(identity.user_id, today=today)
+        response.headers["X-Ledger-Revision"] = str(revision)
         if not goal:
             raise HTTPException(status_code=404, detail="No active goal found")
         return goal
@@ -509,19 +517,23 @@ def create_app(
     async def lifespan(_app: FastAPI):
         await active_scheduler.start()
         gemini_client = None
-        if voice_parser is None:
+        want_default_voice = voice_parser is None
+        want_default_report = report_coach is None and load_report_coach_enabled()
+        want_default_transport = transport_advisor is None and want_default_voice
+        if want_default_voice or want_default_report:
             try:
                 gemini_settings = load_gemini_settings()
                 if gemini_settings is not None:
                     gemini_client = build_gemini_client(gemini_settings)
-                    active_voice_service.set_parser(
-                        GeminiVoiceParser(
-                            client=gemini_client,
-                            model=gemini_settings.model,
-                            timeout_seconds=gemini_settings.timeout_ms / 1000.0,
+                    if want_default_voice:
+                        active_voice_service.set_parser(
+                            GeminiVoiceParser(
+                                client=gemini_client,
+                                model=gemini_settings.model,
+                                timeout_seconds=gemini_settings.timeout_ms / 1000.0,
+                            )
                         )
-                    )
-                    if report_coach is None:
+                    if want_default_report:
                         active_report_service.set_coach(
                             GeminiReportCoach(
                                 client=gemini_client,
@@ -529,7 +541,7 @@ def create_app(
                                 timeout_seconds=min(15.0, gemini_settings.timeout_ms / 1000.0),
                             )
                         )
-                    if transport_advisor is None:
+                    if want_default_transport:
                         active_transport_service.set_advisor(
                             GeminiTransportAdvisor(
                                 client=gemini_client,
@@ -545,11 +557,11 @@ def create_app(
         finally:
             try:
                 if gemini_client is not None:
-                    if voice_parser is None:
+                    if want_default_voice:
                         active_voice_service.set_parser(UnavailableVoiceParser())
-                    if report_coach is None:
+                    if want_default_report:
                         active_report_service.set_coach(None)
-                    if transport_advisor is None:
+                    if want_default_transport:
                         active_transport_service.set_advisor(None)
                     try:
                         await gemini_client.aio.aclose()

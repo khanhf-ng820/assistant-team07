@@ -5,6 +5,7 @@ import type { BudgetSummaryResponse, TransactionResponse } from '../src/api/cont
 import { ApiError } from '../src/api/errors';
 import { AuthProvider } from '../src/auth/AuthContext';
 import { LedgerProvider, resolveCategoryId, useLedger } from '../src/context/LedgerContext';
+import { clearTxTimeOverridesForTest } from '../src/ledger/txTimeStore';
 import type { CarentaApiClient, CarentaRuntime } from '../src/runtime/carentaRuntime';
 import TransactionsHistoryScreen from '../app/transactions';
 
@@ -150,7 +151,7 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
     expect(screen.queryByText('Bún bò Huế')).toBeNull();
   });
 
-  it('resolves Vietnamese server category names and resets dailyBudgetLimit for empty accounts', async () => {
+  it('resolves Vietnamese server category names for hydrated transactions and updates budget for empty accounts', async () => {
     const serverTx: TransactionResponse = {
       id: 'srv-vn-1',
       amount: 40000,
@@ -161,30 +162,30 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
       idempotency_key: 'k-vn-1',
       created_at: '2026-12-06T03:00:00Z',
     };
-    const emptySummary: BudgetSummaryResponse = {
-      cash: 0,
+    const nonEmptySummary: BudgetSummaryResponse = {
+      cash: 200000,
       total_income: 0,
-      total_expense: 0,
+      total_expense: 40000,
       unpaid_commitments: 0,
       savings_allocated: 0,
       savings_reserved: 0,
       protected: 0,
-      safe_to_spend: 0,
+      safe_to_spend: 200000,
       funding_shortfall: 0,
       days_remaining: 25,
-      daily_budget: 0,
-      spent_today: 0,
+      daily_budget: 8000,
+      spent_today: 40000,
       remaining_today: 0,
       is_overspent_today: false,
       overspent_amount_today: 0,
-      subsequent_daily_budget: 0,
+      subsequent_daily_budget: 8000,
       is_period_exhausted: false,
       engine: 'deterministic_zero_llm_math',
     };
 
     const apiClient = {
       getBudgetSummary: jest.fn(async () => ({
-        data: emptySummary,
+        data: nonEmptySummary,
         source: 'network' as const,
         stale: false,
       })),
@@ -236,7 +237,56 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('probe-cat')).toHaveTextContent('food');
-      expect(screen.getByTestId('probe-limit')).toHaveTextContent('0');
+      expect(screen.getByTestId('probe-limit')).toHaveTextContent('8000');
+    });
+
+    // Separate empty-account case: 0 transactions, no active goal, daily_budget=0 still hydrates limit=0
+    const emptySummary: BudgetSummaryResponse = {
+      ...nonEmptySummary,
+      cash: 0,
+      total_expense: 0,
+      daily_budget: 0,
+      spent_today: 0,
+      subsequent_daily_budget: 0,
+    };
+    const emptyRuntime: CarentaRuntime = {
+      ...runtime,
+      apiClient: {
+        getBudgetSummary: jest.fn(async () => ({
+          data: emptySummary,
+          fromCache: false as const,
+        })),
+        getActiveGoal: jest.fn(async () => {
+          throw new Error('no goal');
+        }),
+        listTransactions: jest.fn(async () => ({
+          data: { items: [], total: 0, total_income: 0, total_expense: 0 },
+          fromCache: false as const,
+        })),
+      } as unknown as CarentaApiClient,
+    };
+
+    function EmptyProbe() {
+      const { transactions, dailyBudgetLimit } = useLedger();
+      return (
+        <>
+          <Text testID="empty-count">{String(transactions.length)}</Text>
+          <Text testID="empty-limit">{String(dailyBudgetLimit)}</Text>
+        </>
+      );
+    }
+
+    await render(
+      <AuthProvider runtime={emptyRuntime}>
+        <LedgerProvider>
+          <EmptyProbe />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('empty-count')).toHaveTextContent('0');
+      expect(screen.getByTestId('empty-limit')).toHaveTextContent('0');
     });
   });
 
@@ -854,5 +904,229 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
       expect(screen.getByTestId('retry-tx-count')).toHaveTextContent('1');
       expect(screen.getByTestId('retry-balance')).toHaveTextContent('455000');
     });
+  });
+
+  it('keeps income transactions in history, persists explicit time overrides, checks goal revision, retries retryable summary errors, and deduplicates delayed habit confirms across delete', async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation((_title, _msg, buttons) => {
+      buttons?.find((b) => b.style === 'destructive')?.onPress?.();
+    });
+    clearTxTimeOverridesForTest();
+
+    const incomeTx: TransactionResponse = {
+      id: 'tx-inc-1',
+      amount: 300000,
+      kind: 'income',
+      category: 'other',
+      date: '2026-12-06',
+      note: 'Học bổng tuần',
+      idempotency_key: 'inc-1',
+      created_at: '2026-12-06T03:00:00Z',
+    };
+    const expenseTx: TransactionResponse = {
+      id: 'tx-exp-1',
+      amount: 50000,
+      kind: 'expense',
+      category: 'food',
+      date: '2026-12-06',
+      note: 'Ăn trưa',
+      idempotency_key: 'exp-1',
+      created_at: '2026-12-06T05:00:00Z',
+    };
+    const habitTx: TransactionResponse = {
+      id: 'tx-habit-1',
+      amount: 25000,
+      kind: 'expense',
+      category: 'food',
+      date: '2026-12-06',
+      note: 'Cà phê thói quen',
+      idempotency_key: 'habit-1',
+      created_at: '2026-12-06T02:00:00Z',
+    };
+
+    const summaryBase: BudgetSummaryResponse = {
+      cash: 550000,
+      total_income: 300000,
+      total_expense: 50000,
+      unpaid_commitments: 0,
+      savings_allocated: 0,
+      savings_reserved: 0,
+      protected: 0,
+      safe_to_spend: 550000,
+      funding_shortfall: 0,
+      days_remaining: 20,
+      daily_budget: 27500,
+      spent_today: 50000,
+      remaining_today: 0,
+      is_overspent_today: false,
+      overspent_amount_today: 0,
+      subsequent_daily_budget: 27500,
+      is_period_exhausted: false,
+      engine: 'deterministic_zero_llm_math',
+    };
+
+    let deletedExp = false;
+    let summaryCall = 0;
+    const getBudgetSummary = jest.fn(async () => {
+      summaryCall += 1;
+      if (summaryCall === 1) {
+        // Attempt 0: matches list rev 1, but goal returns rev 2 -> mismatch
+        return { data: summaryBase, fromCache: false as const, ledgerRevision: 1 };
+      }
+      if (summaryCall === 2) {
+        // Attempt 1: retryable 503 failure -> schedules 250ms retry
+        throw new ApiError({
+          code: 'SERVER_ERROR',
+          status: 503,
+          retryable: true,
+          message: 'Temporary unavailable',
+        });
+      }
+      if (deletedExp) {
+        return {
+          data: { ...summaryBase, cash: 575000, total_expense: 25000 },
+          fromCache: false as const,
+          ledgerRevision: 3,
+        };
+      }
+      return { data: summaryBase, fromCache: false as const, ledgerRevision: 2 };
+    });
+
+    const getActiveGoal = jest.fn(async () => ({
+      data: {
+        id: 'goal-1',
+        title: 'Tai nghe',
+        target_amount: 2000000,
+        deadline: '2026-12-30',
+        allocated_amount: summaryCall >= 2 ? 100000 : 0,
+        remaining_target: 1900000,
+        saving_days: 20,
+        suggested_daily_saving: 95000,
+        status: 'on_track' as const,
+        is_completed: false,
+        created_at: '2026-12-01T00:00:00Z',
+      },
+      fromCache: false as const,
+      ledgerRevision: summaryCall === 1 ? 2 : deletedExp ? 3 : 2,
+    }));
+
+    const listTransactions = jest.fn(async () => {
+      if (deletedExp) {
+        return {
+          data: {
+            items: [incomeTx, habitTx],
+            total: 2,
+            total_income: 300000,
+            total_expense: 25000,
+          },
+          fromCache: false as const,
+          ledgerRevision: 3,
+        };
+      }
+      return {
+        data: {
+          items: [incomeTx, expenseTx],
+          total: 2,
+          total_income: 300000,
+          total_expense: 50000,
+        },
+        fromCache: false as const,
+        ledgerRevision: summaryCall === 1 ? 1 : 2,
+      };
+    });
+
+    const deleteTransactionMock = jest.fn(async () => {
+      deletedExp = true;
+    });
+
+    const apiClient = {
+      getBudgetSummary,
+      getActiveGoal,
+      listTransactions,
+      deleteTransaction: deleteTransactionMock,
+    } as unknown as CarentaApiClient;
+
+    const snapshot = {
+      status: 'local_dev' as const,
+      isApiConfigured: true,
+      authMode: { kind: 'local_dev' as const },
+      student: null,
+      error: null,
+      canRetryRestore: false,
+      apiBaseUrl: 'http://localhost:8000',
+    };
+    const runtime: CarentaRuntime = {
+      getSnapshot: () => snapshot,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient,
+    };
+
+    let ledgerRef!: ReturnType<typeof useLedger>;
+    function Probe() {
+      const ctx = useLedger();
+      ledgerRef = ctx;
+      const expItem = ctx.historyTransactions.find((t) => t.id === 'tx-exp-1');
+      return (
+        <>
+          <Text testID="inc-goal-saved">{String(ctx.onboardingProfile?.goal.initialSavedVnd ?? -1)}</Text>
+          <Text testID="inc-exp-count">{String(ctx.transactions.length)}</Text>
+          <Text testID="inc-hist-count">{String(ctx.historyTransactions.length)}</Text>
+          <Text testID="inc-balance">{String(ctx.availableBalance)}</Text>
+          <Text testID="inc-exp-time">{expItem?.time ?? 'none'}</Text>
+        </>
+      );
+    }
+
+    const rendered = await render(
+      <AuthProvider runtime={runtime}>
+        <LedgerProvider>
+          <Probe />
+          <TransactionsHistoryScreen />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    // Recovers from goal revision mismatch + retryable 503 via 250ms retry
+    await waitFor(() => {
+      expect(screen.getByTestId('inc-goal-saved')).toHaveTextContent('100000');
+      expect(screen.getByTestId('inc-exp-count')).toHaveTextContent('1');
+      expect(screen.getByTestId('inc-hist-count')).toHaveTextContent('2');
+      expect(screen.getByTestId('history-income-badge-tx-inc-1')).toBeTruthy();
+      expect(screen.getByText('+300.000 ₫')).toBeTruthy();
+    });
+
+    // Save explicit time override for tx-exp-1 and confirm it persists across remount
+    await act(async () => {
+      ledgerRef.addConfirmedExpense(expenseTx, { time: '08:15' });
+    });
+    expect(screen.getByTestId('inc-exp-time')).toHaveTextContent('08:15');
+
+    await rendered.unmount();
+    await render(
+      <AuthProvider runtime={runtime}>
+        <LedgerProvider>
+          <Probe />
+          <TransactionsHistoryScreen />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('inc-exp-time')).toHaveTextContent('08:15');
+    });
+
+    // Delete tx-exp-1: server refresh includes tx-habit-1 and cash=575000.
+    // Subsequent delayed addConfirmedExpense(habitTx) deduplicates and keeps balance 575000.
+    await fireEvent.press(screen.getByTestId('history-delete-tx-exp-1'));
+    await waitFor(() => {
+      expect(screen.getByTestId('inc-balance')).toHaveTextContent('575000');
+      expect(screen.getByTestId('inc-exp-count')).toHaveTextContent('1');
+    });
+    await act(async () => {
+      ledgerRef.addConfirmedExpense(habitTx);
+    });
+    expect(screen.getByTestId('inc-balance')).toHaveTextContent('575000');
+    expect(screen.getByTestId('inc-exp-count')).toHaveTextContent('1');
   });
 });

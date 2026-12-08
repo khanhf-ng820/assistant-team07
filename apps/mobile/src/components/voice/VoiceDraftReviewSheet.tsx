@@ -18,6 +18,7 @@ export interface VoiceDraftReviewSheetProps {
   saveError?: string | null;
   needsLargeConfirmation?: boolean;
   savedIndices?: number[];
+  deletedIndices?: number[];
   pendingIndices?: number[];
   pendingLargeItem?: { origIdx: number; amount: number } | null;
   onConfirm: (draft: VoiceDraftLike) => void;
@@ -29,6 +30,22 @@ export interface VoiceDraftReviewSheetProps {
 const MAX_INLINE_AMOUNT_VND = 1_000_000_000_000;
 const PLAIN_DIGITS_AMOUNT_RE = /^\d+$/;
 const GROUPED_VND_AMOUNT_RE = /^(?:\d{1,3}(?:\.\d{3})+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:\s\d{3})+)$/;
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isValidIsoCalendarDate(raw: string): boolean {
+  const match = ISO_DATE_RE.exec(raw);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
 
 export function parseStrictVndAmountInput(raw: string): number | null {
   const trimmed = raw.trim();
@@ -80,6 +97,7 @@ export function VoiceDraftReviewSheet({
   saveError,
   needsLargeConfirmation = false,
   savedIndices = [],
+  deletedIndices = [],
   pendingIndices = [],
   pendingLargeItem = null,
   onConfirm,
@@ -92,7 +110,10 @@ export function VoiceDraftReviewSheet({
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editAmountText, setEditAmountText] = useState('');
   const [editNoteText, setEditNoteText] = useState('');
+  const [editDateText, setEditDateText] = useState('');
   const [editCategory, setEditCategory] = useState<CategoryId>('other');
+  const [editAmountError, setEditAmountError] = useState<string | null>(null);
+  const [editDateError, setEditDateError] = useState<string | null>(null);
 
   const draftItems = useMemo(() => draft.items ?? [], [draft.items]);
   const isMultiItem = draftItems.length > 1;
@@ -109,19 +130,46 @@ export function VoiceDraftReviewSheet({
         .filter(({ item, idx }) => !excludedIndices.includes(idx) && hasValidConfirmableDraft(item)),
     [resolvedItems, excludedIndices]
   );
-  const selectedValidItems = useMemo(
-    () => selectedValidPairs.map((pair) => pair.item),
-    [selectedValidPairs]
+  const unsavedSelectedPairs = useMemo(
+    () =>
+      selectedValidPairs.filter(
+        ({ idx }) => !savedIndices.includes(idx) && !deletedIndices.includes(idx)
+      ),
+    [selectedValidPairs, savedIndices, deletedIndices]
   );
-  const totalSelectedAmount = useMemo(
-    () => selectedValidItems.reduce((sum, item) => sum + (item.amount ?? 0), 0),
-    [selectedValidItems]
+  const unsavedSelectedItems = useMemo(
+    () => unsavedSelectedPairs.map((pair) => pair.item),
+    [unsavedSelectedPairs]
+  );
+  const totalUnsavedSelectedAmount = useMemo(
+    () => unsavedSelectedItems.reduce((sum, item) => sum + (item.amount ?? 0), 0),
+    [unsavedSelectedItems]
+  );
+  const activeLargeItem = useMemo(
+    () =>
+      pendingLargeItem !== null &&
+      unsavedSelectedPairs.some(
+        ({ item, idx }) =>
+          idx === pendingLargeItem.origIdx && item.amount === pendingLargeItem.amount
+      )
+        ? pendingLargeItem
+        : null,
+    [pendingLargeItem, unsavedSelectedPairs]
   );
 
   const toggleItem = (idx: number) => {
-    if (saving || savedIndices.includes(idx) || pendingIndices.includes(idx)) return;
+    if (
+      saving ||
+      savedIndices.includes(idx) ||
+      deletedIndices.includes(idx) ||
+      pendingIndices.includes(idx)
+    ) {
+      return;
+    }
     if (!excludedIndices.includes(idx) && editingIndex === idx) {
       setEditingIndex(null);
+      setEditAmountError(null);
+      setEditDateError(null);
     }
     setExcludedIndices((prev) =>
       prev.includes(idx) ? prev.filter((item) => item !== idx) : [...prev, idx]
@@ -129,7 +177,14 @@ export function VoiceDraftReviewSheet({
   };
 
   const openInlineEdit = (idx: number, item: VoiceCaptureDraftItem) => {
-    if (saving || savedIndices.includes(idx) || pendingIndices.includes(idx)) return;
+    if (
+      saving ||
+      savedIndices.includes(idx) ||
+      deletedIndices.includes(idx) ||
+      pendingIndices.includes(idx)
+    ) {
+      return;
+    }
     setEditingIndex(idx);
     setEditAmountText(
       item.amount !== null && Number.isSafeInteger(item.amount) && item.amount > 0
@@ -137,35 +192,58 @@ export function VoiceDraftReviewSheet({
         : ''
     );
     setEditNoteText(item.description?.trim() || item.merchant?.trim() || '');
+    setEditDateText(item.occurred_on ?? '');
     setEditCategory(item.category ?? 'other');
+    setEditAmountError(null);
+    setEditDateError(null);
   };
 
   const saveInlineEdit = (idx: number, original: VoiceCaptureDraftItem) => {
-    if (saving || savedIndices.includes(idx) || pendingIndices.includes(idx)) return;
+    if (
+      saving ||
+      savedIndices.includes(idx) ||
+      deletedIndices.includes(idx) ||
+      pendingIndices.includes(idx)
+    ) {
+      return;
+    }
     const nextAmount = parseStrictVndAmountInput(editAmountText);
+    if (nextAmount === null) {
+      setEditAmountError('Số tiền không hợp lệ (1 – 1.000.000.000.000 ₫).');
+      return;
+    }
+    const trimmedDate = editDateText.trim();
+    if (trimmedDate && !isValidIsoCalendarDate(trimmedDate)) {
+      setEditDateError('Ngày chi phải theo định dạng YYYY-MM-DD hợp lệ.');
+      return;
+    }
+
     const trimmedNote = editNoteText.trim();
     const preservedUncertain = original.uncertain_fields.filter(
       (field) =>
         field !== 'amount' &&
         field !== 'category' &&
         field !== 'description' &&
-        field !== 'merchant'
+        field !== 'merchant' &&
+        (!trimmedDate || field !== 'occurred_on')
     );
-    const nextUncertain =
-      nextAmount !== null ? preservedUncertain : ['amount', ...preservedUncertain];
+    const nextOccurredOn = trimmedDate ? trimmedDate : original.occurred_on;
     setEditedItems((prev) => ({
       ...prev,
       [idx]: {
         ...original,
         amount: nextAmount,
-        currency: nextAmount !== null ? 'VND' : null,
+        currency: 'VND',
         category: editCategory,
         description: trimmedNote || null,
         merchant: trimmedNote ? original.merchant : null,
-        uncertain_fields: nextUncertain,
-        has_low_confidence: nextUncertain.length > 0,
+        occurred_on: nextOccurredOn,
+        uncertain_fields: preservedUncertain,
+        has_low_confidence: preservedUncertain.length > 0,
       },
     }));
+    setEditAmountError(null);
+    setEditDateError(null);
     setEditingIndex(null);
   };
 
@@ -189,8 +267,9 @@ export function VoiceDraftReviewSheet({
           {resolvedItems.map((item, idx) => {
             const isExcluded = excludedIndices.includes(idx);
             const isSaved = savedIndices.includes(idx);
-            const isPending = !isSaved && pendingIndices.includes(idx);
-            const isLocked = isSaved || isPending;
+            const isDeleted = !isSaved && deletedIndices.includes(idx);
+            const isPending = !isSaved && !isDeleted && pendingIndices.includes(idx);
+            const isLocked = isSaved || isDeleted || isPending;
             const itemValid = hasValidConfirmableDraft(item);
             const catInfo = item.category ? CATEGORIES[item.category] : null;
             const itemNote = item.description?.trim() || item.merchant?.trim() || 'Chưa có ghi chú';
@@ -212,6 +291,13 @@ export function VoiceDraftReviewSheet({
                       >
                         Đã lưu
                       </Text>
+                    ) : isDeleted ? (
+                      <Text
+                        style={styles.multiItemWarnBadge}
+                        testID={`voice-draft-item-deleted-${idx}`}
+                      >
+                        Đã xóa
+                      </Text>
                     ) : isPending ? (
                       <Text
                         style={styles.multiItemWarnBadge}
@@ -226,9 +312,15 @@ export function VoiceDraftReviewSheet({
                       accessibilityRole="button"
                       accessibilityLabel={`Sửa khoản ${idx + 1}`}
                       disabled={saving || isLocked}
-                      onPress={() =>
-                        isEditing ? setEditingIndex(null) : openInlineEdit(idx, item)
-                      }
+                      onPress={() => {
+                        if (isEditing) {
+                          setEditingIndex(null);
+                          setEditAmountError(null);
+                          setEditDateError(null);
+                        } else {
+                          openInlineEdit(idx, item);
+                        }
+                      }}
                       style={[styles.miniButton, (saving || isLocked) && styles.miniButtonDisabled]}
                       testID={`voice-draft-item-edit-${idx}`}
                     >
@@ -255,7 +347,10 @@ export function VoiceDraftReviewSheet({
                   <View style={styles.inlineEditor} testID={`voice-draft-item-editor-${idx}`}>
                     <TextInput
                       value={editAmountText}
-                      onChangeText={setEditAmountText}
+                      onChangeText={(text) => {
+                        setEditAmountText(text);
+                        if (editAmountError) setEditAmountError(null);
+                      }}
                       editable={!saving}
                       keyboardType="numeric"
                       placeholder="Số tiền (VND)"
@@ -263,6 +358,15 @@ export function VoiceDraftReviewSheet({
                       style={styles.inlineInput}
                       testID={`voice-draft-item-amount-input-${idx}`}
                     />
+                    {editAmountError ? (
+                      <Text
+                        accessibilityRole="alert"
+                        style={styles.warningBody}
+                        testID={`voice-draft-item-amount-error-${idx}`}
+                      >
+                        {editAmountError}
+                      </Text>
+                    ) : null}
                     <TextInput
                       value={editNoteText}
                       onChangeText={setEditNoteText}
@@ -272,6 +376,27 @@ export function VoiceDraftReviewSheet({
                       style={styles.inlineInput}
                       testID={`voice-draft-item-note-input-${idx}`}
                     />
+                    <TextInput
+                      value={editDateText}
+                      onChangeText={(text) => {
+                        setEditDateText(text);
+                        if (editDateError) setEditDateError(null);
+                      }}
+                      editable={!saving}
+                      placeholder="Ngày chi (YYYY-MM-DD)"
+                      placeholderTextColor={colors.subtle}
+                      style={styles.inlineInput}
+                      testID={`voice-draft-item-date-input-${idx}`}
+                    />
+                    {editDateError ? (
+                      <Text
+                        accessibilityRole="alert"
+                        style={styles.warningBody}
+                        testID={`voice-draft-item-date-error-${idx}`}
+                      >
+                        {editDateError}
+                      </Text>
+                    ) : null}
                     <ScrollView
                       horizontal
                       showsHorizontalScrollIndicator={false}
@@ -351,9 +476,11 @@ export function VoiceDraftReviewSheet({
 
         <View style={styles.multiTotalBar} testID="voice-draft-multi-total">
           <Text style={styles.detailLabel}>
-            Đã chọn {selectedValidItems.length}/{draftItems.length} khoản hợp lệ
+            {savedIndices.length > 0 || deletedIndices.length > 0
+              ? `Còn ${unsavedSelectedItems.length} khoản chưa lưu`
+              : `Đã chọn ${unsavedSelectedItems.length}/${draftItems.length} khoản hợp lệ`}
           </Text>
-          <Text style={styles.amountValue}>{formatVnd(totalSelectedAmount)}</Text>
+          <Text style={styles.amountValue}>{formatVnd(totalUnsavedSelectedAmount)}</Text>
         </View>
 
         {saveError ? <Text accessibilityRole="alert" style={styles.warningBody}>{saveError}</Text> : null}
@@ -361,26 +488,23 @@ export function VoiceDraftReviewSheet({
           <Button
             testID="voice-draft-confirm-multiple-button"
             title={
-              needsLargeConfirmation ||
-              (pendingLargeItem !== null &&
-                selectedValidPairs.some(
-                  ({ item, idx }) =>
-                    idx === pendingLargeItem.origIdx && item.amount === pendingLargeItem.amount
-                ))
-                ? `Xác nhận ${selectedValidItems.length} khoản chi lớn`
-                : `Xác nhận tất cả (${selectedValidItems.length} khoản)`
+              activeLargeItem
+                ? `Xác nhận khoản chi lớn #${activeLargeItem.origIdx + 1} (${unsavedSelectedItems.length} khoản)`
+                : needsLargeConfirmation
+                  ? `Xác nhận ${unsavedSelectedItems.length} khoản chi lớn`
+                  : `Xác nhận tất cả (${unsavedSelectedItems.length} khoản)`
             }
             variant="primary"
-            disabled={selectedValidItems.length === 0 || saving || editingIndex !== null}
+            disabled={unsavedSelectedItems.length === 0 || saving || editingIndex !== null}
             loading={saving}
             onPress={() => {
               if (onConfirmMultiple) {
                 onConfirmMultiple(
-                  selectedValidPairs.map((pair) => pair.item),
-                  selectedValidPairs.map((pair) => pair.idx)
+                  unsavedSelectedPairs.map((pair) => pair.item),
+                  unsavedSelectedPairs.map((pair) => pair.idx)
                 );
               } else {
-                for (const item of selectedValidItems) {
+                for (const item of unsavedSelectedItems) {
                   onConfirm({ ...draft, ...item });
                 }
               }

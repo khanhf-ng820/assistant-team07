@@ -22,22 +22,25 @@ import {
 
 export default function TransactionsHistoryScreen() {
   const router = useRouter();
-  const { transactions, deleteTransaction } = useLedger();
+  const { transactions, historyTransactions, deleteTransaction } = useLedger();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<CategoryId | 'all'>('all');
+  const sourceTransactions = historyTransactions ?? transactions;
 
   const filteredTransactions = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return [...transactions]
+    return [...sourceTransactions]
       .filter((tx) => {
         if (selectedCategory !== 'all' && tx.categoryId !== selectedCategory) {
           return false;
         }
         if (!query) return true;
         const categoryName = (CATEGORIES[tx.categoryId]?.name ?? '').toLowerCase();
+        const kindLabel = tx.kind === 'income' ? 'thu nhập' : 'chi tiêu';
         return (
           tx.note.toLowerCase().includes(query) ||
           categoryName.includes(query) ||
+          kindLabel.includes(query) ||
           tx.date.includes(query)
         );
       })
@@ -45,22 +48,42 @@ export default function TransactionsHistoryScreen() {
         if (a.date !== b.date) return b.date.localeCompare(a.date);
         return b.createdAt.localeCompare(a.createdAt);
       });
-  }, [transactions, searchQuery, selectedCategory]);
+  }, [sourceTransactions, searchQuery, selectedCategory]);
 
-  const totalFilteredAmount = useMemo(
-    () => filteredTransactions.reduce((sum, tx) => sum + tx.amount, 0),
+  const { totalExpense: totalFilteredExpense, totalIncome: totalFilteredIncome } = useMemo(
+    () =>
+      filteredTransactions.reduce(
+        (acc, tx) => {
+          if (tx.kind === 'income') acc.totalIncome += tx.amount;
+          else acc.totalExpense += tx.amount;
+          return acc;
+        },
+        { totalExpense: 0, totalIncome: 0 }
+      ),
     [filteredTransactions]
   );
 
   const groupedByDate = useMemo(() => {
-    const groups: { date: string; items: Transaction[]; total: number }[] = [];
+    const groups: {
+      date: string;
+      items: Transaction[];
+      expenseTotal: number;
+      incomeTotal: number;
+    }[] = [];
     for (const tx of filteredTransactions) {
+      const isIncome = tx.kind === 'income';
       const current = groups[groups.length - 1];
       if (!current || current.date !== tx.date) {
-        groups.push({ date: tx.date, items: [tx], total: tx.amount });
+        groups.push({
+          date: tx.date,
+          items: [tx],
+          expenseTotal: isIncome ? 0 : tx.amount,
+          incomeTotal: isIncome ? tx.amount : 0,
+        });
       } else {
         current.items.push(tx);
-        current.total += tx.amount;
+        if (isIncome) current.incomeTotal += tx.amount;
+        else current.expenseTotal += tx.amount;
       }
     }
     return groups;
@@ -173,7 +196,11 @@ export default function TransactionsHistoryScreen() {
 
         <View style={styles.summaryBar} testID="transactions-summary-bar">
           <Text style={styles.summaryCount}>{filteredTransactions.length} giao dịch</Text>
-          <Text style={styles.summaryTotal}>{formatVND(totalFilteredAmount)}</Text>
+          <Text style={styles.summaryTotal}>
+            {totalFilteredIncome > 0
+              ? `Thu +${formatVND(totalFilteredIncome)} · Chi ${formatVND(totalFilteredExpense)}`
+              : formatVND(totalFilteredExpense)}
+          </Text>
         </View>
       </View>
 
@@ -194,10 +221,17 @@ export default function TransactionsHistoryScreen() {
             <View key={group.date} style={styles.dateGroup}>
               <View style={styles.dateHeader}>
                 <Text style={styles.dateHeaderText}>{formatVietnameseDate(group.date)}</Text>
-                <Text style={styles.dateTotalText}>{formatVND(group.total)}</Text>
+                <Text style={styles.dateTotalText}>
+                  {group.incomeTotal > 0 && group.expenseTotal === 0
+                    ? `+${formatVND(group.incomeTotal)}`
+                    : group.incomeTotal > 0
+                      ? `Thu +${formatVND(group.incomeTotal)} · Chi ${formatVND(group.expenseTotal)}`
+                      : formatVND(group.expenseTotal)}
+                </Text>
               </View>
               {group.items.map((tx) => {
                 const category = CATEGORIES[tx.categoryId] ?? CATEGORIES.other;
+                const isIncome = tx.kind === 'income';
                 return (
                   <View
                     key={tx.id}
@@ -215,6 +249,14 @@ export default function TransactionsHistoryScreen() {
                     <View style={styles.txInfoCol}>
                       <Text style={styles.txTitle}>{tx.note || category.name}</Text>
                       <View style={styles.txMetaRow}>
+                        {isIncome ? (
+                          <View
+                            style={styles.incomePill}
+                            testID={`history-income-badge-${tx.id}`}
+                          >
+                            <Text style={styles.incomePillText}>Thu nhập</Text>
+                          </View>
+                        ) : null}
                         <View style={styles.badgePill}>
                           <Text style={styles.badgeText}>{category.badgeLabel}</Text>
                         </View>
@@ -222,7 +264,11 @@ export default function TransactionsHistoryScreen() {
                       </View>
                     </View>
                     <View style={styles.txRightCol}>
-                      <Text style={styles.txAmountText}>{formatVND(tx.amount)}</Text>
+                      <Text
+                        style={[styles.txAmountText, isIncome && styles.incomeAmountText]}
+                      >
+                        {isIncome ? `+${formatVND(tx.amount)}` : formatVND(tx.amount)}
+                      </Text>
                       <PressableScale
                         accessibilityRole="button"
                         accessibilityLabel={`Xóa giao dịch ${tx.note || category.name}`}
@@ -356,9 +402,17 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   badgeText: { ...type.captionBold, color: colors.primaryDark, fontSize: 11 },
+  incomePill: {
+    backgroundColor: colors.successSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  incomePillText: { ...type.captionBold, color: colors.successText, fontSize: 11 },
   txTimeText: { ...type.caption, color: colors.subtle, fontSize: 12 },
   txRightCol: { alignItems: 'flex-end', gap: 6 },
   txAmountText: { ...type.bodyBold, color: colors.text, fontSize: 14, fontWeight: '700' },
+  incomeAmountText: { color: colors.successText },
   deleteButton: {
     minWidth: 48,
     minHeight: 36,
