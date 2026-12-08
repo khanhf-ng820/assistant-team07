@@ -82,10 +82,10 @@ def _build_voice_prompt(reference_now: dt.datetime, duration_ms: int | None) -> 
         "  * description: short Vietnamese expense description for that item, otherwise null.\n"
         "  * occurred_on: YYYY-MM-DD in Asia/Ho_Chi_Minh (resolve 'hôm nay', 'hôm qua', 'hôm kia' against reference date).\n"
         "  * timestamp: ISO-8601 datetime with +07:00 ONLY if a clock time is explicitly spoken for that item; otherwise null.\n"
-        "  * uncertain_fields: list of field names with uncertainty (e.g. ['amount']).\n"
-        "  * has_low_confidence: true if negated/not purchased, or missing/ambiguous amount.\n"
+        "  * uncertain_fields: list of field names with uncertainty (e.g. ['amount']); include 'negated' if an item was negated/not purchased.\n"
+        "  * has_low_confidence: true if missing or ambiguous amount, category, or date.\n"
         "- Also populate top-level amount, currency, category, merchant, description, occurred_on, timestamp, uncertain_fields, has_low_confidence from the FIRST item in items (or null/true if no valid expense).\n"
-        "Rules: Never invent missing amounts or merchants. If the clip is silence, noise, or full negation/non-purchase (e.g. 'không mua cà phê'), set items=[], amount=null, currency=null, has_low_confidence=true, and include 'amount' in uncertain_fields. Split distinct purchases into separate items in items[]. For mixed clips with a negated non-purchase (e.g. 'ăn phở 45k, không mua trà sữa 35k'), omit the negated non-purchase from items[] and include only actual purchases."
+        "Rules: Never invent missing amounts or merchants. If the clip is silence, noise, or full negation/non-purchase (e.g. 'không mua cà phê'), set items=[], amount=null, currency=null, has_low_confidence=true, and include 'amount' in uncertain_fields. Split distinct purchases into separate items in items[]. For mixed clips with a negated non-purchase (e.g. 'ăn phở 45k, không mua trà sữa 35k'), omit the negated non-purchase from items[] (or include 'negated' in its uncertain_fields) and include only actual purchases."
     )
 
 

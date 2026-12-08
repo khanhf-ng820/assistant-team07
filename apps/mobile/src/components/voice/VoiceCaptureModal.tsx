@@ -736,7 +736,7 @@ function VoiceCaptureModalBody({
             pendingMultiAttemptsRef.current.delete(origIdx);
             if (!isMountedRef.current) return;
             setLockedMultiIndices((prev) => prev.filter((id) => id !== origIdx));
-            if (allowLargeOverride) {
+            if (pendingLargeItem?.origIdx === origIdx) {
               setPendingLargeItem(null);
             }
             if (created?.id) {

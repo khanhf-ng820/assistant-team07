@@ -120,6 +120,9 @@ export function VoiceDraftReviewSheet({
 
   const toggleItem = (idx: number) => {
     if (saving || savedIndices.includes(idx) || pendingIndices.includes(idx)) return;
+    if (!excludedIndices.includes(idx) && editingIndex === idx) {
+      setEditingIndex(null);
+    }
     setExcludedIndices((prev) =>
       prev.includes(idx) ? prev.filter((item) => item !== idx) : [...prev, idx]
     );
@@ -141,6 +144,15 @@ export function VoiceDraftReviewSheet({
     if (saving || savedIndices.includes(idx) || pendingIndices.includes(idx)) return;
     const nextAmount = parseStrictVndAmountInput(editAmountText);
     const trimmedNote = editNoteText.trim();
+    const preservedUncertain = original.uncertain_fields.filter(
+      (field) =>
+        field !== 'amount' &&
+        field !== 'category' &&
+        field !== 'description' &&
+        field !== 'merchant'
+    );
+    const nextUncertain =
+      nextAmount !== null ? preservedUncertain : ['amount', ...preservedUncertain];
     setEditedItems((prev) => ({
       ...prev,
       [idx]: {
@@ -149,8 +161,9 @@ export function VoiceDraftReviewSheet({
         currency: nextAmount !== null ? 'VND' : null,
         category: editCategory,
         description: trimmedNote || null,
-        uncertain_fields: nextAmount !== null ? [] : ['amount'],
-        has_low_confidence: nextAmount === null,
+        merchant: trimmedNote ? original.merchant : null,
+        uncertain_fields: nextUncertain,
+        has_low_confidence: nextUncertain.length > 0,
       },
     }));
     setEditingIndex(null);
@@ -314,8 +327,19 @@ export function VoiceDraftReviewSheet({
                       <Text style={styles.multiItemNote} numberOfLines={1}>
                         {itemNote}
                       </Text>
-                      <Text style={styles.detailLabel}>
-                        {item.occurred_on ? formatVietnameseDate(item.occurred_on) : 'Hôm nay'}
+                      <Text
+                        style={[
+                          styles.detailLabel,
+                          item.occurred_on === null &&
+                            item.uncertain_fields.includes('occurred_on') &&
+                            styles.missingValue,
+                        ]}
+                      >
+                        {item.occurred_on
+                          ? formatVietnameseDate(item.occurred_on)
+                          : item.uncertain_fields.includes('occurred_on')
+                            ? 'Chưa rõ ngày'
+                            : 'Hôm nay'}
                       </Text>
                     </View>
                   </>

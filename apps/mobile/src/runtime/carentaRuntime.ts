@@ -1022,11 +1022,18 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
         signal: reqOptions?.signal,
       }),
     deleteTransaction: async (id, reqOptions) => {
-      await requestJson(`/api/v1/transactions/${encodeURIComponent(id)}`, () => undefined, {
-        method: 'DELETE',
-        allowEmptyBody: true,
-        signal: reqOptions?.signal,
-      });
+      try {
+        await requestJson(`/api/v1/transactions/${encodeURIComponent(id)}`, () => undefined, {
+          method: 'DELETE',
+          allowEmptyBody: true,
+          signal: reqOptions?.signal,
+        });
+      } catch (err) {
+        if (isApiError(err) && (err.status === 404 || err.code === 'NOT_FOUND')) {
+          invalidateLedgerCache();
+        }
+        throw err;
+      }
       invalidateLedgerCache();
     },
     getHabitSuggestion: (reqOptions) =>

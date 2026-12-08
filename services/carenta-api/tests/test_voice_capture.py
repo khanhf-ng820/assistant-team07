@@ -895,3 +895,52 @@ def test_normalize_voice_draft_does_not_leak_clock_from_unrelated_clause():
     assert genuine_single.items[0].timestamp is not None
     assert genuine_single.items[0].timestamp.hour == 8
     assert genuine_single.items[0].timestamp.minute == 30
+
+
+def test_normalize_voice_draft_splits_contrast_and_sentence_clauses_without_breaking_numbers():
+    now_utc = dt.datetime(2026, 11, 29, 3, 0, tzinfo=dt.timezone.utc)
+
+    # Contrast conjunction "nhưng" separates valid expense from negated non-purchase
+    nhung_mixed = normalize_voice_draft(
+        {
+            "recognized_text": "Ăn phở 45k nhưng không mua trà sữa 35k",
+            "items": [
+                {"amount": 45_000, "category": "food", "description": "Ăn phở"},
+                {"amount": 35_000, "category": "food", "description": "Trà sữa"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert len(nhung_mixed.items) == 1
+    assert nhung_mixed.items[0].description == "Ăn phở"
+    assert nhung_mixed.items[0].amount == 45_000
+
+    # Sentence period followed by whitespace separates valid expense from negated sentence
+    period_mixed = normalize_voice_draft(
+        {
+            "recognized_text": "Ăn phở 45k. Không mua trà sữa 35k",
+            "items": [
+                {"amount": 45_000, "category": "food", "description": "Ăn phở"},
+                {"amount": 35_000, "category": "food", "description": "Trà sữa"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert len(period_mixed.items) == 1
+    assert period_mixed.items[0].description == "Ăn phở"
+    assert period_mixed.items[0].amount == 45_000
+
+    # Periods inside decimal / thousand-grouped amounts must NOT break clause matching
+    numeric_dots = normalize_voice_draft(
+        {
+            "recognized_text": "Đổ xăng 1.5tr, mua bánh 45.000đ",
+            "items": [
+                {"amount": 1_500_000, "category": "transport", "description": "Đổ xăng"},
+                {"amount": 45_000, "category": "food", "description": "Mua bánh"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert len(numeric_dots.items) == 2
+    assert numeric_dots.items[0].amount == 1_500_000
+    assert numeric_dots.items[1].amount == 45_000

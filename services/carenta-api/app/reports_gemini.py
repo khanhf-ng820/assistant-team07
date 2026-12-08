@@ -245,6 +245,19 @@ class ReportCoachQuotaTracker:
         with self._lock:
             self._in_flight = max(0, self._in_flight - 1)
 
+    def cancel_reservation(self, user_id: str) -> None:
+        """Undo a reservation that did not invoke the upstream provider (e.g., cache/in-flight hit)."""
+        today = self._clock()
+        with self._lock:
+            self._in_flight = max(0, self._in_flight - 1)
+            if today == self._current_date:
+                self._service_count = max(0, self._service_count - 1)
+                current_user = self._user_counts.get(user_id, 0)
+                if current_user <= 1:
+                    self._user_counts.pop(user_id, None)
+                else:
+                    self._user_counts[user_id] = current_user - 1
+
 
 class SpendingReportService:
     """Builds spending reports with Gemini AI coaching cards + revision-scoped cache."""
@@ -319,7 +332,7 @@ class SpendingReportService:
         with self._lock:
             cached = self._cache.get(cache_key)
             if cached is not None:
-                self._quota_tracker.release_in_flight()
+                self._quota_tracker.cancel_reservation(user_id)
                 return report.model_copy(
                     update={"coaching_nudges": cached, "engine": "gemini_report_coach"}
                 )
@@ -331,7 +344,7 @@ class SpendingReportService:
                 self._in_flight[cache_key] = leader_future
 
         if existing_future is not None:
-            self._quota_tracker.release_in_flight()
+            self._quota_tracker.cancel_reservation(user_id)
             try:
                 shared_nudges = await asyncio.shield(existing_future)
             except Exception:
@@ -365,6 +378,9 @@ class SpendingReportService:
                         oldest_key = next(iter(self._cache))
                         self._cache.pop(oldest_key, None)
                     self._cache[cache_key] = nudges
+        except Exception as exc:
+            logger.warning("SpendingReportService coach failed (%s): %s", type(exc).__name__, exc)
+            nudges = None
         finally:
             with self._lock:
                 if leader_future is not None and self._in_flight.get(cache_key) is leader_future:

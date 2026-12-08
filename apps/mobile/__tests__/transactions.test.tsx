@@ -752,4 +752,107 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
       jest.useRealTimers();
     }
   });
+
+  it('retries hydration when listTransactions fails once while summary.total_expense > 0', async () => {
+    const summaryData: BudgetSummaryResponse = {
+      cash: 455000,
+      total_income: 500000,
+      total_expense: 45000,
+      unpaid_commitments: 0,
+      savings_allocated: 0,
+      savings_reserved: 0,
+      protected: 0,
+      safe_to_spend: 455000,
+      funding_shortfall: 0,
+      days_remaining: 10,
+      daily_budget: 45500,
+      spent_today: 45000,
+      remaining_today: 500,
+      is_overspent_today: false,
+      overspent_amount_today: 0,
+      subsequent_daily_budget: 0,
+      is_period_exhausted: false,
+      engine: 'deterministic_zero_llm_math',
+    };
+
+    const getBudgetSummary = jest.fn(async () => ({
+      data: summaryData,
+      fromCache: false as const,
+      ledgerRevision: 1,
+    }));
+    const listTransactions = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('transient list timeout'))
+      .mockResolvedValueOnce({
+        data: {
+          items: [
+            {
+              id: 'tx-recovered',
+              amount: 45000,
+              kind: 'expense' as const,
+              category: 'food',
+              date: '2026-12-06',
+              note: 'Phở bò',
+              idempotency_key: 'tx-recovered-1',
+              created_at: '2026-12-06T03:00:00Z',
+            },
+          ],
+          total: 1,
+          total_income: 0,
+          total_expense: 45000,
+        },
+        fromCache: false as const,
+        ledgerRevision: 1,
+      });
+
+    const apiClient = {
+      getBudgetSummary,
+      getActiveGoal: jest.fn(async () => {
+        throw new Error('none');
+      }),
+      listTransactions,
+    } as unknown as CarentaApiClient;
+
+    const snapshot = {
+      status: 'local_dev' as const,
+      isApiConfigured: true,
+      authMode: { kind: 'local_dev' as const },
+      student: null,
+      error: null,
+      canRetryRestore: false,
+      apiBaseUrl: 'http://localhost:8000',
+    };
+    const runtime: CarentaRuntime = {
+      getSnapshot: () => snapshot,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient,
+    };
+
+    function Probe() {
+      const { transactions, availableBalance } = useLedger();
+      return (
+        <>
+          <Text testID="retry-tx-count">{String(transactions.length)}</Text>
+          <Text testID="retry-balance">{String(availableBalance)}</Text>
+        </>
+      );
+    }
+
+    await render(
+      <AuthProvider runtime={runtime}>
+        <LedgerProvider>
+          <Probe />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(listTransactions).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('retry-tx-count')).toHaveTextContent('1');
+      expect(screen.getByTestId('retry-balance')).toHaveTextContent('455000');
+    });
+  });
 });

@@ -2,6 +2,7 @@ import React from 'react';
 import { Linking, Text } from 'react-native';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { selectCaptureChooserOption } from './helpers/captureChooser';
+import type { TransactionCreate } from '../src/api/contracts';
 import { ApiError } from '../src/api/errors';
 import { AuthProvider } from '../src/auth/AuthContext';
 import * as goalModule from '../src/savings/goal';
@@ -987,6 +988,273 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
     expect(onConfirmMultiple).toHaveBeenLastCalledWith(
       expect.arrayContaining([expect.objectContaining({ amount: 1_000_000_000_000 })]),
       expect.any(Array)
+    );
+  });
+
+  it('preserves uncertain date, clears merchant when note emptied, and closes editor on exclude', async () => {
+    const onConfirmMultiple = jest.fn();
+    await render(
+      <VoiceDraftReviewSheet
+        draft={{
+          amount: 45000,
+          currency: 'VND',
+          category: 'food',
+          merchant: 'Quán Phở 10',
+          description: 'Ăn phở',
+          recognized_text: 'hôm qua ăn phở 45k, hôm nay trà sữa 35k',
+          occurred_on: null,
+          timestamp: null,
+          uncertain_fields: ['occurred_on'],
+          has_low_confidence: true,
+          items: [
+            {
+              amount: 45000,
+              currency: 'VND',
+              category: 'food',
+              merchant: 'Quán Phở 10',
+              description: 'Ăn phở',
+              occurred_on: null,
+              timestamp: null,
+              uncertain_fields: ['occurred_on'],
+              has_low_confidence: true,
+            },
+            {
+              amount: 35000,
+              currency: 'VND',
+              category: 'food',
+              merchant: null,
+              description: 'Trà sữa',
+              occurred_on: '2026-12-06',
+              timestamp: null,
+              uncertain_fields: [],
+              has_low_confidence: false,
+            },
+          ],
+        }}
+        saving={false}
+        onConfirm={jest.fn()}
+        onConfirmMultiple={onConfirmMultiple}
+        onCancel={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText('Chưa rõ ngày')).toBeTruthy();
+
+    // Edit item 0: clear note and update amount -> merchant cleared, occurred_on uncertainty preserved
+    await fireEvent.press(screen.getByTestId('voice-draft-item-edit-0'));
+    await fireEvent.changeText(screen.getByTestId('voice-draft-item-amount-input-0'), '50000');
+    await fireEvent.changeText(screen.getByTestId('voice-draft-item-note-input-0'), '   ');
+    await fireEvent.press(screen.getByTestId('voice-draft-item-save-0'));
+
+    expect(screen.getByText('Chưa có ghi chú')).toBeTruthy();
+    expect(screen.getByText('Chưa rõ ngày')).toBeTruthy();
+
+    // Open editor on item 1 then exclude it -> open editor closes so confirm stays enabled for item 0
+    await fireEvent.press(screen.getByTestId('voice-draft-item-edit-1'));
+    expect(screen.getByTestId('voice-draft-item-editor-1')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('voice-draft-item-toggle-1'));
+    expect(screen.queryByTestId('voice-draft-item-editor-1')).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
+    expect(onConfirmMultiple).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          amount: 50000,
+          description: null,
+          merchant: null,
+          uncertain_fields: ['occurred_on'],
+          has_low_confidence: true,
+        }),
+      ],
+      [0]
+    );
+  });
+
+  it('clears pendingLargeItem when a replayed large item succeeds before a later item fails', async () => {
+    const adapter = createMockVoiceAdapter();
+    let callIdx = 0;
+    const createTransaction = jest.fn(async (payload: TransactionCreate) => {
+      callIdx += 1;
+      if (callIdx === 1) {
+        // Item 0 requires large amount confirmation
+        throw new ApiError({
+          code: 'LARGE_AMOUNT_CONFIRMATION_REQUIRED',
+          status: 422,
+          retryable: false,
+          message: 'Large amount confirmation required',
+          userMessage: 'Khoản chi lớn, bấm lại để xác nhận',
+        });
+      }
+      if (callIdx === 2) {
+        // Retry item 0 with confirm_large_amount=true times out (uncertain attempt)
+        throw new ApiError({
+          code: 'TIMEOUT',
+          status: 504,
+          retryable: true,
+          message: 'Timed out',
+          userMessage: 'Hết thời gian chờ',
+        });
+      }
+      if (callIdx === 3) {
+        // Replay of item 0 succeeds
+        return {
+          id: 'tx-large-ok',
+          amount: payload.amount,
+          kind: 'expense' as const,
+          category: payload.category,
+          date: payload.date,
+          note: payload.note ?? null,
+          idempotency_key: payload.idempotency_key,
+          created_at: '2026-12-06T04:00:00Z',
+        };
+      }
+      if (callIdx === 4) {
+        // Item 1 fails transiently
+        throw new ApiError({
+          code: 'SERVER_ERROR',
+          status: 500,
+          retryable: true,
+          message: 'Server error',
+          userMessage: 'Lỗi máy chủ',
+        });
+      }
+      return {
+        id: 'tx-small-ok',
+        amount: payload.amount,
+        kind: 'expense' as const,
+        category: payload.category,
+        date: payload.date,
+        note: payload.note ?? null,
+        idempotency_key: payload.idempotency_key,
+        created_at: '2026-12-06T04:01:00Z',
+      };
+    });
+
+    const apiClient = {
+      getBudgetSummary: jest.fn(async () => ({
+        data: {
+          cash: 0,
+          total_income: 0,
+          total_expense: 0,
+          unpaid_commitments: 0,
+          savings_allocated: 0,
+          savings_reserved: 0,
+          protected: 0,
+          safe_to_spend: 0,
+          funding_shortfall: 0,
+          days_remaining: 20,
+          daily_budget: 0,
+          spent_today: 0,
+          remaining_today: 0,
+          is_overspent_today: false,
+          overspent_amount_today: 0,
+          subsequent_daily_budget: 0,
+          is_period_exhausted: false,
+          engine: 'deterministic_zero_llm_math',
+        },
+        fromCache: false as const,
+      })),
+      getActiveGoal: jest.fn(async () => {
+        throw new Error('none');
+      }),
+      listTransactions: jest.fn(async () => ({
+        data: { items: [], total: 0, total_income: 0, total_expense: 0 },
+        fromCache: false as const,
+      })),
+      createTransaction,
+    } as unknown as CarentaApiClient;
+
+    const snapshot = {
+      status: 'local_dev' as const,
+      isApiConfigured: true,
+      authMode: { kind: 'local_dev' as const },
+      student: null,
+      error: null,
+      canRetryRestore: false,
+      apiBaseUrl: 'http://localhost:8000',
+    };
+    const runtime: CarentaRuntime = {
+      getSnapshot: () => snapshot,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient,
+    };
+
+    await render(
+      <AuthProvider runtime={runtime}>
+        <LedgerProvider initialTransactions={[]}>
+          <VoiceCaptureProvider>
+            <VoiceCaptureModal
+              visible
+              onClose={jest.fn()}
+              adapter={adapter}
+              parseVoiceCapture={async () => ({
+                amount: 15000000,
+                currency: 'VND',
+                category: 'shopping',
+                merchant: null,
+                description: 'Mua laptop',
+                recognized_text: 'mua laptop 15 triệu, ăn trưa 50k',
+                occurred_on: '2026-12-06',
+                timestamp: null,
+                uncertain_fields: [],
+                has_low_confidence: false,
+                items: [
+                  {
+                    amount: 15000000,
+                    currency: 'VND',
+                    category: 'shopping',
+                    merchant: null,
+                    description: 'Mua laptop',
+                    occurred_on: '2026-12-06',
+                    timestamp: null,
+                    uncertain_fields: [],
+                    has_low_confidence: false,
+                  },
+                  {
+                    amount: 50000,
+                    currency: 'VND',
+                    category: 'food',
+                    merchant: null,
+                    description: 'Ăn trưa',
+                    occurred_on: '2026-12-06',
+                    timestamp: null,
+                    uncertain_fields: [],
+                    has_low_confidence: false,
+                  },
+                ],
+              })}
+            />
+          </VoiceCaptureProvider>
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByTestId('voice-recording-bar')).toBeTruthy());
+    await fireEvent.press(screen.getByTestId('voice-stop-button'));
+    await waitFor(() => expect(screen.getByTestId('voice-draft-confirm-multiple-button')).toBeTruthy(), {
+      timeout: 3000,
+    });
+
+    // Attempt 1: 422 large amount confirmation required
+    await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
+    await waitFor(() =>
+      expect(screen.getByTestId('voice-draft-confirm-multiple-button')).toHaveTextContent(
+        'Xác nhận 2 khoản chi lớn'
+      )
+    );
+
+    // Attempt 2: item 0 times out -> becomes pending lock
+    await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
+    await waitFor(() => expect(screen.getByTestId('voice-draft-item-pending-0')).toBeTruthy());
+
+    // Attempt 3: item 0 replay succeeds, item 1 fails -> item 0 saved & pendingLargeItem cleared
+    await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
+    await waitFor(() => expect(screen.getByTestId('voice-draft-item-saved-0')).toBeTruthy());
+    expect(screen.getByTestId('voice-draft-confirm-multiple-button')).toHaveTextContent(
+      'Xác nhận tất cả (2 khoản)'
     );
   });
 });

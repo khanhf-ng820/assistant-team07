@@ -1609,4 +1609,86 @@ describe('CarentaRuntime parseVoiceCapture (#115)', () => {
       runtime.apiClient.listTransactions(undefined, { allowOfflineFallback: true })
     ).rejects.toMatchObject({ code: 'NETWORK_UNAVAILABLE' });
   });
+
+  it('invalidates cached transactions and budget summary when deleteTransaction returns 404', async () => {
+    let offline = false;
+
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/transactions/tx-gone') && init?.method === 'DELETE') {
+        return jsonResponse({ code: 'NOT_FOUND', message: 'Not found' }, 404);
+      }
+      if (offline) {
+        throw new Error('Network down');
+      }
+      if (url.includes('/api/v1/transactions')) {
+        return jsonResponse(
+          {
+            items: [
+              {
+                id: 'tx-gone',
+                amount: 25000,
+                kind: 'expense',
+                category: 'food',
+                date: '2026-12-06',
+                note: 'Cà phê',
+                idempotency_key: 'tx-gone-key',
+                created_at: '2026-12-06T03:00:00Z',
+              },
+            ],
+            total: 1,
+            total_income: 0,
+            total_expense: 25000,
+          },
+          200,
+          { 'X-Ledger-Revision': '1' }
+        );
+      }
+      return jsonResponse(
+        {
+          cash: 500000,
+          total_income: 0,
+          total_expense: 25000,
+          unpaid_commitments: 0,
+          savings_allocated: 0,
+          savings_reserved: 0,
+          protected: 0,
+          safe_to_spend: 500000,
+          funding_shortfall: 0,
+          days_remaining: 20,
+          daily_budget: 25000,
+          spent_today: 0,
+          remaining_today: 25000,
+          is_overspent_today: false,
+          overspent_amount_today: 0,
+          subsequent_daily_budget: 0,
+          is_period_exhausted: false,
+          engine: 'deterministic_zero_llm_math',
+        },
+        200,
+        { 'X-Ledger-Revision': '1' }
+      );
+    });
+
+    const runtime = createCarentaRuntime({
+      apiBaseUrl: 'http://192.168.1.10:8000',
+      authMode: { kind: 'local_dev' },
+      httpTransport: createFetchTransport({ fetchImpl: fetchMock as unknown as typeof fetch }),
+    });
+
+    await runtime.apiClient.listTransactions();
+    await runtime.apiClient.getBudgetSummary();
+
+    await expect(runtime.apiClient.deleteTransaction('tx-gone')).rejects.toMatchObject({
+      status: 404,
+    });
+
+    offline = true;
+    await expect(
+      runtime.apiClient.listTransactions(undefined, { allowOfflineFallback: true })
+    ).rejects.toMatchObject({ code: 'NETWORK_UNAVAILABLE' });
+    await expect(
+      runtime.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: true })
+    ).rejects.toMatchObject({ code: 'NETWORK_UNAVAILABLE' });
+  });
 });

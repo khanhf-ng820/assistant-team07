@@ -220,6 +220,7 @@ export function LedgerProvider({
           const startSeq = ledgerMutationSeqRef.current;
           const allowOfflineFallback =
             attempt === 0 && scheduledRetries === 0 && startSeq === initialSeq;
+          let txListFailed = false;
           const [summaryResult, goalResult, txListResult] = await Promise.all([
             auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback }),
             typeof auth.apiClient.getActiveGoal === 'function'
@@ -230,7 +231,10 @@ export function LedgerProvider({
             typeof auth.apiClient.listTransactions === 'function'
               ? auth.apiClient
                   .listTransactions(undefined, { allowOfflineFallback })
-                  .catch(() => null)
+                  .catch(() => {
+                    txListFailed = true;
+                    return null;
+                  })
               : Promise.resolve(null),
           ]);
 
@@ -253,6 +257,9 @@ export function LedgerProvider({
           }
 
           const summary = summaryResult.data;
+          if (txListFailed && summary.total_expense > 0 && attempt < 2) {
+            continue;
+          }
           const mappedTransactions = txListResult
             ? txListResult.data.items
                 .filter((item) => item.kind === 'expense')
@@ -506,6 +513,7 @@ export function LedgerProvider({
                 { today: effectiveToday },
                 { allowOfflineFallback: false }
               );
+              ledgerMutationSeqRef.current += 1;
               reconcileBalance(summaryResult.data.cash);
               setDailyBudgetLimit(Math.max(0, summaryResult.data.daily_budget));
             } catch {

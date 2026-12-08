@@ -573,3 +573,14 @@ def test_gemini_voice_parser_extracts_multiple_expenses_from_single_clip():
     assert draft.items[0].category == "food"
     assert draft.items[1].amount == 40_000
     assert draft.items[1].category == "transport"
+
+
+def test_voice_prompt_separates_negated_signal_from_has_low_confidence():
+    from app.voice_gemini import _build_voice_prompt
+
+    prompt = _build_voice_prompt(
+        dt.datetime(2026, 11, 29, 10, 0, tzinfo=dt.timezone(dt.timedelta(hours=7))),
+        3000,
+    )
+    assert "'negated'" in prompt
+    assert "has_low_confidence: true if negated/not purchased" not in prompt

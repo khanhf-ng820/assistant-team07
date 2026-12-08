@@ -373,4 +373,67 @@ def test_reports_quota_dedup_severity_badge_and_daily_avg_rounding() -> None:
         assert r3.engine == "deterministic_zero_llm_math"
         assert coach.calls == 1
 
+        # Concurrent coalesced calls with limit=2 should consume only 1 daily slot
+        tracker2 = ReportCoachQuotaTracker(
+            per_user_daily_limit=2,
+            service_daily_limit=5,
+            clock=lambda: dt.date(2026, 11, 25),
+        )
+        coach2 = _SlowCountingCoach()
+        service2 = SpendingReportService(coach=coach2, quota_tracker=tracker2)
+        c1, c2, c3 = await asyncio.gather(
+            service2.build_report(
+                user_id="u2",
+                transactions=[tx_small],
+                ledger_revision=1,
+                period="week",
+                today=dt.date(2026, 11, 25),
+            ),
+            service2.build_report(
+                user_id="u2",
+                transactions=[tx_small],
+                ledger_revision=1,
+                period="week",
+                today=dt.date(2026, 11, 25),
+            ),
+            service2.build_report(
+                user_id="u2",
+                transactions=[tx_small],
+                ledger_revision=1,
+                period="week",
+                today=dt.date(2026, 11, 25),
+            ),
+        )
+        assert c1.engine == "gemini_report_coach"
+        assert c2.engine == "gemini_report_coach"
+        assert c3.engine == "gemini_report_coach"
+        assert coach2.calls == 1
+
+        # Second revision still has 1 remaining slot because coalesced waiters cancelled reservations
+        r_rev2 = await service2.build_report(
+            user_id="u2",
+            transactions=[tx_small],
+            ledger_revision=2,
+            period="week",
+            today=dt.date(2026, 11, 25),
+        )
+        assert r_rev2.engine == "gemini_report_coach"
+        assert coach2.calls == 2
+
+        # Coach raising an unexpected exception falls back safely to deterministic report
+        class _ExplodingCoach:
+            async def generate_nudges(self, *, report, recent_expenses):
+                raise RuntimeError("boom")
+
+        exploding_service = SpendingReportService(coach=_ExplodingCoach())
+        fallback = await exploding_service.build_report(
+            user_id="u3",
+            transactions=[tx_small],
+            ledger_revision=1,
+            period="week",
+            today=dt.date(2026, 11, 25),
+        )
+        assert fallback.engine == "deterministic_zero_llm_math"
+        assert fallback.total_expense == 3_500
+
     asyncio.run(_exercise())

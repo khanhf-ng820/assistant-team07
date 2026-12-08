@@ -53,6 +53,18 @@ export function usePressScaleAnimation({
     [opacityAnim, scaleAnim]
   );
 
+  const prevDisabledRef = useRef(Boolean(disabled));
+  useEffect(() => {
+    const isNowDisabled = Boolean(disabled);
+    if (isNowDisabled && !prevDisabledRef.current) {
+      activeAnimRef.current?.stop();
+      activeAnimRef.current = null;
+      scaleAnim.setValue(1);
+      opacityAnim.setValue(1);
+    }
+    prevDisabledRef.current = isNowDisabled;
+  }, [disabled, opacityAnim, scaleAnim]);
+
   useEffect(() => {
     return () => {
       activeAnimRef.current?.stop();
@@ -126,7 +138,8 @@ export function PressableScale({
     onPressOut?.(event);
   };
 
-  const baseStyle = typeof style === 'function' ? style({ pressed }) : style;
+  const isPressed = !disabled && pressed;
+  const baseStyle = typeof style === 'function' ? style({ pressed: isPressed }) : style;
   const flatBaseStyle = baseStyle ? StyleSheet.flatten(baseStyle) : undefined;
   const callerTransforms = Array.isArray(flatBaseStyle?.transform) ? flatBaseStyle.transform : [];
   const styleItems = Array.isArray(baseStyle) ? baseStyle : [baseStyle];
@@ -145,7 +158,7 @@ export function PressableScale({
       onPressOut={handlePressOut}
       style={[...styleItems, composedAnimatedStyle]}
     >
-      {typeof children === 'function' ? children({ pressed }) : children}
+      {typeof children === 'function' ? children({ pressed: isPressed }) : children}
     </AnimatedPressable>
   );
 }

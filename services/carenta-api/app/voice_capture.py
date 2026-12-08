@@ -442,7 +442,11 @@ def _find_amount_mentions(text: str) -> list[str]:
 
 
 def _split_transcript_clauses(text: str) -> list[str]:
-    parts = re.split(r"[,;\n]+|(?<!\w)(?:và|với|còn|rồi)(?!\w)", text, flags=re.IGNORECASE)
+    parts = re.split(
+        r"[,;\n]+|\.(?=\s|$)|(?<!\w)(?:và|với|còn|rồi|nhưng(?:\s+mà)?|mà(?=\s+(?:không|ko|k|hông|chưa|thôi|hủy|huỷ|bỏ)))(?!\w)",
+        text,
+        flags=re.IGNORECASE,
+    )
     return [part.strip() for part in parts if part and part.strip()]
 
 

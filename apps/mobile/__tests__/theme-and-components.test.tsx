@@ -354,4 +354,57 @@ describe('PressableScale Component', () => {
       ])
     );
   });
+
+  it('resets scale and opacity animations back to 1 when disabled becomes true mid-press', async () => {
+    const { rerender } = await render(
+      <PressableScale
+        testID="mid-press-scale"
+        style={({ pressed }) => ({ borderWidth: pressed ? 2 : 1 })}
+      >
+        {({ pressed }) => <Text testID="mid-press-label">{pressed ? 'Pressed' : 'Idle'}</Text>}
+      </PressableScale>
+    );
+
+    const node = screen.getByTestId('mid-press-scale');
+    await fireEvent(node, 'pressIn');
+    expect(screen.getByTestId('mid-press-label')).toHaveTextContent('Pressed');
+
+    // Flip disabled=true without firing pressOut: pressed callback resets and animated style is cleared
+    await rerender(
+      <PressableScale
+        testID="mid-press-scale"
+        disabled
+        style={({ pressed }) => ({ borderWidth: pressed ? 2 : 1 })}
+      >
+        {({ pressed }) => <Text testID="mid-press-label">{pressed ? 'Pressed' : 'Idle'}</Text>}
+      </PressableScale>
+    );
+
+    expect(screen.getByTestId('mid-press-label')).toHaveTextContent('Idle');
+    expect(StyleSheet.flatten(screen.getByTestId('mid-press-scale').props.style)).toMatchObject({
+      borderWidth: 1,
+    });
+
+    // Re-enabling keeps scale=1 and opacity=1 instead of staying stuck shrunk/dimmed
+    await rerender(
+      <PressableScale
+        testID="mid-press-scale"
+        disabled={false}
+        style={({ pressed }) => ({ borderWidth: pressed ? 2 : 1 })}
+      >
+        {({ pressed }) => <Text testID="mid-press-label">{pressed ? 'Pressed' : 'Idle'}</Text>}
+      </PressableScale>
+    );
+
+    const reenabledStyle = StyleSheet.flatten(screen.getByTestId('mid-press-scale').props.style);
+    const readAnimNumber = (val: unknown): unknown =>
+      typeof val === 'object' && val !== null && '__getValue' in val
+        ? (val as { __getValue: () => number }).__getValue()
+        : val;
+    expect(readAnimNumber(reenabledStyle?.opacity)).toBe(1);
+    const scaleEntry = (reenabledStyle?.transform as { scale?: unknown }[])?.find(
+      (entry) => entry.scale !== undefined
+    );
+    expect(readAnimNumber(scaleEntry?.scale)).toBe(1);
+  });
 });
