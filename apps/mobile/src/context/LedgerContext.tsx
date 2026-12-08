@@ -212,10 +212,25 @@ export function LedgerProvider({
   );
   const draftIdempotencyKeysRef = useRef<Map<string, string>>(new Map());
   const ledgerMutationSeqRef = useRef(0);
+  const appliedLedgerRevisionRef = useRef<number | null>(null);
+  const isMountedRef = useRef(true);
+  const deleteRefreshTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
   const isApiSessionReady = Boolean(
     auth?.isApiConfigured && (auth.status === 'authenticated' || auth.status === 'local_dev')
   );
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    const timers = deleteRefreshTimersRef.current;
+    return () => {
+      isMountedRef.current = false;
+      for (const timer of timers) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
 
   const reconcileBalance = useCallback((cash: number) => {
     setLedger((previous) => ({
@@ -230,6 +245,7 @@ export function LedgerProvider({
       return;
     }
 
+    appliedLedgerRevisionRef.current = null;
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let scheduledRetries = 0;
@@ -251,12 +267,21 @@ export function LedgerProvider({
           const allowOfflineFallback =
             attempt === 0 && scheduledRetries === 0 && startSeq === initialSeq;
           let txListFailed = false;
+          let goalAbsentRevision: number | undefined;
+          let goalReadFailed = false;
           const [summaryResult, goalResult, txListResult] = await Promise.all([
             auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback }),
             typeof auth.apiClient.getActiveGoal === 'function'
               ? auth.apiClient
                   .getActiveGoal(undefined, { allowOfflineFallback })
-                  .catch(() => null)
+                  .catch((err) => {
+                    if (isApiError(err) && (err.status === 404 || err.code === 'NOT_FOUND')) {
+                      goalAbsentRevision = err.ledgerRevision;
+                    } else if (isApiError(err) && err.retryable) {
+                      goalReadFailed = true;
+                    }
+                    return null;
+                  })
               : Promise.resolve(null),
             typeof auth.apiClient.listTransactions === 'function'
               ? auth.apiClient
@@ -279,7 +304,7 @@ export function LedgerProvider({
 
           const summaryRev = summaryResult.ledgerRevision;
           const txRev = txListResult?.ledgerRevision;
-          const goalRev = goalResult?.ledgerRevision;
+          const goalRev = goalResult?.ledgerRevision ?? goalAbsentRevision;
           if (
             (summaryRev !== undefined && txRev !== undefined && summaryRev !== txRev) ||
             (summaryRev !== undefined && goalRev !== undefined && summaryRev !== goalRev) ||
@@ -289,18 +314,26 @@ export function LedgerProvider({
             continue;
           }
 
-          const summary = summaryResult.data;
-          if (txListFailed && (summary.total_expense > 0 || summary.total_income > 0)) {
+          const snapshotRev = summaryRev ?? txRev ?? goalRev;
+          if (
+            snapshotRev !== undefined &&
+            appliedLedgerRevisionRef.current !== null &&
+            snapshotRev < appliedLedgerRevisionRef.current
+          ) {
+            sawMismatchOrInterruption = true;
+            continue;
+          }
+
+          if (txListFailed || goalReadFailed) {
             if (attempt < 2) {
               sawMismatchOrInterruption = true;
               continue;
             }
-            reconcileBalance(summary.cash);
-            setDailyBudgetLimit(Math.max(0, summary.daily_budget));
             shouldScheduleRetry = true;
             break;
           }
 
+          const summary = summaryResult.data;
           const mappedTransactions = txListResult
             ? txListResult.data.items.map((item) =>
                 mapApiTransactionToLocal(
@@ -313,6 +346,10 @@ export function LedgerProvider({
             : null;
 
           if (mappedTransactions !== null) {
+            ledgerMutationSeqRef.current += 1;
+            if (snapshotRev !== undefined) {
+              appliedLedgerRevisionRef.current = snapshotRev;
+            }
             setLedger({
               transactions: mappedTransactions,
               balanceBeforeRecordedExpenses:
@@ -336,6 +373,10 @@ export function LedgerProvider({
           }
 
           if (mappedTransactions === null) {
+            ledgerMutationSeqRef.current += 1;
+            if (snapshotRev !== undefined) {
+              appliedLedgerRevisionRef.current = snapshotRev;
+            }
             reconcileBalance(summary.cash);
             setDailyBudgetLimit(Math.max(0, summary.daily_budget));
           }
@@ -778,24 +819,64 @@ export function LedgerProvider({
         typeof auth.apiClient.getBudgetSummary === 'function'
       ) {
         const refreshSeq = ledgerMutationSeqRef.current;
-        try {
-          const [summaryResult, txListResult] = await Promise.all([
-            auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: false }),
-            typeof auth.apiClient.listTransactions === 'function'
-              ? auth.apiClient
-                  .listTransactions(undefined, { allowOfflineFallback: false })
-                  .catch(() => null)
-              : Promise.resolve(null),
-          ]);
-          if (ledgerMutationSeqRef.current === refreshSeq) {
-            setDailyBudgetLimit(Math.max(0, summaryResult.data.daily_budget));
+        const canFetchHistory = typeof auth.apiClient.listTransactions === 'function';
+        const MAX_DELETE_REFRESH_RETRIES = 4;
+
+        const scheduleDeleteRetry = (nextAttempt: number) => {
+          if (!isMountedRef.current || ledgerMutationSeqRef.current !== refreshSeq) {
+            return;
+          }
+          const timer = setTimeout(() => {
+            deleteRefreshTimersRef.current.delete(timer);
+            void runDeleteRefresh(nextAttempt);
+          }, 250);
+          deleteRefreshTimersRef.current.add(timer);
+        };
+
+        const runDeleteRefresh = async (attempt: number): Promise<void> => {
+          if (!isMountedRef.current || ledgerMutationSeqRef.current !== refreshSeq) {
+            return;
+          }
+          try {
+            const [summaryResult, txListResult] = await Promise.all([
+              auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: false }),
+              canFetchHistory
+                ? auth.apiClient
+                    .listTransactions(undefined, { allowOfflineFallback: false })
+                    .catch(() => null)
+                : Promise.resolve(null),
+            ]);
+            if (!isMountedRef.current || ledgerMutationSeqRef.current !== refreshSeq) {
+              return;
+            }
             const summaryRev = summaryResult.ledgerRevision;
             const txRev = txListResult?.ledgerRevision;
+            const effectiveRev = summaryRev ?? txRev;
+            if (
+              effectiveRev !== undefined &&
+              appliedLedgerRevisionRef.current !== null &&
+              effectiveRev < appliedLedgerRevisionRef.current
+            ) {
+              return;
+            }
+
+            if (!canFetchHistory) {
+              if (effectiveRev !== undefined) {
+                appliedLedgerRevisionRef.current = effectiveRev;
+              }
+              setDailyBudgetLimit(Math.max(0, summaryResult.data.daily_budget));
+              reconcileBalance(summaryResult.data.cash);
+              return;
+            }
+
             const coherentList =
               txListResult !== null &&
               !txListResult.data.items.some((item) => item.id === id) &&
               (summaryRev === undefined || txRev === undefined || summaryRev === txRev);
             if (coherentList) {
+              if (effectiveRev !== undefined) {
+                appliedLedgerRevisionRef.current = effectiveRev;
+              }
               const mappedAll = txListResult.data.items.map((item) =>
                 mapApiTransactionToLocal(item)
               );
@@ -804,13 +885,22 @@ export function LedgerProvider({
                 balanceBeforeRecordedExpenses:
                   summaryResult.data.cash - computeNetCashDelta(mappedAll),
               });
+              setDailyBudgetLimit(Math.max(0, summaryResult.data.daily_budget));
             } else {
-              reconcileBalance(summaryResult.data.cash);
+              // Update daily budget hint without rebasing cash or history until a coherent list succeeds
+              setDailyBudgetLimit(Math.max(0, summaryResult.data.daily_budget));
+              if (attempt < MAX_DELETE_REFRESH_RETRIES) {
+                scheduleDeleteRetry(attempt + 1);
+              }
+            }
+          } catch {
+            if (canFetchHistory && attempt < MAX_DELETE_REFRESH_RETRIES) {
+              scheduleDeleteRetry(attempt + 1);
             }
           }
-        } catch {
-          // Preserve successful deletion if post-delete budget refresh fails
-        }
+        };
+
+        await runDeleteRefresh(0);
       }
 
       return { ok: true };

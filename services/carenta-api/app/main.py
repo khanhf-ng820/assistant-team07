@@ -343,7 +343,11 @@ def create_router(
         goal, revision = repo.get_active_goal_with_revision(identity.user_id, today=today)
         response.headers["X-Ledger-Revision"] = str(revision)
         if not goal:
-            raise HTTPException(status_code=404, detail="No active goal found")
+            raise HTTPException(
+                status_code=404,
+                detail="No active goal found",
+                headers={"X-Ledger-Revision": str(revision)},
+            )
         return goal
 
     @router.post("/goal", response_model=GoalResponse, status_code=status.HTTP_201_CREATED)

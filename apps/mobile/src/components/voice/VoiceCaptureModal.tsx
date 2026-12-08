@@ -41,6 +41,7 @@ import {
 import {
   clearPendingVoiceBatch,
   getPendingVoiceBatch,
+  resolveVoiceAccountKey,
   savePendingVoiceBatch,
 } from '../../voice/pendingVoiceBatchStore';
 import { Button } from '../Button';
@@ -296,14 +297,22 @@ function VoiceCaptureModalBody({
   const [savedMultiIndices, setSavedMultiIndices] = useState<number[]>([]);
   const [deletedMultiIndices, setDeletedMultiIndices] = useState<number[]>([]);
   const [lockedMultiIndices, setLockedMultiIndices] = useState<number[]>([]);
+  const [initialExcludedMultiIndices, setInitialExcludedMultiIndices] = useState<number[]>([]);
+  const [initialEditedMultiItems, setInitialEditedMultiItems] = useState<
+    Record<number, VoiceCaptureDraftItem>
+  >({});
   const draftSaveKey = useRef<string | null>(null);
   const savedMultiIndicesRef = useRef<Set<number>>(new Set());
   const deletedMultiIndicesRef = useRef<Set<number>>(new Set());
+  const excludedMultiIndicesRef = useRef<number[]>([]);
+  const editedMultiItemsRef = useRef<Record<number, VoiceCaptureDraftItem>>({});
   const pendingMultiAttemptsRef = useRef<
     Map<number, { payload: TransactionCreate; spokenTime?: string }>
   >(new Map());
-  const accountKey =
-    auth?.student?.id ?? (auth?.status === 'local_dev' ? 'local_dev' : null);
+  const accountKey = resolveVoiceAccountKey(auth);
+  const effectiveFallbackDate = auth?.isApiConfigured
+    ? todayInVietnam()
+    : ledger?.selectedDate || todayIsoDate();
   const activeDraftRef = useRef<VoiceDraftLike | null>(activeDraft);
   useEffect(() => {
     activeDraftRef.current = activeDraft;
@@ -414,12 +423,17 @@ function VoiceCaptureModalBody({
         draftSaveKey.current = recoveredBatch.draftSaveKey;
         savedMultiIndicesRef.current = new Set(recoveredBatch.savedIndices);
         deletedMultiIndicesRef.current = new Set(recoveredBatch.deletedIndices);
+        excludedMultiIndicesRef.current = [...recoveredBatch.excludedIndices];
+        editedMultiItemsRef.current = { ...recoveredBatch.editedItems };
         pendingMultiAttemptsRef.current = new Map(recoveredBatch.pendingAttempts);
         setSavedMultiIndices(recoveredBatch.savedIndices);
         setDeletedMultiIndices(recoveredBatch.deletedIndices);
         setLockedMultiIndices(recoveredBatch.pendingAttempts.map(([idx]) => idx));
+        setInitialExcludedMultiIndices(recoveredBatch.excludedIndices);
+        setInitialEditedMultiItems(recoveredBatch.editedItems);
         setPendingLargeItem(recoveredBatch.pendingLargeItem);
         setSaveError('Phát hiện giao dịch chưa đồng bộ từ phiên trước. Nhấn Xác nhận để đồng bộ lại.');
+        setDraftVersion((v) => v + 1);
         setActiveDraft(recoveredBatch.draft);
         setFlowState('review');
       });
@@ -448,11 +462,15 @@ function VoiceCaptureModalBody({
       draftSaveKey.current = null;
       savedMultiIndicesRef.current.clear();
       deletedMultiIndicesRef.current.clear();
+      excludedMultiIndicesRef.current = [];
+      editedMultiItemsRef.current = {};
       pendingMultiAttemptsRef.current.clear();
       clearPendingVoiceBatch(accountKey);
       setSavedMultiIndices([]);
       setDeletedMultiIndices([]);
       setLockedMultiIndices([]);
+      setInitialExcludedMultiIndices([]);
+      setInitialEditedMultiItems({});
       setSaveError(null);
       setPendingLargeSingleAmount(null);
       setPendingLargeItem(null);
@@ -606,11 +624,15 @@ function VoiceCaptureModalBody({
     draftSaveKey.current = null;
     savedMultiIndicesRef.current.clear();
     deletedMultiIndicesRef.current.clear();
+    excludedMultiIndicesRef.current = [];
+    editedMultiItemsRef.current = {};
     pendingMultiAttemptsRef.current.clear();
     clearPendingVoiceBatch(accountKey);
     setSavedMultiIndices([]);
     setDeletedMultiIndices([]);
     setLockedMultiIndices([]);
+    setInitialExcludedMultiIndices([]);
+    setInitialEditedMultiItems({});
     setSaveError(null);
     setPendingLargeSingleAmount(null);
     setPendingLargeItem(null);
@@ -807,6 +829,10 @@ function VoiceCaptureModalBody({
           }
           savedCount += 1;
         }
+        excludedMultiIndicesRef.current = [];
+        editedMultiItemsRef.current = {};
+        setInitialExcludedMultiIndices([]);
+        setInitialEditedMultiItems({});
         clearPendingVoiceBatch(accountKey);
         if (!isMountedRef.current) return;
         ledger?.showSuccessToast(`Đã lưu ${savedCount} khoản chi vào sổ chi tiêu`);
@@ -820,12 +846,42 @@ function VoiceCaptureModalBody({
             ? { origIdx: itemFailure.origIdx, amount: itemFailure.amount }
             : pendingLargeItem;
         if (accountKey && activeDraftRef.current && pendingMultiAttemptsRef.current.size > 0) {
+          const persistedEditedItems: Record<number, VoiceCaptureDraftItem> = {
+            ...editedMultiItemsRef.current,
+          };
+          const baseItems = activeDraftRef.current.items ?? [];
+          for (const [pendingIdx, attempt] of pendingMultiAttemptsRef.current.entries()) {
+            const existingEdited = persistedEditedItems[pendingIdx];
+            const baseItem = existingEdited ?? baseItems[pendingIdx];
+            if (!baseItem || !hasValidConfirmableDraft(baseItem)) {
+              const payloadCat = Object.hasOwn(CATEGORIES, attempt.payload.category)
+                ? (attempt.payload.category as CategoryId)
+                : (baseItem?.category ?? 'other');
+              const remainingUncertain = (baseItem?.uncertain_fields ?? []).filter(
+                (f) => f !== 'amount' && f !== 'category'
+              );
+              persistedEditedItems[pendingIdx] = {
+                amount: attempt.payload.amount,
+                currency: 'VND',
+                category: payloadCat,
+                merchant: baseItem?.merchant ?? null,
+                description: attempt.payload.note ?? baseItem?.description ?? null,
+                occurred_on: attempt.payload.date,
+                timestamp: baseItem?.timestamp ?? null,
+                uncertain_fields: remainingUncertain,
+                has_low_confidence: remainingUncertain.length > 0,
+              };
+            }
+          }
+          editedMultiItemsRef.current = persistedEditedItems;
           savePendingVoiceBatch({
             accountKey,
             draft: activeDraftRef.current,
             draftSaveKey: baseKey,
             savedIndices: [...savedMultiIndicesRef.current],
             deletedIndices: [...deletedMultiIndicesRef.current],
+            excludedIndices: [...excludedMultiIndicesRef.current],
+            editedItems: persistedEditedItems,
             pendingAttempts: [...pendingMultiAttemptsRef.current.entries()],
             pendingLargeItem: nextLargeItem,
           });
@@ -852,6 +908,35 @@ function VoiceCaptureModalBody({
       handleClose();
     },
     [accountKey, auth, handleClose, ledger, pendingLargeItem, savingDraftRef]
+  );
+
+  const handleBatchStateChange = useCallback(
+    (nextState: {
+      excludedIndices: number[];
+      editedItems: Record<number, VoiceCaptureDraftItem>;
+    }) => {
+      excludedMultiIndicesRef.current = [...nextState.excludedIndices];
+      editedMultiItemsRef.current = { ...nextState.editedItems };
+      if (
+        accountKey &&
+        activeDraftRef.current &&
+        draftSaveKey.current &&
+        pendingMultiAttemptsRef.current.size > 0
+      ) {
+        savePendingVoiceBatch({
+          accountKey,
+          draft: activeDraftRef.current,
+          draftSaveKey: draftSaveKey.current,
+          savedIndices: [...savedMultiIndicesRef.current],
+          deletedIndices: [...deletedMultiIndicesRef.current],
+          excludedIndices: excludedMultiIndicesRef.current,
+          editedItems: editedMultiItemsRef.current,
+          pendingAttempts: [...pendingMultiAttemptsRef.current.entries()],
+          pendingLargeItem,
+        });
+      }
+    },
+    [accountKey, pendingLargeItem]
   );
 
   const handleOpenSettings = useCallback(() => {
@@ -961,6 +1046,7 @@ function VoiceCaptureModalBody({
                   draft={activeDraft}
                   saving={isSavingDraft}
                   saveError={saveError}
+                  fallbackDate={effectiveFallbackDate}
                   needsLargeConfirmation={
                     pendingLargeSingleAmount !== null &&
                     pendingLargeSingleAmount === activeDraft.amount
@@ -968,9 +1054,12 @@ function VoiceCaptureModalBody({
                   savedIndices={savedMultiIndices}
                   deletedIndices={deletedMultiIndices}
                   pendingIndices={lockedMultiIndices}
+                  initialExcludedIndices={initialExcludedMultiIndices}
+                  initialEditedItems={initialEditedMultiItems}
                   pendingLargeItem={pendingLargeItem}
                   onConfirm={(draft) => void handleConfirmDraft(draft)}
                   onConfirmMultiple={(items, indices) => void handleConfirmMultiple(items, indices)}
+                  onBatchStateChange={handleBatchStateChange}
                   onEditManual={manualEntryHandler ? handleManualFallback : undefined}
                   onCancel={handleClose}
                 />

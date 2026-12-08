@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import type { VoiceCaptureDraftItem, VoiceDraftLike } from '../../api/contracts';
 import type { ManualEntryPrefill } from '../../context/LedgerContext';
 import { formatVnd } from '../../format';
+import { todayInVietnam } from '../../savings/goal';
 import { colors, radius, spacing, typography } from '../../theme';
 import {
   CATEGORIES,
@@ -16,13 +17,20 @@ export interface VoiceDraftReviewSheetProps {
   draft: VoiceDraftLike;
   saving?: boolean;
   saveError?: string | null;
+  fallbackDate?: string;
   needsLargeConfirmation?: boolean;
   savedIndices?: number[];
   deletedIndices?: number[];
   pendingIndices?: number[];
+  initialExcludedIndices?: number[];
+  initialEditedItems?: Record<number, VoiceCaptureDraftItem>;
   pendingLargeItem?: { origIdx: number; amount: number } | null;
   onConfirm: (draft: VoiceDraftLike) => void;
   onConfirmMultiple?: (items: VoiceCaptureDraftItem[], originalIndices?: number[]) => void;
+  onBatchStateChange?: (state: {
+    excludedIndices: number[];
+    editedItems: Record<number, VoiceCaptureDraftItem>;
+  }) => void;
   onEditManual?: (prefill: ManualEntryPrefill) => void;
   onCancel: () => void;
 }
@@ -95,22 +103,30 @@ export function VoiceDraftReviewSheet({
   draft,
   saving = false,
   saveError,
+  fallbackDate,
   needsLargeConfirmation = false,
   savedIndices = [],
   deletedIndices = [],
   pendingIndices = [],
+  initialExcludedIndices = [],
+  initialEditedItems = {},
   pendingLargeItem = null,
   onConfirm,
   onConfirmMultiple,
+  onBatchStateChange,
   onEditManual,
   onCancel,
 }: VoiceDraftReviewSheetProps) {
-  const [excludedIndices, setExcludedIndices] = useState<number[]>([]);
-  const [editedItems, setEditedItems] = useState<Record<number, VoiceCaptureDraftItem>>({});
+  const effectiveFallbackDate = fallbackDate ?? todayInVietnam();
+  const [excludedIndices, setExcludedIndices] = useState<number[]>(() => initialExcludedIndices);
+  const [editedItems, setEditedItems] = useState<Record<number, VoiceCaptureDraftItem>>(
+    () => initialEditedItems
+  );
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editAmountText, setEditAmountText] = useState('');
   const [editNoteText, setEditNoteText] = useState('');
   const [editDateText, setEditDateText] = useState('');
+  const [editDateTouched, setEditDateTouched] = useState(false);
   const [editCategory, setEditCategory] = useState<CategoryId>('other');
   const [editAmountError, setEditAmountError] = useState<string | null>(null);
   const [editDateError, setEditDateError] = useState<string | null>(null);
@@ -171,9 +187,11 @@ export function VoiceDraftReviewSheet({
       setEditAmountError(null);
       setEditDateError(null);
     }
-    setExcludedIndices((prev) =>
-      prev.includes(idx) ? prev.filter((item) => item !== idx) : [...prev, idx]
-    );
+    const nextExcluded = excludedIndices.includes(idx)
+      ? excludedIndices.filter((item) => item !== idx)
+      : [...excludedIndices, idx];
+    setExcludedIndices(nextExcluded);
+    onBatchStateChange?.({ excludedIndices: nextExcluded, editedItems });
   };
 
   const openInlineEdit = (idx: number, item: VoiceCaptureDraftItem) => {
@@ -193,6 +211,7 @@ export function VoiceDraftReviewSheet({
     );
     setEditNoteText(item.description?.trim() || item.merchant?.trim() || '');
     setEditDateText(item.occurred_on ?? '');
+    setEditDateTouched(false);
     setEditCategory(item.category ?? 'other');
     setEditAmountError(null);
     setEditDateError(null);
@@ -219,17 +238,19 @@ export function VoiceDraftReviewSheet({
     }
 
     const trimmedNote = editNoteText.trim();
+    const dateConfirmed =
+      Boolean(trimmedDate) && (editDateTouched || trimmedDate !== (original.occurred_on ?? ''));
     const preservedUncertain = original.uncertain_fields.filter(
       (field) =>
         field !== 'amount' &&
         field !== 'category' &&
         field !== 'description' &&
         field !== 'merchant' &&
-        (!trimmedDate || field !== 'occurred_on')
+        (!dateConfirmed || field !== 'occurred_on')
     );
     const nextOccurredOn = trimmedDate ? trimmedDate : original.occurred_on;
-    setEditedItems((prev) => ({
-      ...prev,
+    const nextEditedItems: Record<number, VoiceCaptureDraftItem> = {
+      ...editedItems,
       [idx]: {
         ...original,
         amount: nextAmount,
@@ -241,7 +262,9 @@ export function VoiceDraftReviewSheet({
         uncertain_fields: preservedUncertain,
         has_low_confidence: preservedUncertain.length > 0,
       },
-    }));
+    };
+    setEditedItems(nextEditedItems);
+    onBatchStateChange?.({ excludedIndices, editedItems: nextEditedItems });
     setEditAmountError(null);
     setEditDateError(null);
     setEditingIndex(null);
@@ -380,6 +403,7 @@ export function VoiceDraftReviewSheet({
                       value={editDateText}
                       onChangeText={(text) => {
                         setEditDateText(text);
+                        setEditDateTouched(true);
                         if (editDateError) setEditDateError(null);
                       }}
                       editable={!saving}
@@ -388,6 +412,27 @@ export function VoiceDraftReviewSheet({
                       style={styles.inlineInput}
                       testID={`voice-draft-item-date-input-${idx}`}
                     />
+                    {item.uncertain_fields.includes('occurred_on') && editDateText.trim() ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={saving}
+                        onPress={() => setEditDateTouched(true)}
+                        style={[
+                          styles.inlineCatChip,
+                          editDateTouched && styles.inlineCatChipActive,
+                        ]}
+                        testID={`voice-draft-item-confirm-date-${idx}`}
+                      >
+                        <Text
+                          style={[
+                            styles.inlineCatText,
+                            editDateTouched && styles.inlineCatTextActive,
+                          ]}
+                        >
+                          {editDateTouched ? '✓ Đã xác nhận ngày' : `Xác nhận ngày ${editDateText.trim()}`}
+                        </Text>
+                      </Pressable>
+                    ) : null}
                     {editDateError ? (
                       <Text
                         accessibilityRole="alert"
@@ -452,20 +497,27 @@ export function VoiceDraftReviewSheet({
                       <Text style={styles.multiItemNote} numberOfLines={1}>
                         {itemNote}
                       </Text>
-                      <Text
-                        style={[
-                          styles.detailLabel,
-                          item.occurred_on === null &&
-                            item.uncertain_fields.includes('occurred_on') &&
-                            styles.missingValue,
-                        ]}
-                      >
-                        {item.occurred_on
-                          ? formatVietnameseDate(item.occurred_on)
-                          : item.uncertain_fields.includes('occurred_on')
-                            ? 'Chưa rõ ngày'
-                            : 'Hôm nay'}
-                      </Text>
+                      {item.occurred_on ? (
+                        <Text style={styles.detailLabel}>
+                          {formatVietnameseDate(item.occurred_on)}
+                        </Text>
+                      ) : item.uncertain_fields.includes('occurred_on') ? (
+                        <View style={styles.multiItemHeaderActions}>
+                          <Text style={[styles.detailLabel, styles.missingValue]}>
+                            Chưa rõ ngày
+                          </Text>
+                          <Text
+                            style={styles.detailLabel}
+                            testID={`voice-draft-item-fallback-date-${idx}`}
+                          >
+                            {`· Lưu ${formatVietnameseDate(effectiveFallbackDate)}`}
+                          </Text>
+                        </View>
+                      ) : (
+                        <Text style={styles.detailLabel}>
+                          {`Hôm nay (${formatVietnameseDate(effectiveFallbackDate)})`}
+                        </Text>
+                      )}
                     </View>
                   </>
                 )}
@@ -498,13 +550,17 @@ export function VoiceDraftReviewSheet({
             disabled={unsavedSelectedItems.length === 0 || saving || editingIndex !== null}
             loading={saving}
             onPress={() => {
+              const resolvedPayloadItems = unsavedSelectedPairs.map((pair) => ({
+                ...pair.item,
+                occurred_on: pair.item.occurred_on ?? effectiveFallbackDate,
+              }));
               if (onConfirmMultiple) {
                 onConfirmMultiple(
-                  unsavedSelectedPairs.map((pair) => pair.item),
+                  resolvedPayloadItems,
                   unsavedSelectedPairs.map((pair) => pair.idx)
                 );
               } else {
-                for (const item of unsavedSelectedItems) {
+                for (const item of resolvedPayloadItems) {
                   onConfirm({ ...draft, ...item });
                 }
               }
@@ -595,7 +651,11 @@ export function VoiceDraftReviewSheet({
         <View style={styles.detailRow}>
           <Text style={styles.detailLabel}>Ngày</Text>
           <Text testID="voice-draft-date" style={styles.detailValue}>
-            {draft.occurred_on ? formatVietnameseDate(draft.occurred_on) : 'Hôm nay'}
+            {draft.occurred_on
+              ? formatVietnameseDate(draft.occurred_on)
+              : draft.uncertain_fields.includes('occurred_on')
+                ? `Chưa rõ ngày (lưu ${formatVietnameseDate(effectiveFallbackDate)})`
+                : `Hôm nay (${formatVietnameseDate(effectiveFallbackDate)})`}
           </Text>
         </View>
       </View>
@@ -608,7 +668,12 @@ export function VoiceDraftReviewSheet({
           variant="primary"
           disabled={!canConfirm || saving}
           loading={saving}
-          onPress={() => onConfirm(draft)}
+          onPress={() =>
+            onConfirm({
+              ...draft,
+              occurred_on: draft.occurred_on ?? effectiveFallbackDate,
+            })
+          }
         />
         {onEditManual ? (
           <Button
@@ -622,7 +687,7 @@ export function VoiceDraftReviewSheet({
                 : '',
               categoryId: draft.category ?? 'other',
               note: draft.description ?? '',
-              date: draft.occurred_on ?? todayIsoDate(),
+              date: draft.occurred_on ?? effectiveFallbackDate,
             })}
           />
         ) : null}

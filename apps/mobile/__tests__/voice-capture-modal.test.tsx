@@ -1,6 +1,6 @@
 import React from 'react';
-import { Linking, Text } from 'react-native';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
+import { Linking, Pressable, Text } from 'react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { selectCaptureChooserOption } from './helpers/captureChooser';
 import type { TransactionCreate } from '../src/api/contracts';
 import { ApiError } from '../src/api/errors';
@@ -9,6 +9,7 @@ import * as goalModule from '../src/savings/goal';
 import { CaptureChooser } from '../src/components/CaptureChooser';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
 import { VoiceCaptureModal } from '../src/components/voice/VoiceCaptureModal';
+import { CaptureProvider, useCapture } from '../src/context/CaptureContext';
 import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
 import {
   VoiceDraftReviewSheet,
@@ -16,7 +17,11 @@ import {
 } from '../src/components/voice/VoiceDraftReviewSheet';
 import { VoiceCaptureProvider, useVoiceCapture } from '../src/context/VoiceCaptureContext';
 import type { CarentaApiClient, CarentaRuntime } from '../src/runtime/carentaRuntime';
-import { clearPendingVoiceBatch } from '../src/voice/pendingVoiceBatchStore';
+import {
+  clearPendingVoiceBatch,
+  getPendingVoiceBatch,
+  savePendingVoiceBatch,
+} from '../src/voice/pendingVoiceBatchStore';
 import type {
   VoicePermissionResult,
   VoiceRecorderAdapter,
@@ -1580,5 +1585,405 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
     await fireEvent.press(screen.getByTestId('voice-draft-item-save-0'));
     await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
     await waitFor(() => expect(screen.getByTestId('recovery-tx-count')).toHaveTextContent('2'));
+    const retriedLunchCall = sentPayloads.find(
+      (payload) => payload.note === 'Cơm trưa' && payload.date === '2026-12-06'
+    );
+    expect(retriedLunchCall).toBeDefined();
+    expect(retriedLunchCall?.amount).toBe(30000);
+  });
+
+  it('isolates pending voice batches per account, preserves exclusions and edited null-amount items, resumes without mic permission, and keeps uncertain non-null date flags', async () => {
+    clearPendingVoiceBatch();
+    const todaySpy = jest.spyOn(goalModule, 'todayInVietnam').mockReturnValue('2026-12-06');
+
+    try {
+      // 1. Per-account isolation: account B saving a batch must NOT overwrite account A's pending batch
+      savePendingVoiceBatch({
+        accountKey: 'student-A',
+        draft: {
+          amount: 45000,
+          currency: 'VND',
+          category: 'food',
+          merchant: null,
+          description: 'Phở A',
+          recognized_text: 'phở A 45k',
+          occurred_on: '2026-12-06',
+          timestamp: null,
+          uncertain_fields: [],
+          has_low_confidence: false,
+        },
+        draftSaveKey: 'key-A',
+        savedIndices: [],
+        deletedIndices: [],
+        excludedIndices: [],
+        editedItems: {},
+        pendingAttempts: [
+          [
+            0,
+            {
+              payload: {
+                kind: 'expense',
+                amount: 45000,
+                category: 'food',
+                note: 'Phở A',
+                date: '2026-12-06',
+                idempotency_key: 'key-A-0',
+              },
+            },
+          ],
+        ],
+        pendingLargeItem: null,
+      });
+      savePendingVoiceBatch({
+        accountKey: 'student-B',
+        draft: {
+          amount: 25000,
+          currency: 'VND',
+          category: 'food',
+          merchant: null,
+          description: 'Trà đá B',
+          recognized_text: 'trà đá B 25k',
+          occurred_on: '2026-12-06',
+          timestamp: null,
+          uncertain_fields: [],
+          has_low_confidence: false,
+        },
+        draftSaveKey: 'key-B',
+        savedIndices: [],
+        deletedIndices: [],
+        excludedIndices: [],
+        editedItems: {},
+        pendingAttempts: [
+          [
+            0,
+            {
+              payload: {
+                kind: 'expense',
+                amount: 25000,
+                category: 'food',
+                note: 'Trà đá B',
+                date: '2026-12-06',
+                idempotency_key: 'key-B-0',
+              },
+            },
+          ],
+        ],
+        pendingLargeItem: null,
+      });
+      expect(getPendingVoiceBatch('student-A')?.draftSaveKey).toBe('key-A');
+      expect(getPendingVoiceBatch('student-B')?.draftSaveKey).toBe('key-B');
+      clearPendingVoiceBatch();
+
+      // 2. Preserving preloaded uncertain occurred_on when editing only note, plus exact fallback date submission
+      const onConfirmMulti = jest.fn();
+      const dateSheet = await render(
+        <VoiceDraftReviewSheet
+          draft={{
+            amount: 50000,
+            currency: 'VND',
+            category: 'food',
+            merchant: null,
+            description: 'Bún riêu',
+            recognized_text: 'bún riêu 50k, gửi xe 5k',
+            occurred_on: '2026-12-04',
+            timestamp: null,
+            uncertain_fields: ['occurred_on'],
+            has_low_confidence: true,
+            items: [
+              {
+                amount: 50000,
+                currency: 'VND',
+                category: 'food',
+                merchant: null,
+                description: 'Bún riêu',
+                occurred_on: '2026-12-04',
+                timestamp: null,
+                uncertain_fields: ['occurred_on'],
+                has_low_confidence: true,
+              },
+              {
+                amount: 5000,
+                currency: 'VND',
+                category: 'transport',
+                merchant: null,
+                description: 'Gửi xe',
+                occurred_on: null,
+                timestamp: null,
+                uncertain_fields: ['occurred_on'],
+                has_low_confidence: true,
+              },
+            ],
+          }}
+          fallbackDate="2026-12-06"
+          onConfirm={jest.fn()}
+          onConfirmMultiple={onConfirmMulti}
+          onCancel={jest.fn()}
+        />
+      );
+      expect(screen.getByTestId('voice-draft-item-fallback-date-1')).toHaveTextContent(
+        /6 tháng 12, 2026/
+      );
+      await fireEvent.press(screen.getByTestId('voice-draft-item-edit-0'));
+      await fireEvent.changeText(
+        screen.getByTestId('voice-draft-item-note-input-0'),
+        'Bún riêu cua'
+      );
+      await fireEvent.press(screen.getByTestId('voice-draft-item-save-0'));
+      // Note-only edit MUST preserve "Cần kiểm tra" for uncertain non-null occurred_on
+      expect(within(screen.getByTestId('voice-draft-item-0')).getByText('Cần kiểm tra')).toBeTruthy();
+
+      await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
+      expect(onConfirmMulti).toHaveBeenCalledWith(
+        [
+          expect.objectContaining({
+            description: 'Bún riêu cua',
+            occurred_on: '2026-12-04',
+            uncertain_fields: ['occurred_on'],
+          }),
+          expect.objectContaining({
+            description: 'Gửi xe',
+            occurred_on: '2026-12-06',
+          }),
+        ],
+        [0, 1]
+      );
+      await dateSheet.unmount();
+
+      // 3. Recovery restores exclusions & edited null-amount items, AND CaptureContext resumes without mic permission
+      const sentBatchPayloads: TransactionCreate[] = [];
+      let failItem1Once = true;
+      const createBatchTx = jest.fn(async (payload: TransactionCreate) => {
+        sentBatchPayloads.push({ ...payload });
+        if (payload.note === 'Khoản thiếu tiền' && failItem1Once) {
+          failItem1Once = false;
+          throw new ApiError({
+            code: 'TIMEOUT',
+            status: 504,
+            retryable: true,
+            message: 'Timeout',
+          });
+        }
+        return {
+          id: `batch-${sentBatchPayloads.length}`,
+          amount: payload.amount,
+          kind: 'expense' as const,
+          category: payload.category,
+          date: payload.date,
+          note: payload.note ?? null,
+          idempotency_key: payload.idempotency_key,
+          created_at: '2026-12-06T03:00:00Z',
+        };
+      });
+
+      const batchSnapshot = {
+        status: 'authenticated' as const,
+        isApiConfigured: true,
+        authMode: { kind: 'authenticated' as const },
+        student: {
+          id: 'student-A',
+          email: 'a@hcmus.edu.vn',
+          role: 'authenticated',
+          authMode: 'authenticated' as const,
+        },
+        error: null,
+        canRetryRestore: false,
+        apiBaseUrl: 'http://localhost:8000',
+      };
+      const batchRuntime: CarentaRuntime = {
+        getSnapshot: () => batchSnapshot,
+        subscribe: () => () => {},
+        restore: async () => {},
+        signIn: async () => {},
+        signOut: async () => {},
+        apiClient: {
+          getBudgetSummary: jest.fn(async () => ({
+            data: {
+              cash: 0,
+              total_income: 0,
+              total_expense: 0,
+              unpaid_commitments: 0,
+              savings_allocated: 0,
+              savings_reserved: 0,
+              protected: 0,
+              safe_to_spend: 0,
+              funding_shortfall: 0,
+              days_remaining: 20,
+              daily_budget: 0,
+              spent_today: 0,
+              remaining_today: 0,
+              is_overspent_today: false,
+              overspent_amount_today: 0,
+              subsequent_daily_budget: 0,
+              is_period_exhausted: false,
+              engine: 'deterministic_zero_llm_math',
+            },
+            fromCache: false as const,
+          })),
+          getActiveGoal: jest.fn(async () => {
+            throw new Error('none');
+          }),
+          listTransactions: jest.fn(async () => ({
+            data: { items: [], total: 0, total_income: 0, total_expense: 0 },
+            fromCache: false as const,
+          })),
+          createTransaction: createBatchTx,
+        } as unknown as CarentaApiClient,
+      };
+
+      const adapter = createMockVoiceAdapter();
+      const firstSession = await render(
+        <AuthProvider runtime={batchRuntime}>
+          <LedgerProvider initialTransactions={[]}>
+            <VoiceCaptureProvider>
+              <VoiceCaptureModal
+                visible
+                onClose={jest.fn()}
+                adapter={adapter}
+                parseVoiceCapture={async () => ({
+                  amount: 40000,
+                  currency: 'VND',
+                  category: 'food',
+                  merchant: null,
+                  description: 'Phở sáng',
+                  recognized_text: 'phở sáng 40k, khoản thiếu tiền, khoản bị bỏ 99k',
+                  occurred_on: '2026-12-06',
+                  timestamp: null,
+                  uncertain_fields: [],
+                  has_low_confidence: false,
+                  items: [
+                    {
+                      amount: 40000,
+                      currency: 'VND',
+                      category: 'food',
+                      merchant: null,
+                      description: 'Phở sáng',
+                      occurred_on: '2026-12-06',
+                      timestamp: null,
+                      uncertain_fields: [],
+                      has_low_confidence: false,
+                    },
+                    {
+                      amount: null,
+                      currency: 'VND',
+                      category: 'shopping',
+                      merchant: null,
+                      description: 'Khoản thiếu tiền',
+                      occurred_on: '2026-12-06',
+                      timestamp: null,
+                      uncertain_fields: ['amount'],
+                      has_low_confidence: true,
+                    },
+                    {
+                      amount: 99000,
+                      currency: 'VND',
+                      category: 'other',
+                      merchant: null,
+                      description: 'Khoản bị bỏ',
+                      occurred_on: '2026-12-06',
+                      timestamp: null,
+                      uncertain_fields: [],
+                      has_low_confidence: false,
+                    },
+                  ],
+                })}
+              />
+            </VoiceCaptureProvider>
+          </LedgerProvider>
+        </AuthProvider>
+      );
+
+      await waitFor(() => expect(screen.getByTestId('voice-recording-bar')).toBeTruthy());
+      await fireEvent.press(screen.getByTestId('voice-stop-button'));
+      await waitFor(() => expect(screen.getByTestId('voice-draft-confirm-multiple-button')).toBeTruthy(), {
+        timeout: 3000,
+      });
+
+      // Fill missing amount on item 1 and exclude item 2
+      await fireEvent.press(screen.getByTestId('voice-draft-item-edit-1'));
+      await fireEvent.changeText(screen.getByTestId('voice-draft-item-amount-input-1'), '65000');
+      await fireEvent.press(screen.getByTestId('voice-draft-item-save-1'));
+      await fireEvent.press(screen.getByTestId('voice-draft-item-toggle-2'));
+      expect(screen.getByTestId('voice-draft-item-toggle-2')).toHaveTextContent('Giữ lại');
+
+      // Item 0 saves, edited item 1 times out -> pending batch saved
+      await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
+      await waitFor(() => expect(screen.getByTestId('voice-draft-item-pending-1')).toBeTruthy());
+      const timedOutKey = sentBatchPayloads[1].idempotency_key;
+      await firstSession.unmount();
+
+      // Reopen via CaptureProvider when microphone permission is DENIED:
+      // must resume directly without requesting microphone permission!
+      const micPermissionSpy = jest.fn(async () => ({
+        status: 'denied',
+        granted: false,
+        canAskAgain: false,
+      }));
+      const revokedAdapter = createMockVoiceAdapter({
+        getPermission: async () => ({ granted: false, canAskAgain: false, status: 'denied' }),
+        requestPermission: async () => ({ granted: false, canAskAgain: false, status: 'denied' }),
+      });
+
+      function CaptureLauncher() {
+        const { startCapture } = useCapture();
+        return (
+          <Pressable testID="resume-voice-btn" onPress={() => void startCapture('voice')}>
+            <Text>Ghi âm</Text>
+          </Pressable>
+        );
+      }
+
+      const resumed = await render(
+        <AuthProvider runtime={batchRuntime}>
+          <LedgerProvider initialTransactions={[]}>
+            <VoiceCaptureProvider>
+              <CaptureProvider
+                permissionAdapters={{
+                  getMicrophone: micPermissionSpy,
+                  requestMicrophone: micPermissionSpy,
+                }}
+              >
+                <CaptureLauncher />
+                <VoiceCaptureModal adapter={revokedAdapter} />
+              </CaptureProvider>
+            </VoiceCaptureProvider>
+          </LedgerProvider>
+        </AuthProvider>
+      );
+
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('resume-voice-btn'));
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('voice-draft-item-saved-0')).toHaveTextContent('Đã lưu');
+        expect(screen.getByTestId('voice-draft-item-pending-1')).toHaveTextContent('Chờ đồng bộ');
+      });
+      // Mic permission was NEVER requested to resume pending batch
+      expect(micPermissionSpy).not.toHaveBeenCalled();
+      expect(revokedAdapter.getPermission).not.toHaveBeenCalled();
+      // Edited item 1 remains valid (65.000 ₫), excluded item 2 remains excluded ('Giữ lại'), and button shows only 1 item
+      expect(screen.getByTestId('voice-draft-item-toggle-2')).toHaveTextContent('Giữ lại');
+      expect(screen.getByTestId('voice-draft-confirm-multiple-button')).toHaveTextContent(
+        'Xác nhận tất cả (1 khoản)'
+      );
+
+      // Confirm retry: sends exact 65k payload with original idempotency_key and NEVER creates excluded item 2
+      await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
+      await waitFor(() => expect(createBatchTx).toHaveBeenCalledTimes(3));
+      expect(sentBatchPayloads[2]).toEqual({
+        kind: 'expense',
+        amount: 65000,
+        category: 'shopping',
+        note: 'Khoản thiếu tiền',
+        date: '2026-12-06',
+        idempotency_key: timedOutKey,
+      });
+      expect(sentBatchPayloads.some((p) => p.note === 'Khoản bị bỏ')).toBe(false);
+
+      await resumed.unmount();
+    } finally {
+      todaySpy.mockRestore();
+      clearPendingVoiceBatch();
+    }
   });
 });

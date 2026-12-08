@@ -1771,4 +1771,73 @@ describe('CarentaRuntime parseVoiceCapture (#115)', () => {
       runtime.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: true })
     ).rejects.toMatchObject({ code: 'NETWORK_UNAVAILABLE' });
   });
+
+  it('rejects non-204 DELETE responses without invalidating cache and preserves X-Ledger-Revision on 404 goal errors', async () => {
+    let offline = false;
+
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/transactions/tx-proxy-200') && init?.method === 'DELETE') {
+        return new Response('<html>proxy ok</html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      }
+      if (url.startsWith('http://192.168.1.10:8000/api/v1/goal')) {
+        return jsonResponse(
+          { error: { code: 'NOT_FOUND', message: 'No active goal found', request_id: 'req-g1' } },
+          404,
+          { 'X-Ledger-Revision': '4' }
+        );
+      }
+      if (offline) {
+        throw new Error('Network down');
+      }
+      return jsonResponse(
+        {
+          items: [
+            {
+              id: 'tx-proxy-200',
+              amount: 15000,
+              kind: 'expense',
+              category: 'food',
+              date: '2026-12-06',
+              note: 'Bánh mì',
+              idempotency_key: 'tx-proxy-200-key',
+              created_at: '2026-12-06T03:00:00Z',
+            },
+          ],
+          total: 1,
+          total_income: 0,
+          total_expense: 15000,
+        },
+        200,
+        { 'X-Ledger-Revision': '4' }
+      );
+    });
+
+    const runtime = createCarentaRuntime({
+      apiBaseUrl: 'http://192.168.1.10:8000',
+      authMode: { kind: 'local_dev' },
+      httpTransport: createFetchTransport({ fetchImpl: fetchMock as unknown as typeof fetch }),
+    });
+
+    await runtime.apiClient.listTransactions();
+
+    await expect(runtime.apiClient.deleteTransaction('tx-proxy-200')).rejects.toMatchObject({
+      code: 'UNEXPECTED_RESPONSE',
+      status: 200,
+    });
+
+    // Non-204 unexpected response must NOT clear valid offline cache
+    offline = true;
+    const cached = await runtime.apiClient.listTransactions(undefined, { allowOfflineFallback: true });
+    expect(cached.fromCache).toBe(true);
+    expect(cached.data.items).toHaveLength(1);
+
+    await expect(runtime.apiClient.getActiveGoal()).rejects.toMatchObject({
+      status: 404,
+      ledgerRevision: 4,
+    });
+  });
 });

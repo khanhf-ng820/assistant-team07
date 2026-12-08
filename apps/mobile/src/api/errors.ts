@@ -57,6 +57,7 @@ export interface ApiErrorOptions {
   message: string;
   status?: number;
   requestId?: string;
+  ledgerRevision?: number;
   retryable: boolean;
   userMessage?: string;
 }
@@ -65,6 +66,7 @@ export class ApiError extends Error {
   readonly code: string;
   readonly status?: number;
   readonly requestId?: string;
+  readonly ledgerRevision?: number;
   readonly retryable: boolean;
   readonly userMessage: string;
 
@@ -74,6 +76,7 @@ export class ApiError extends Error {
     this.code = options.code;
     this.status = options.status;
     this.requestId = options.requestId;
+    this.ledgerRevision = options.ledgerRevision;
     this.retryable = options.retryable;
     this.userMessage = options.userMessage ?? options.message;
   }
@@ -224,7 +227,8 @@ function parseValidationDetails(items: unknown[]): { message: string; fields?: s
 export function normalizeHttpError(
   status: number,
   body: unknown,
-  headerRequestId?: string
+  headerRequestId?: string,
+  ledgerRevision?: number
 ): ApiError {
   const retryable = status >= 500 || status === 429;
 
@@ -246,6 +250,7 @@ export function normalizeHttpError(
         message,
         status,
         requestId,
+        ledgerRevision,
         retryable,
         userMessage: localizedUserMessage(code, status),
       });
@@ -260,6 +265,7 @@ export function normalizeHttpError(
           message: detail,
           status,
           requestId: headerRequestId,
+          ledgerRevision,
           retryable,
           userMessage: localizedUserMessage(code, status),
         });
@@ -272,6 +278,7 @@ export function normalizeHttpError(
           message: parsed.message,
           status,
           requestId: headerRequestId,
+          ledgerRevision,
           retryable,
           userMessage: localizedUserMessage(code, status, parsed.fields),
         });
@@ -285,6 +292,7 @@ export function normalizeHttpError(
     message: `Request failed (${status})`,
     status,
     requestId: headerRequestId,
+    ledgerRevision,
     retryable,
     userMessage: localizedUserMessage(code, status),
   });

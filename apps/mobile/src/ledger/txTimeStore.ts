@@ -4,7 +4,10 @@ const TX_TIME_OVERRIDES_KEY = 'carenta.ledger.txTimeOverrides.v1';
 const MAX_STORED_TX_TIMES = 500;
 
 let memoryCache: Record<string, string> = {};
-let loaded = false;
+let storageHydrated = false;
+const pendingUpdates = new Map<string, string | null>();
+let writeChain: Promise<void> = Promise.resolve();
+let storeEpoch = 0;
 
 function isValidTimeMap(raw: unknown): raw is Record<string, string> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -15,30 +18,116 @@ function isValidTimeMap(raw: unknown): raw is Record<string, string> {
   );
 }
 
-async function persistMap(map: Record<string, string>): Promise<void> {
+function clampTimeMap(map: Record<string, string>): Record<string, string> {
+  const next = { ...map };
+  const keys = Object.keys(next);
+  if (keys.length > MAX_STORED_TX_TIMES) {
+    for (const staleKey of keys.slice(0, keys.length - MAX_STORED_TX_TIMES)) {
+      delete next[staleKey];
+    }
+  }
+  return next;
+}
+
+function applyPendingUpdates(base: Record<string, string>): Record<string, string> {
+  const merged = { ...base };
+  for (const [id, time] of pendingUpdates.entries()) {
+    if (time === null) {
+      delete merged[id];
+    } else {
+      merged[id] = time;
+    }
+  }
+  return clampTimeMap(merged);
+}
+
+async function readStoredTimeMap(): Promise<
+  { ok: true; data: Record<string, string> } | { ok: false }
+> {
   try {
-    await SecureStore.setItemAsync(TX_TIME_OVERRIDES_KEY, JSON.stringify(map));
+    const raw = await SecureStore.getItemAsync(TX_TIME_OVERRIDES_KEY);
+    if (!raw) {
+      return { ok: true, data: {} };
+    }
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return { ok: true, data: isValidTimeMap(parsed) ? parsed : {} };
+    } catch {
+      return { ok: true, data: {} };
+    }
   } catch {
-    // Ignore SecureStore unavailability in web or test runtimes
+    return { ok: false };
   }
 }
 
-export async function loadTxTimeOverrides(): Promise<Record<string, string>> {
-  if (loaded) {
-    return { ...memoryCache };
+async function hydrateFromStorageLocked(expectedEpoch: number): Promise<boolean> {
+  if (storageHydrated) {
+    return true;
   }
-  try {
-    const raw = await SecureStore.getItemAsync(TX_TIME_OVERRIDES_KEY);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (isValidTimeMap(parsed)) {
-        memoryCache = { ...parsed, ...memoryCache };
+  const readResult = await readStoredTimeMap();
+  if (expectedEpoch !== storeEpoch) {
+    return false;
+  }
+  if (!readResult.ok) {
+    return false;
+  }
+  memoryCache = applyPendingUpdates({ ...readResult.data, ...memoryCache });
+  storageHydrated = true;
+  return true;
+}
+
+function enqueueSerialized(task: (expectedEpoch: number) => Promise<void>): void {
+  const expectedEpoch = storeEpoch;
+  writeChain = writeChain.then(
+    () => task(expectedEpoch),
+    () => task(expectedEpoch)
+  );
+}
+
+function enqueuePersist(): void {
+  enqueueSerialized(async (expectedEpoch) => {
+    const ready = await hydrateFromStorageLocked(expectedEpoch);
+    if (!ready || expectedEpoch !== storeEpoch) {
+      return;
+    }
+    const snapshot = applyPendingUpdates(memoryCache);
+    memoryCache = snapshot;
+    try {
+      await SecureStore.setItemAsync(TX_TIME_OVERRIDES_KEY, JSON.stringify(snapshot));
+      if (expectedEpoch !== storeEpoch) {
+        return;
+      }
+      for (const [id, queuedValue] of pendingUpdates.entries()) {
+        if (queuedValue === null) {
+          if (!Object.hasOwn(snapshot, id)) {
+            pendingUpdates.delete(id);
+          }
+        } else if (snapshot[id] === queuedValue) {
+          pendingUpdates.delete(id);
+        }
+      }
+    } catch {
+      // Retain pendingUpdates and memoryCache when storage write fails
+    }
+  });
+}
+
+export async function loadTxTimeOverrides(): Promise<Record<string, string>> {
+  const expectedEpoch = storeEpoch;
+  const loadTask = writeChain.then(
+    async () => {
+      if (expectedEpoch === storeEpoch && !storageHydrated) {
+        await hydrateFromStorageLocked(expectedEpoch);
+      }
+    },
+    async () => {
+      if (expectedEpoch === storeEpoch && !storageHydrated) {
+        await hydrateFromStorageLocked(expectedEpoch);
       }
     }
-  } catch {
-    // Ignore SecureStore unavailability or malformed entries
-  }
-  loaded = true;
+  );
+  writeChain = loadTask;
+  await loadTask;
   return { ...memoryCache };
 }
 
@@ -48,28 +137,34 @@ export function getCachedTxTimeOverride(txId: string): string | undefined {
 
 export function setTxTimeOverride(txId: string, time: string): void {
   if (!txId || !time) return;
-  const next = { ...memoryCache, [txId]: time };
-  const keys = Object.keys(next);
-  if (keys.length > MAX_STORED_TX_TIMES) {
-    for (const staleKey of keys.slice(0, keys.length - MAX_STORED_TX_TIMES)) {
-      delete next[staleKey];
-    }
-  }
-  memoryCache = next;
-  void persistMap(next);
+  pendingUpdates.set(txId, time);
+  memoryCache = clampTimeMap({ ...memoryCache, [txId]: time });
+  enqueuePersist();
 }
 
 export function removeTxTimeOverride(txId: string): void {
-  if (!Object.hasOwn(memoryCache, txId)) {
+  if (!txId) return;
+  const hadCached = Object.hasOwn(memoryCache, txId);
+  if (!hadCached && storageHydrated) {
     return;
   }
-  const next = { ...memoryCache };
-  delete next[txId];
-  memoryCache = next;
-  void persistMap(next);
+  pendingUpdates.set(txId, null);
+  if (hadCached) {
+    const next = { ...memoryCache };
+    delete next[txId];
+    memoryCache = next;
+  }
+  enqueuePersist();
+}
+
+export async function flushTxTimeStoreForTest(): Promise<void> {
+  await writeChain;
 }
 
 export function clearTxTimeOverridesForTest(): void {
+  storeEpoch += 1;
   memoryCache = {};
-  loaded = false;
+  storageHydrated = false;
+  pendingUpdates.clear();
+  writeChain = Promise.resolve();
 }

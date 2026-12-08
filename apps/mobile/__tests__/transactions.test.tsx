@@ -1,11 +1,17 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import * as SecureStore from 'expo-secure-store';
 import React from 'react';
 import { Alert, Text } from 'react-native';
 import type { BudgetSummaryResponse, TransactionResponse } from '../src/api/contracts';
 import { ApiError } from '../src/api/errors';
 import { AuthProvider } from '../src/auth/AuthContext';
 import { LedgerProvider, resolveCategoryId, useLedger } from '../src/context/LedgerContext';
-import { clearTxTimeOverridesForTest } from '../src/ledger/txTimeStore';
+import {
+  clearTxTimeOverridesForTest,
+  flushTxTimeStoreForTest,
+  loadTxTimeOverrides,
+  setTxTimeOverride,
+} from '../src/ledger/txTimeStore';
 import type { CarentaApiClient, CarentaRuntime } from '../src/runtime/carentaRuntime';
 import TransactionsHistoryScreen from '../app/transactions';
 
@@ -1097,13 +1103,26 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
       expect(screen.getByText('+300.000 ₫')).toBeTruthy();
     });
 
-    // Save explicit time override for tx-exp-1 and confirm it persists across remount
+    // Save explicit time override for tx-exp-1, flush to SecureStore, clear memory cache, and confirm remount restores it from storage
+    const storageMap = new Map<string, string>();
+    const getSpy = jest
+      .spyOn(SecureStore, 'getItemAsync')
+      .mockImplementation(async (key: string) => storageMap.get(key) ?? null);
+    const setSpy = jest
+      .spyOn(SecureStore, 'setItemAsync')
+      .mockImplementation(async (key: string, value: string) => {
+        storageMap.set(key, value);
+      });
+
     await act(async () => {
       ledgerRef.addConfirmedExpense(expenseTx, { time: '08:15' });
+      await flushTxTimeStoreForTest();
     });
     expect(screen.getByTestId('inc-exp-time')).toHaveTextContent('08:15');
+    expect(storageMap.size).toBe(1);
 
     await rendered.unmount();
+    clearTxTimeOverridesForTest();
     await render(
       <AuthProvider runtime={runtime}>
         <LedgerProvider>
@@ -1115,6 +1134,8 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
     await waitFor(() => {
       expect(screen.getByTestId('inc-exp-time')).toHaveTextContent('08:15');
     });
+    getSpy.mockRestore();
+    setSpy.mockRestore();
 
     // Delete tx-exp-1: server refresh includes tx-habit-1 and cash=575000.
     // Subsequent delayed addConfirmedExpense(habitTx) deduplicates and keeps balance 575000.
@@ -1128,5 +1149,426 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
     });
     expect(screen.getByTestId('inc-balance')).toHaveTextContent('575000');
     expect(screen.getByTestId('inc-exp-count')).toHaveTextContent('1');
+  });
+
+  it('preserves stored time overrides across transient SecureStore read failures', async () => {
+    clearTxTimeOverridesForTest();
+    const backing = new Map<string, string>([
+      ['carenta.ledger.txTimeOverrides.v1', JSON.stringify({ 'tx-old': '07:10' })],
+    ]);
+    let failRead = true;
+    const getSpy = jest.spyOn(SecureStore, 'getItemAsync').mockImplementation(async (key: string) => {
+      if (failRead) {
+        throw new Error('keychain locked');
+      }
+      return backing.get(key) ?? null;
+    });
+    const setSpy = jest
+      .spyOn(SecureStore, 'setItemAsync')
+      .mockImplementation(async (key: string, value: string) => {
+        backing.set(key, value);
+      });
+
+    try {
+      await loadTxTimeOverrides();
+      setTxTimeOverride('tx-new', '09:45');
+      await flushTxTimeStoreForTest();
+      // While read fails, SecureStore MUST NOT be overwritten with partial map
+      expect(setSpy).not.toHaveBeenCalled();
+
+      // Once SecureStore recovers, next write/load merges pending overrides with existing entries
+      failRead = false;
+      setTxTimeOverride('tx-second', '10:15');
+      await flushTxTimeStoreForTest();
+
+      clearTxTimeOverridesForTest();
+      const restored = await loadTxTimeOverrides();
+      expect(restored).toEqual({
+        'tx-old': '07:10',
+        'tx-new': '09:45',
+        'tx-second': '10:15',
+      });
+    } finally {
+      getSpy.mockRestore();
+      setSpy.mockRestore();
+      clearTxTimeOverridesForTest();
+    }
+  });
+
+  it('retries failed listTransactions even when summary totals are zero, retries absent-goal revision mismatches, and prevents delete refresh from overwriting newer hydration or double-subtracting delayed habits', async () => {
+    const staleTx: TransactionResponse = {
+      id: 'tx-deleted-other-device',
+      amount: 30000,
+      kind: 'expense',
+      category: 'food',
+      date: '2026-12-06',
+      note: 'Đã xóa nơi khác',
+      idempotency_key: 'stale-other',
+      created_at: '2026-12-06T02:00:00Z',
+    };
+    const zeroSummary: BudgetSummaryResponse = {
+      cash: 0,
+      total_income: 0,
+      total_expense: 0,
+      unpaid_commitments: 0,
+      savings_allocated: 0,
+      savings_reserved: 0,
+      protected: 0,
+      safe_to_spend: 0,
+      funding_shortfall: 0,
+      days_remaining: 20,
+      daily_budget: 0,
+      spent_today: 0,
+      remaining_today: 0,
+      is_overspent_today: false,
+      overspent_amount_today: 0,
+      subsequent_daily_budget: 0,
+      is_period_exhausted: false,
+      engine: 'deterministic_zero_llm_math',
+    };
+
+    let listAttempt = 0;
+    let goalAttempt = 0;
+    const listTransactionsZero = jest.fn(async () => {
+      listAttempt += 1;
+      if (listAttempt === 1) {
+        throw new Error('temporary list outage');
+      }
+      return {
+        data: { items: [], total: 0, total_income: 0, total_expense: 0 },
+        fromCache: false as const,
+        ledgerRevision: 3,
+      };
+    });
+    const getActiveGoalAbsent = jest.fn(async () => {
+      goalAttempt += 1;
+      if (goalAttempt === 1) {
+        throw new ApiError({
+          code: 'NOT_FOUND',
+          message: 'No active goal found',
+          status: 404,
+          ledgerRevision: 2,
+          retryable: false,
+        });
+      }
+      return {
+        data: {
+          id: 'goal-sync',
+          title: 'Laptop',
+          target_amount: 10000000,
+          deadline: '2026-12-30',
+          allocated_amount: 50000,
+          remaining_target: 9950000,
+          saving_days: 20,
+          suggested_daily_saving: 497500,
+          status: 'on_track' as const,
+          is_completed: false,
+          created_at: '2026-12-01T00:00:00Z',
+        },
+        fromCache: false as const,
+        ledgerRevision: 3,
+      };
+    });
+
+    const zeroSnapshot = {
+      status: 'local_dev' as const,
+      isApiConfigured: true,
+      authMode: { kind: 'local_dev' as const },
+      student: null,
+      error: null,
+      canRetryRestore: false,
+      apiBaseUrl: 'http://localhost:8000',
+    };
+    const zeroRuntime: CarentaRuntime = {
+      getSnapshot: () => zeroSnapshot,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient: {
+        getBudgetSummary: jest.fn(async () => ({
+          data: zeroSummary,
+          fromCache: false as const,
+          ledgerRevision: 3,
+        })),
+        getActiveGoal: getActiveGoalAbsent,
+        listTransactions: listTransactionsZero,
+      } as unknown as CarentaApiClient,
+    };
+
+    const zeroRender = await render(
+      <AuthProvider runtime={zeroRuntime}>
+        <LedgerProvider
+          initialTransactions={[
+            {
+              id: staleTx.id,
+              amount: staleTx.amount,
+              kind: 'expense',
+              categoryId: 'food',
+              date: staleTx.date,
+              note: staleTx.note ?? '',
+              time: '09:00',
+              createdAt: staleTx.created_at,
+            },
+          ]}
+        >
+          <TransactionsHistoryScreen />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(listTransactionsZero).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText('Đã xóa nơi khác')).toBeNull();
+    });
+    await zeroRender.unmount();
+
+    // Verify failed post-delete listTransactions does not rebase cash before delayed habit confirmation,
+    // and bounded retry later applies coherent cash + history without double-subtracting
+    const expRow: TransactionResponse = {
+      id: 'tx-del-target',
+      amount: 50000,
+      kind: 'expense',
+      category: 'food',
+      date: '2026-12-06',
+      note: 'Bún cá',
+      idempotency_key: 'del-target-1',
+      created_at: '2026-12-06T03:00:00Z',
+    };
+    const delayedHabit: TransactionResponse = {
+      id: 'tx-habit-delayed',
+      amount: 25000,
+      kind: 'expense',
+      category: 'food',
+      date: '2026-12-06',
+      note: 'Trà đá thói quen',
+      idempotency_key: 'habit-delayed-1',
+      created_at: '2026-12-06T04:00:00Z',
+    };
+
+    let deletedTarget = false;
+    let postDeleteListCalls = 0;
+    const summaryForHabit = (cash: number, totalExpense: number): BudgetSummaryResponse => ({
+      ...zeroSummary,
+      cash,
+      safe_to_spend: cash,
+      total_expense: totalExpense,
+      daily_budget: 25000,
+      remaining_today: 25000,
+    });
+
+    const getBudgetSummaryHabit = jest.fn(async () => {
+      if (!deletedTarget) {
+        return { data: summaryForHabit(550000, 50000), fromCache: false as const, ledgerRevision: 1 };
+      }
+      return { data: summaryForHabit(575000, 25000), fromCache: false as const, ledgerRevision: 2 };
+    });
+    const listTransactionsHabit = jest.fn(async () => {
+      if (!deletedTarget) {
+        return {
+          data: { items: [expRow], total: 1, total_income: 0, total_expense: 50000 },
+          fromCache: false as const,
+          ledgerRevision: 1,
+        };
+      }
+      postDeleteListCalls += 1;
+      if (postDeleteListCalls === 1) {
+        throw new Error('post-delete list timeout');
+      }
+      return {
+        data: { items: [delayedHabit], total: 1, total_income: 0, total_expense: 25000 },
+        fromCache: false as const,
+        ledgerRevision: 2,
+      };
+    });
+
+    let ledgerRef2!: ReturnType<typeof useLedger>;
+    function HabitProbe() {
+      const ctx = useLedger();
+      ledgerRef2 = ctx;
+      return (
+        <>
+          <Text testID="habit-balance">{String(ctx.availableBalance)}</Text>
+          <Text testID="habit-count">{String(ctx.transactions.length)}</Text>
+        </>
+      );
+    }
+
+    const habitSnapshot = {
+      status: 'local_dev' as const,
+      isApiConfigured: true,
+      authMode: { kind: 'local_dev' as const },
+      student: null,
+      error: null,
+      canRetryRestore: false,
+      apiBaseUrl: 'http://localhost:8000',
+    };
+    const habitRuntime: CarentaRuntime = {
+      getSnapshot: () => habitSnapshot,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient: {
+        getBudgetSummary: getBudgetSummaryHabit,
+        getActiveGoal: jest.fn(async () => {
+          throw new Error('none');
+        }),
+        listTransactions: listTransactionsHabit,
+        deleteTransaction: jest.fn(async () => {
+          deletedTarget = true;
+        }),
+      } as unknown as CarentaApiClient,
+    };
+
+    const habitRender = await render(
+      <AuthProvider runtime={habitRuntime}>
+        <LedgerProvider>
+          <HabitProbe />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByTestId('habit-balance')).toHaveTextContent('550000'));
+
+    await act(async () => {
+      await ledgerRef2.deleteTransaction('tx-del-target');
+    });
+    // Failed post-delete list MUST preserve locally adjusted cash (600000) rather than rebasing to 575000
+    expect(screen.getByTestId('habit-balance')).toHaveTextContent('600000');
+    expect(screen.getByTestId('habit-count')).toHaveTextContent('0');
+
+    // Bounded retry fetches coherent list + cash together (including delayedHabit)
+    await waitFor(() => {
+      expect(listTransactionsHabit).toHaveBeenCalledTimes(3);
+      expect(screen.getByTestId('habit-balance')).toHaveTextContent('575000');
+      expect(screen.getByTestId('habit-count')).toHaveTextContent('1');
+    });
+
+    // Delayed HabitPrompt callback deduplicates and does NOT double-subtract 25000
+    await act(async () => {
+      ledgerRef2.addConfirmedExpense(delayedHabit);
+    });
+    expect(screen.getByTestId('habit-balance')).toHaveTextContent('575000');
+    expect(screen.getByTestId('habit-count')).toHaveTextContent('1');
+    await habitRender.unmount();
+  });
+
+  it('drops a delayed post-delete refresh that returns an older revision than published hydration', async () => {
+    const revSummary = (cash: number, dailyBudget: number): BudgetSummaryResponse => ({
+      cash,
+      total_income: 0,
+      total_expense: 0,
+      unpaid_commitments: 0,
+      savings_allocated: 0,
+      savings_reserved: 0,
+      protected: 0,
+      safe_to_spend: cash,
+      funding_shortfall: 0,
+      days_remaining: 20,
+      daily_budget: dailyBudget,
+      spent_today: 0,
+      remaining_today: dailyBudget,
+      is_overspent_today: false,
+      overspent_amount_today: 0,
+      subsequent_daily_budget: 0,
+      is_period_exhausted: false,
+      engine: 'deterministic_zero_llm_math',
+    });
+
+    const olderItem: TransactionResponse = {
+      id: 'tx-stale-item',
+      amount: 10000,
+      kind: 'expense',
+      category: 'food',
+      date: '2026-12-06',
+      note: 'Cũ',
+      idempotency_key: 'old-rev',
+      created_at: '2026-12-06T02:00:00Z',
+    };
+    const newerItem: TransactionResponse = {
+      id: 'tx-newer-hydrated',
+      amount: 20000,
+      kind: 'expense',
+      category: 'food',
+      date: '2026-12-06',
+      note: 'Mới hơn từ hydration',
+      idempotency_key: 'new-rev',
+      created_at: '2026-12-06T03:00:00Z',
+    };
+
+    let stage: 'hydrate' | 'stale_delete' = 'hydrate';
+    const revSnapshot = {
+      status: 'local_dev' as const,
+      isApiConfigured: true,
+      authMode: { kind: 'local_dev' as const },
+      student: null,
+      error: null,
+      canRetryRestore: false,
+      apiBaseUrl: 'http://localhost:8000',
+    };
+    const revRuntime: CarentaRuntime = {
+      getSnapshot: () => revSnapshot,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient: {
+        getBudgetSummary: jest.fn(async () =>
+          stage === 'hydrate'
+            ? { data: revSummary(900000, 45000), fromCache: false as const, ledgerRevision: 5 }
+            : { data: revSummary(111111, 11111), fromCache: false as const, ledgerRevision: 4 }
+        ),
+        getActiveGoal: jest.fn(async () => {
+          throw new Error('none');
+        }),
+        listTransactions: jest.fn(async () =>
+          stage === 'hydrate'
+            ? {
+                data: { items: [newerItem], total: 1, total_income: 0, total_expense: 20000 },
+                fromCache: false as const,
+                ledgerRevision: 5,
+              }
+            : {
+                data: { items: [olderItem], total: 1, total_income: 0, total_expense: 10000 },
+                fromCache: false as const,
+                ledgerRevision: 4,
+              }
+        ),
+        deleteTransaction: jest.fn(async () => {
+          stage = 'stale_delete';
+        }),
+      } as unknown as CarentaApiClient,
+    };
+
+    let ledgerRef3!: ReturnType<typeof useLedger>;
+    function RevProbe() {
+      const ctx = useLedger();
+      ledgerRef3 = ctx;
+      return (
+        <>
+          <Text testID="rev-guard-balance">{String(ctx.availableBalance)}</Text>
+          <Text testID="rev-guard-limit">{String(ctx.dailyBudgetLimit)}</Text>
+        </>
+      );
+    }
+
+    await render(
+      <AuthProvider runtime={revRuntime}>
+        <LedgerProvider>
+          <RevProbe />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByTestId('rev-guard-limit')).toHaveTextContent('45000'));
+
+    await act(async () => {
+      await ledgerRef3.deleteTransaction('tx-newer-hydrated');
+    });
+
+    // Older rev-4 delete refresh MUST NOT overwrite the rev-5 hydrated snapshot
+    expect(screen.getByTestId('rev-guard-limit')).toHaveTextContent('45000');
+    expect(screen.getByTestId('rev-guard-balance')).toHaveTextContent('920000');
   });
 });

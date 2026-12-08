@@ -753,6 +753,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       timeoutMs?: number;
       allowRetryOn401?: boolean;
       allowEmptyBody?: boolean;
+      expectedStatus?: number;
     } = {}
   ): Promise<{ data: T; ledgerRevision?: number }> {
     if (!cleanBaseUrl) {
@@ -843,7 +844,8 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
           throw normalizeHttpError(
             response.status,
             response.body.ok ? response.body.data : undefined,
-            response.requestId
+            response.requestId,
+            response.ledgerRevision
           );
         }
         assertRequestActive();
@@ -861,8 +863,21 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       throw normalizeHttpError(
         response.status,
         response.body.ok ? response.body.data : undefined,
-        response.requestId
+        response.requestId,
+        response.ledgerRevision
       );
+    }
+
+    if (config.expectedStatus !== undefined && response.status !== config.expectedStatus) {
+      throw new ApiError({
+        code: 'UNEXPECTED_RESPONSE',
+        message: `Expected HTTP ${config.expectedStatus}, got ${response.status}.`,
+        status: response.status,
+        requestId: response.requestId,
+        ledgerRevision: response.ledgerRevision,
+        retryable: false,
+        userMessage: 'Phản hồi từ máy chủ không hợp lệ.',
+      });
     }
 
     if (config.allowEmptyBody && (response.status === 204 || !response.body.ok)) {
@@ -900,6 +915,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       timeoutMs?: number;
       allowRetryOn401?: boolean;
       allowEmptyBody?: boolean;
+      expectedStatus?: number;
     } = {}
   ): Promise<T> {
     const result = await requestJsonWithMeta(path, parse, config);
@@ -1033,6 +1049,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
         await requestJson(`/api/v1/transactions/${encodeURIComponent(id)}`, () => undefined, {
           method: 'DELETE',
           allowEmptyBody: true,
+          expectedStatus: 204,
           signal: reqOptions?.signal,
         });
       } catch (err) {

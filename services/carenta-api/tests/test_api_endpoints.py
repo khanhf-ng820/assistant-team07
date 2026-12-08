@@ -602,7 +602,13 @@ def test_confirm_habit_rejects_deleted_habit_idempotency_tombstone_and_goal_revi
     assert confirm_res.status_code == 409
     assert confirm_res.json()["error"]["code"] == "HABIT_STALE"
 
-    # Goal endpoint returns matching X-Ledger-Revision header
+    # Goal endpoint preserves X-Ledger-Revision on both 404 (absent goal) and 200 (active goal)
+    absent_goal = client.get("/api/v1/goal")
+    assert absent_goal.status_code == 404
+    assert absent_goal.headers["X-Ledger-Revision"] == client.get("/api/v1/budget/summary").headers[
+        "X-Ledger-Revision"
+    ]
+
     goal_res = client.post(
         "/api/v1/goal",
         json={

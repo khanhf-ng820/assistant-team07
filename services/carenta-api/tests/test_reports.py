@@ -454,11 +454,13 @@ def test_report_coach_requires_explicit_opt_in_and_initializes_independently_of_
     monkeypatch.setenv("GEMINI_API_KEY", "AIza-report-gate-test")
     monkeypatch.delenv("GEMINI_REPORT_COACH_ENABLED", raising=False)
 
-    created_clients = 0
+    provider_calls = 0
 
     class _DummyAsyncModels:
         async def generate_content(self, **_kwargs):
-            raise AssertionError("Gemini must not be called when report coach is disabled")
+            nonlocal provider_calls
+            provider_calls += 1
+            return type("Resp", (), {"text": '{"cards": []}'})()
 
     class _DummyAio:
         models = _DummyAsyncModels()
@@ -472,12 +474,7 @@ def test_report_coach_requires_explicit_opt_in_and_initializes_independently_of_
         def close(self) -> None:
             return None
 
-    def _fake_build_client(_settings):
-        nonlocal created_clients
-        created_clients += 1
-        return _DummyClient()
-
-    monkeypatch.setattr("app.main.build_gemini_client", _fake_build_client)
+    monkeypatch.setattr("app.main.build_gemini_client", lambda _settings: _DummyClient())
 
     class _StubVoiceParser:
         async def parse(self, audio_bytes: bytes, mime_type: str, *, duration_ms: int | None = None):
@@ -505,7 +502,7 @@ def test_report_coach_requires_explicit_opt_in_and_initializes_independently_of_
         res = client.get("/api/v1/reports?period=week&today=2026-11-25")
         assert res.status_code == 200
         assert res.json()["engine"] == "deterministic_zero_llm_math"
-    assert created_clients == 1
+    assert provider_calls == 0
 
     # With GEMINI_REPORT_COACH_ENABLED=true and an injected voice_parser, report coach initializes independently
     class _SuccessAsyncModels:
