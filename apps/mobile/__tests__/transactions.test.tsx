@@ -1865,6 +1865,7 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
         expect(screen.getByTestId('c-goal')).toHaveTextContent('Xe đạp');
         expect(screen.getByTestId('c-time')).toHaveTextContent('08:15');
       });
+      expect(listTransactions).toHaveBeenCalledTimes(1);
 
       // Delete hits failed list, then user performs local save before retry fires ->
       // restarted bounded read with new sequence pulls in otherDeviceIncome + manualSaveTx
@@ -1882,5 +1883,396 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
       getSpy.mockRestore();
       clearTxTimeOverridesForTest();
     }
+  });
+
+  it('discards delayed goal retry when applyOnboardingProfile writes first, and reconciles delete refresh across hydration publish without applying older revisions', async () => {
+    // 1. Profile-write generation guard in retryGoalOnly
+    let goalCalls = 0;
+    let resolveDelayedGoal!: (val: {
+      data: {
+        id: string;
+        title: string;
+        target_amount: number;
+        deadline: string;
+        allocated_amount: number;
+        remaining_target: number;
+        saving_days: number;
+        suggested_daily_saving: number;
+        status: 'on_track';
+        is_completed: boolean;
+        created_at: string;
+      };
+      fromCache: false;
+      ledgerRevision: number;
+    }) => void;
+
+    const getActiveGoal = jest.fn(async () => {
+      goalCalls += 1;
+      if (goalCalls === 1) {
+        throw new ApiError({
+          code: 'SERVER_ERROR',
+          message: 'Goal 503',
+          status: 503,
+          retryable: true,
+        });
+      }
+      return new Promise<{
+        data: {
+          id: string;
+          title: string;
+          target_amount: number;
+          deadline: string;
+          allocated_amount: number;
+          remaining_target: number;
+          saving_days: number;
+          suggested_daily_saving: number;
+          status: 'on_track';
+          is_completed: boolean;
+          created_at: string;
+        };
+        fromCache: false;
+        ledgerRevision: number;
+      }>((resolve) => {
+        resolveDelayedGoal = resolve;
+      });
+    });
+
+    const summaryBase: BudgetSummaryResponse = {
+      cash: 500000,
+      total_income: 0,
+      total_expense: 0,
+      unpaid_commitments: 0,
+      savings_allocated: 0,
+      savings_reserved: 0,
+      protected: 0,
+      safe_to_spend: 500000,
+      funding_shortfall: 0,
+      days_remaining: 20,
+      daily_budget: 25000,
+      spent_today: 0,
+      remaining_today: 0,
+      is_overspent_today: false,
+      overspent_amount_today: 0,
+      subsequent_daily_budget: 25000,
+      is_period_exhausted: false,
+      engine: 'deterministic_zero_llm_math',
+    };
+
+    let ledgerRefA!: ReturnType<typeof useLedger>;
+    function GoalGuardProbe() {
+      const ctx = useLedger();
+      ledgerRefA = ctx;
+      return <Text testID="guard-goal-title">{ctx.onboardingProfile?.goal.title ?? 'none'}</Text>;
+    }
+
+    const goalGuardSnap = {
+      status: 'local_dev' as const,
+      isApiConfigured: true,
+      authMode: { kind: 'local_dev' as const },
+      student: null,
+      error: null,
+      canRetryRestore: false,
+      apiBaseUrl: 'http://localhost:8000',
+    };
+    const goalGuardRuntime: CarentaRuntime = {
+      getSnapshot: () => goalGuardSnap,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient: {
+        getBudgetSummary: jest.fn(async () => ({
+          data: summaryBase,
+          fromCache: false as const,
+          ledgerRevision: 1,
+        })),
+        getActiveGoal,
+        listTransactions: jest.fn(async () => ({
+          data: { items: [], total: 0, total_income: 0, total_expense: 0 },
+          fromCache: false as const,
+          ledgerRevision: 1,
+        })),
+        configureBudget: jest.fn(async () => summaryBase),
+        createGoal: jest.fn(async () => ({
+          id: 'goal-new',
+          title: 'Laptop mới',
+          target_amount: 10000000,
+          deadline: '2026-12-30',
+          allocated_amount: 0,
+          remaining_target: 10000000,
+          saving_days: 24,
+          suggested_daily_saving: 416667,
+          status: 'on_track' as const,
+          is_completed: false,
+          created_at: '2026-12-06T00:00:00Z',
+        })),
+      } as unknown as CarentaApiClient,
+    };
+
+    const goalRender = await render(
+      <AuthProvider runtime={goalGuardRuntime}>
+        <LedgerProvider>
+          <GoalGuardProbe />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(resolveDelayedGoal).toBeDefined());
+
+    // Onboarding save writes a new profile before delayed goal retry settles
+    await act(async () => {
+      await ledgerRefA.applyOnboardingProfile(
+        {
+          monthlyAllowanceVnd: 6000000,
+          commitments: [],
+          goal: {
+            title: 'Laptop mới',
+            targetVnd: 10000000,
+            deadline: '2026-12-30',
+            initialSavedVnd: 0,
+          },
+          completedAt: '2026-12-06T00:00:00Z',
+        },
+        '2026-12-06'
+      );
+    });
+    expect(screen.getByTestId('guard-goal-title')).toHaveTextContent('Laptop mới');
+
+    await act(async () => {
+      resolveDelayedGoal({
+        data: {
+          id: 'goal-stale',
+          title: 'Mục tiêu cũ',
+          target_amount: 1000000,
+          deadline: '2026-12-20',
+          allocated_amount: 0,
+          remaining_target: 1000000,
+          saving_days: 14,
+          suggested_daily_saving: 71429,
+          status: 'on_track',
+          is_completed: false,
+          created_at: '2026-12-01T00:00:00Z',
+        },
+        fromCache: false,
+        ledgerRevision: 1,
+      });
+    });
+    expect(screen.getByTestId('guard-goal-title')).toHaveTextContent('Laptop mới');
+    await goalRender.unmount();
+
+    // 2. Delete refresh during hydration publish: reschedules bounded read and rejects stale revision
+    let hydrationSummaryAttempt = 0;
+    let resolveHydrationRetry!: (val: {
+      data: BudgetSummaryResponse;
+      fromCache: false;
+      ledgerRevision: number;
+    }) => void;
+    let resolveDeleteRefreshSummary!: (val: {
+      data: BudgetSummaryResponse;
+      fromCache: false;
+      ledgerRevision: number;
+    }) => void;
+    let deleteSummaryCalls = 0;
+
+    const txKept: TransactionResponse = {
+      id: 'tx-kept',
+      amount: 15000,
+      kind: 'expense',
+      category: 'food',
+      date: '2026-12-06',
+      note: 'Trà sữa',
+      idempotency_key: 'k-kept',
+      created_at: '2026-12-06T03:00:00Z',
+    };
+    const txDeleted: TransactionResponse = {
+      id: 'tx-del-race',
+      amount: 25000,
+      kind: 'expense',
+      category: 'food',
+      date: '2026-12-06',
+      note: 'Xóa giữa chừng',
+      idempotency_key: 'k-del-race',
+      created_at: '2026-12-06T04:00:00Z',
+    };
+
+    let deletedTriggered = false;
+    let listCallsAfterDelete = 0;
+    let staleDeleteStage = false;
+    const getBudgetSummaryRace = jest.fn(async () => {
+      if (staleDeleteStage) {
+        return {
+          data: { ...summaryBase, cash: 300000, daily_budget: 15000 },
+          fromCache: false as const,
+          ledgerRevision: 3,
+        };
+      }
+      if (!deletedTriggered) {
+        hydrationSummaryAttempt += 1;
+        if (hydrationSummaryAttempt === 1) {
+          // Cause initial hydration mismatch with listTransactions rev=2 so hydration retries once
+          return {
+            data: { ...summaryBase, cash: 500000, daily_budget: 25000 },
+            fromCache: false as const,
+            ledgerRevision: 1,
+          };
+        }
+        return new Promise<{
+          data: BudgetSummaryResponse;
+          fromCache: false;
+          ledgerRevision: number;
+        }>((resolve) => {
+          resolveHydrationRetry = resolve;
+        });
+      }
+      deleteSummaryCalls += 1;
+      if (deleteSummaryCalls === 1) {
+        return new Promise<{
+          data: BudgetSummaryResponse;
+          fromCache: false;
+          ledgerRevision: number;
+        }>((resolve) => {
+          resolveDeleteRefreshSummary = resolve;
+        });
+      }
+      if (deleteSummaryCalls === 2) {
+        // Hydrate attempt 2 publishes rev=3 while deleteRefresh is still pending
+        return {
+          data: { ...summaryBase, cash: 460000, daily_budget: 23000 },
+          fromCache: false as const,
+          ledgerRevision: 3,
+        };
+      }
+      return {
+        data: { ...summaryBase, cash: 485000, daily_budget: 24250 },
+        fromCache: false as const,
+        ledgerRevision: 4,
+      };
+    });
+
+    const listTransactionsRace = jest.fn(async () => {
+      if (staleDeleteStage) {
+        return {
+          data: { items: [], total: 0, total_income: 0, total_expense: 0 },
+          fromCache: false as const,
+          ledgerRevision: 3,
+        };
+      }
+      if (!deletedTriggered) {
+        return {
+          data: { items: [txKept, txDeleted], total: 2, total_income: 0, total_expense: 40000 },
+          fromCache: false as const,
+          ledgerRevision: 2,
+        };
+      }
+      listCallsAfterDelete += 1;
+      if (listCallsAfterDelete === 1) {
+        return {
+          data: { items: [txKept], total: 1, total_income: 0, total_expense: 15000 },
+          fromCache: false as const,
+          ledgerRevision: 2,
+        };
+      }
+      if (listCallsAfterDelete === 2) {
+        return {
+          data: { items: [txKept], total: 1, total_income: 0, total_expense: 15000 },
+          fromCache: false as const,
+          ledgerRevision: 3,
+        };
+      }
+      return {
+        data: { items: [txKept], total: 1, total_income: 0, total_expense: 15000 },
+        fromCache: false as const,
+        ledgerRevision: 4,
+      };
+    });
+
+    let ledgerRefB!: ReturnType<typeof useLedger>;
+    function HydrationDeleteProbe() {
+      const ctx = useLedger();
+      ledgerRefB = ctx;
+      return (
+        <>
+          <Text testID="hd-balance">{String(ctx.availableBalance)}</Text>
+          <Text testID="hd-limit">{String(ctx.dailyBudgetLimit)}</Text>
+          <Text testID="hd-count">{String(ctx.historyTransactions.length)}</Text>
+        </>
+      );
+    }
+
+    const hdSnap = {
+      status: 'local_dev' as const,
+      isApiConfigured: true,
+      authMode: { kind: 'local_dev' as const },
+      student: null,
+      error: null,
+      canRetryRestore: false,
+      apiBaseUrl: 'http://localhost:8000',
+    };
+    const hdRuntime: CarentaRuntime = {
+      getSnapshot: () => hdSnap,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient: {
+        getBudgetSummary: getBudgetSummaryRace,
+        listTransactions: listTransactionsRace,
+        deleteTransaction: jest.fn(async () => {
+          deletedTriggered = true;
+        }),
+      } as unknown as CarentaApiClient,
+    };
+
+    const hdRender = await render(
+      <AuthProvider runtime={hdRuntime}>
+        <LedgerProvider>
+          <HydrationDeleteProbe />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(resolveHydrationRetry).toBeDefined());
+
+    let deletePromise!: Promise<unknown>;
+    await act(async () => {
+      deletePromise = ledgerRefB.deleteTransaction('tx-del-race');
+    });
+    await waitFor(() => expect(resolveDeleteRefreshSummary).toBeDefined());
+
+    // Hydration retries after delete's mutation seq bump and publishes rev=3 while delete refresh is pending
+    await act(async () => {
+      resolveHydrationRetry({
+        data: { ...summaryBase, cash: 460000, daily_budget: 23000 },
+        fromCache: false,
+        ledgerRevision: 2,
+      });
+    });
+
+    await waitFor(() => expect(screen.getByTestId('hd-balance')).toHaveTextContent('460000'));
+
+    // Pending delete refresh resolves at rev=3 (not older than published rev=3, but hydrationPublishSeqRef changed) ->
+    // schedules a fresh bounded read at rev=4 instead of discarding reconciliation or applying 400000
+    await act(async () => {
+      resolveDeleteRefreshSummary({
+        data: { ...summaryBase, cash: 400000, daily_budget: 20000 },
+        fromCache: false,
+        ledgerRevision: 3,
+      });
+      await deletePromise;
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('hd-balance')).toHaveTextContent('485000');
+      expect(screen.getByTestId('hd-count')).toHaveTextContent('1');
+    });
+
+    // Older refresh (rev=3 < published rev=4) is never applied (optimistic local removal leaves 500000, not 300000, and limit stays 24250)
+    staleDeleteStage = true;
+    await act(async () => {
+      await ledgerRefB.deleteTransaction('tx-kept');
+    });
+    expect(screen.getByTestId('hd-balance')).toHaveTextContent('500000');
+    expect(screen.getByTestId('hd-limit')).toHaveTextContent('24250');
+    await hdRender.unmount();
   });
 });

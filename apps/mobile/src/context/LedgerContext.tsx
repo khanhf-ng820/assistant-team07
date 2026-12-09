@@ -215,6 +215,7 @@ export function LedgerProvider({
   const appliedLedgerRevisionRef = useRef<number | null>(null);
   const sessionEpochRef = useRef(0);
   const hydrationPublishSeqRef = useRef(0);
+  const profileWriteGenRef = useRef(0);
   const deleteRefreshTokenRef = useRef(0);
   const isMountedRef = useRef(true);
   const deleteRefreshTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
@@ -315,6 +316,7 @@ export function LedgerProvider({
       if (cancelled || typeof auth.apiClient.getActiveGoal !== 'function') {
         return;
       }
+      const startProfileWriteGen = profileWriteGenRef.current;
       let goalAbsentRevision: number | undefined;
       let goalTransientFailure = false;
       try {
@@ -331,7 +333,7 @@ export function LedgerProvider({
             }),
           auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: false }),
         ]);
-        if (cancelled) {
+        if (cancelled || profileWriteGenRef.current !== startProfileWriteGen) {
           return;
         }
         if (goalTransientFailure) {
@@ -758,6 +760,7 @@ export function LedgerProvider({
             // Fall back to deterministic preview if immediate post-write summary read fails
           }
 
+          profileWriteGenRef.current += 1;
           setOnboardingProfile(profile);
           ledgerMutationSeqRef.current += 1;
           reconcileBalance(authoritativeBalance);
@@ -793,6 +796,7 @@ export function LedgerProvider({
       }
 
       // Local demo mode fallback when no API backend is configured
+      profileWriteGenRef.current += 1;
       setOnboardingProfile(profile);
       reconcileBalance(profile.monthlyAllowanceVnd);
       setDailyBudgetLimit(Math.max(0, preview.dailyAllowanceVnd));
@@ -977,7 +981,6 @@ export function LedgerProvider({
         typeof auth.apiClient.getBudgetSummary === 'function'
       ) {
         const startSessionEpoch = sessionEpochRef.current;
-        const startHydrationPublishSeq = hydrationPublishSeqRef.current;
         const token = ++deleteRefreshTokenRef.current;
         const canFetchHistory = typeof auth.apiClient.listTransactions === 'function';
         const MAX_DELETE_REFRESH_RETRIES = 4;
@@ -985,8 +988,7 @@ export function LedgerProvider({
         const isRefreshActive = (): boolean =>
           isMountedRef.current &&
           sessionEpochRef.current === startSessionEpoch &&
-          deleteRefreshTokenRef.current === token &&
-          hydrationPublishSeqRef.current === startHydrationPublishSeq;
+          deleteRefreshTokenRef.current === token;
 
         const scheduleDeleteRetry = (nextAttempt: number) => {
           if (!isRefreshActive()) {
@@ -1004,6 +1006,7 @@ export function LedgerProvider({
             return;
           }
           const activeSeq = ledgerMutationSeqRef.current;
+          const activeHydrationSeq = hydrationPublishSeqRef.current;
           try {
             const [summaryResult, txListResult] = await Promise.all([
               auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: false }),
@@ -1016,12 +1019,6 @@ export function LedgerProvider({
             if (!isRefreshActive()) {
               return;
             }
-            if (ledgerMutationSeqRef.current !== activeSeq) {
-              if (attempt < MAX_DELETE_REFRESH_RETRIES) {
-                scheduleDeleteRetry(attempt + 1);
-              }
-              return;
-            }
             const summaryRev = summaryResult.ledgerRevision;
             const txRev = txListResult?.ledgerRevision;
             const effectiveRev = summaryRev ?? txRev;
@@ -1030,6 +1027,15 @@ export function LedgerProvider({
               appliedLedgerRevisionRef.current !== null &&
               effectiveRev < appliedLedgerRevisionRef.current
             ) {
+              return;
+            }
+            if (
+              ledgerMutationSeqRef.current !== activeSeq ||
+              hydrationPublishSeqRef.current !== activeHydrationSeq
+            ) {
+              if (attempt < MAX_DELETE_REFRESH_RETRIES) {
+                scheduleDeleteRetry(attempt + 1);
+              }
               return;
             }
 

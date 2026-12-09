@@ -25,6 +25,7 @@ export interface VoiceDraftReviewSheetProps {
   deletedIndices?: number[];
   pendingIndices?: number[];
   pendingItems?: Record<number, VoiceCaptureDraftItem>;
+  savedItems?: Record<number, VoiceCaptureDraftItem>;
   initialExcludedIndices?: number[];
   initialEditedItems?: Record<number, VoiceCaptureDraftItem>;
   pendingLargeItem?: { origIdx: number; amount: number } | null;
@@ -122,6 +123,7 @@ export function VoiceDraftReviewSheet({
   deletedIndices = [],
   pendingIndices = [],
   pendingItems = EMPTY_PENDING_ITEMS,
+  savedItems = EMPTY_PENDING_ITEMS,
   initialExcludedIndices = [],
   initialEditedItems = {},
   pendingLargeItem = null,
@@ -192,8 +194,8 @@ export function VoiceDraftReviewSheet({
   const isMultiItem = draftItems.length > 1;
 
   const resolvedItems = useMemo(
-    () => draftItems.map((item, idx) => pendingItems[idx] ?? editedItems[idx] ?? item),
-    [draftItems, editedItems, pendingItems]
+    () => draftItems.map((item, idx) => pendingItems[idx] ?? savedItems[idx] ?? editedItems[idx] ?? item),
+    [draftItems, editedItems, pendingItems, savedItems]
   );
 
   const selectedValidPairs = useMemo(
