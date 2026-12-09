@@ -119,16 +119,23 @@ function enqueuePersist(): void {
   });
 }
 
-export async function loadTxTimeOverrides(): Promise<Record<string, string>> {
+export async function loadTxTimeOverridesWithStatus(): Promise<{
+  ok: boolean;
+  overrides: Record<string, string>;
+}> {
   const expectedEpoch = storeEpoch;
+  let readOk = false;
   const loadTask = writeChain.then(
     async () => {
       if (expectedEpoch !== storeEpoch) {
         return;
       }
       const ready = storageHydrated || (await hydrateFromStorageLocked(expectedEpoch));
-      if (ready && expectedEpoch === storeEpoch && pendingUpdates.size > 0) {
-        await persistMergedLocked(expectedEpoch);
+      if (ready && expectedEpoch === storeEpoch) {
+        readOk = true;
+        if (pendingUpdates.size > 0) {
+          await persistMergedLocked(expectedEpoch);
+        }
       }
     },
     async () => {
@@ -136,14 +143,22 @@ export async function loadTxTimeOverrides(): Promise<Record<string, string>> {
         return;
       }
       const ready = storageHydrated || (await hydrateFromStorageLocked(expectedEpoch));
-      if (ready && expectedEpoch === storeEpoch && pendingUpdates.size > 0) {
-        await persistMergedLocked(expectedEpoch);
+      if (ready && expectedEpoch === storeEpoch) {
+        readOk = true;
+        if (pendingUpdates.size > 0) {
+          await persistMergedLocked(expectedEpoch);
+        }
       }
     }
   );
   writeChain = loadTask;
   await loadTask;
-  return { ...memoryCache };
+  return { ok: readOk, overrides: { ...memoryCache } };
+}
+
+export async function loadTxTimeOverrides(): Promise<Record<string, string>> {
+  const result = await loadTxTimeOverridesWithStatus();
+  return result.overrides;
 }
 
 export function getCachedTxTimeOverride(txId: string): string | undefined {

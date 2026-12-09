@@ -1,5 +1,5 @@
 import React from 'react';
-import { Linking, Pressable, Text } from 'react-native';
+import { AppState, type AppStateStatus, Linking, Pressable, Text } from 'react-native';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { selectCaptureChooserOption } from './helpers/captureChooser';
 import type { TransactionCreate } from '../src/api/contracts';
@@ -2029,6 +2029,17 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
         />
       );
       await fireEvent.press(screen.getByTestId('voice-draft-item-edit-0'));
+      // Typing an invalid calendar date must NOT show the confirmed date chip label
+      await fireEvent.changeText(
+        screen.getByTestId('voice-draft-item-date-input-0'),
+        '2026-02-30'
+      );
+      expect(screen.getByTestId('voice-draft-item-confirm-date-0')).not.toHaveTextContent(
+        '✓ Đã xác nhận ngày'
+      );
+      await fireEvent.press(screen.getByTestId('voice-draft-item-confirm-date-0'));
+      expect(screen.getByTestId('voice-draft-item-date-error-0')).toBeTruthy();
+
       await fireEvent.changeText(screen.getByTestId('voice-draft-item-date-input-0'), '');
       await fireEvent.press(screen.getByTestId('voice-draft-item-save-0'));
       await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
@@ -2121,9 +2132,13 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
       });
       await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));
       await waitFor(() => expect(screen.getByTestId('voice-draft-item-pending-0')).toBeTruthy());
+
+      // Intervening toggle of item 1 MUST NOT overwrite pending item 0's frozen request date (2026-12-06)
+      todaySpy.mockReturnValue('2026-12-07');
+      await fireEvent.press(screen.getByTestId('voice-draft-item-toggle-1'));
+      expect(within(screen.getByTestId('voice-draft-item-0')).getByText(/6 tháng 12, 2026/)).toBeTruthy();
       await day1Render.unmount();
 
-      todaySpy.mockReturnValue('2026-12-07');
       const day2Render = await render(
         <AuthProvider runtime={midnightRuntime}>
           <LedgerProvider initialTransactions={[]}>
@@ -2135,10 +2150,190 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
       );
       await waitFor(() => {
         expect(screen.getByTestId('voice-draft-item-pending-0')).toBeTruthy();
+        expect(screen.getByTestId('voice-draft-item-toggle-1')).toHaveTextContent('Giữ lại');
         expect(within(screen.getByTestId('voice-draft-item-0')).getByText(/6 tháng 12, 2026/)).toBeTruthy();
       });
       await day2Render.unmount();
     } finally {
+      todaySpy.mockRestore();
+      clearPendingVoiceBatch();
+    }
+  });
+
+  it('refreshes open undated draft fallback across midnight and treats single-item 410 IDEMPOTENCY_KEY_DELETED as terminal', async () => {
+    clearPendingVoiceBatch();
+    const todaySpy = jest.spyOn(goalModule, 'todayInVietnam').mockReturnValue('2026-12-06');
+    let appStateListener: ((state: AppStateStatus) => void) | undefined;
+    const appStateSpy = jest
+      .spyOn(AppState, 'addEventListener')
+      .mockImplementation((_type, listener) => {
+        appStateListener = listener as (state: AppStateStatus) => void;
+        return { remove: jest.fn() };
+      });
+
+    try {
+      // 1. Live midnight rollover for undated draft remaining open without prop changes
+      const onSingleConfirm = jest.fn();
+      const liveSheet = await render(
+        <VoiceDraftReviewSheet
+          draft={{
+            amount: 25000,
+            currency: 'VND',
+            category: 'food',
+            merchant: null,
+            description: 'Bánh cuốn',
+            recognized_text: 'bánh cuốn 25k',
+            occurred_on: null,
+            timestamp: null,
+            uncertain_fields: [],
+            has_low_confidence: false,
+          }}
+          onConfirm={onSingleConfirm}
+          onCancel={jest.fn()}
+        />
+      );
+      expect(screen.getByTestId('voice-draft-date')).toHaveTextContent(/6 tháng 12, 2026/);
+
+      todaySpy.mockReturnValue('2026-12-07');
+      await act(async () => {
+        appStateListener?.('active');
+      });
+      expect(screen.getByTestId('voice-draft-date')).toHaveTextContent(/7 tháng 12, 2026/);
+
+      await fireEvent.press(screen.getByTestId('voice-draft-confirm-button'));
+      expect(onSingleConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({ occurred_on: '2026-12-07' })
+      );
+      await liveSheet.unmount();
+
+      // 2. Single-item 410 IDEMPOTENCY_KEY_DELETED disables confirmation while transient errors keep same key retryable
+      let singleAttempt = 0;
+      const singlePayloads: TransactionCreate[] = [];
+      const singleCreate = jest.fn(async (payload: TransactionCreate) => {
+        singleAttempt += 1;
+        singlePayloads.push({ ...payload });
+        if (singleAttempt === 1) {
+          throw new ApiError({
+            code: 'TIMEOUT',
+            status: 504,
+            retryable: true,
+            message: 'Timeout',
+            userMessage: 'Hết thời gian chờ.',
+          });
+        }
+        throw new ApiError({
+          code: 'IDEMPOTENCY_KEY_DELETED',
+          status: 410,
+          retryable: false,
+          message: 'Deleted',
+          userMessage: 'Giao dịch này đã bị xóa trước đó nên không được tạo lại.',
+        });
+      });
+
+      const singleSnap = {
+        status: 'authenticated' as const,
+        isApiConfigured: true,
+        authMode: { kind: 'authenticated' as const },
+        student: {
+          id: 'student-single',
+          email: 's@hcmus.edu.vn',
+          role: 'authenticated',
+          authMode: 'authenticated' as const,
+        },
+        error: null,
+        canRetryRestore: false,
+        apiBaseUrl: 'http://localhost:8000',
+      };
+      const singleRuntime: CarentaRuntime = {
+        getSnapshot: () => singleSnap,
+        subscribe: () => () => {},
+        restore: async () => {},
+        signIn: async () => {},
+        signOut: async () => {},
+        apiClient: {
+          getBudgetSummary: jest.fn(async () => ({
+            data: {
+              cash: 0,
+              total_income: 0,
+              total_expense: 0,
+              unpaid_commitments: 0,
+              savings_allocated: 0,
+              savings_reserved: 0,
+              protected: 0,
+              safe_to_spend: 0,
+              funding_shortfall: 0,
+              days_remaining: 20,
+              daily_budget: 0,
+              spent_today: 0,
+              remaining_today: 0,
+              is_overspent_today: false,
+              overspent_amount_today: 0,
+              subsequent_daily_budget: 0,
+              is_period_exhausted: false,
+              engine: 'deterministic_zero_llm_math',
+            },
+            fromCache: false as const,
+          })),
+          getActiveGoal: jest.fn(async () => {
+            throw new Error('none');
+          }),
+          listTransactions: jest.fn(async () => ({
+            data: { items: [], total: 0, total_income: 0, total_expense: 0 },
+            fromCache: false as const,
+          })),
+          createTransaction: singleCreate,
+        } as unknown as CarentaApiClient,
+      };
+
+      const adapter = createMockVoiceAdapter();
+      const singleRender = await render(
+        <AuthProvider runtime={singleRuntime}>
+          <LedgerProvider initialTransactions={[]}>
+            <VoiceCaptureProvider>
+              <VoiceCaptureModal
+                visible
+                onClose={jest.fn()}
+                adapter={adapter}
+                parseVoiceCapture={async () => ({
+                  amount: 32000,
+                  currency: 'VND',
+                  category: 'food',
+                  merchant: null,
+                  description: 'Cơm tấm',
+                  recognized_text: 'cơm tấm 32k',
+                  occurred_on: '2026-12-06',
+                  timestamp: null,
+                  uncertain_fields: [],
+                  has_low_confidence: false,
+                })}
+              />
+            </VoiceCaptureProvider>
+          </LedgerProvider>
+        </AuthProvider>
+      );
+      await waitFor(() => expect(screen.getByTestId('voice-recording-bar')).toBeTruthy());
+      await fireEvent.press(screen.getByTestId('voice-stop-button'));
+      await waitFor(() => expect(screen.getByTestId('voice-draft-confirm-button')).toBeTruthy(), {
+        timeout: 3000,
+      });
+
+      // Transient timeout keeps button enabled and preserves idempotency_key
+      await fireEvent.press(screen.getByTestId('voice-draft-confirm-button'));
+      await waitFor(() => expect(screen.getByText('Hết thời gian chờ.')).toBeTruthy());
+      expect(screen.getByTestId('voice-draft-confirm-button')).not.toBeDisabled();
+
+      // Replay hits 410 IDEMPOTENCY_KEY_DELETED -> same key sent, error visible, confirm disabled
+      await fireEvent.press(screen.getByTestId('voice-draft-confirm-button'));
+      await waitFor(() =>
+        expect(
+          screen.getByText('Giao dịch này đã bị xóa trước đó nên không được tạo lại.')
+        ).toBeTruthy()
+      );
+      expect(singlePayloads[1].idempotency_key).toBe(singlePayloads[0].idempotency_key);
+      expect(screen.getByTestId('voice-draft-confirm-button')).toBeDisabled();
+      await singleRender.unmount();
+    } finally {
+      appStateSpy.mockRestore();
       todaySpy.mockRestore();
       clearPendingVoiceBatch();
     }

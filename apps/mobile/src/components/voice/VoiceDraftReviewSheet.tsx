@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AppState, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { VoiceCaptureDraftItem, VoiceDraftLike } from '../../api/contracts';
 import type { ManualEntryPrefill } from '../../context/LedgerContext';
 import { formatVnd } from '../../format';
@@ -17,11 +17,14 @@ export interface VoiceDraftReviewSheetProps {
   draft: VoiceDraftLike;
   saving?: boolean;
   saveError?: string | null;
+  confirmDisabled?: boolean;
   fallbackDate?: string;
+  resolveFallbackDate?: () => string;
   needsLargeConfirmation?: boolean;
   savedIndices?: number[];
   deletedIndices?: number[];
   pendingIndices?: number[];
+  pendingItems?: Record<number, VoiceCaptureDraftItem>;
   initialExcludedIndices?: number[];
   initialEditedItems?: Record<number, VoiceCaptureDraftItem>;
   pendingLargeItem?: { origIdx: number; amount: number } | null;
@@ -33,6 +36,14 @@ export interface VoiceDraftReviewSheetProps {
   }) => void;
   onEditManual?: (prefill: ManualEntryPrefill) => void;
   onCancel: () => void;
+}
+
+const EMPTY_PENDING_ITEMS: Record<number, VoiceCaptureDraftItem> = {};
+
+function msUntilVietnamMidnight(): number {
+  const vnNowMs = Date.now() + 7 * 3600 * 1000;
+  const remaining = 86_400_000 - (vnNowMs % 86_400_000);
+  return Math.max(1000, remaining + 50);
 }
 
 const MAX_INLINE_AMOUNT_VND = 1_000_000_000_000;
@@ -103,11 +114,14 @@ export function VoiceDraftReviewSheet({
   draft,
   saving = false,
   saveError,
+  confirmDisabled = false,
   fallbackDate,
+  resolveFallbackDate,
   needsLargeConfirmation = false,
   savedIndices = [],
   deletedIndices = [],
   pendingIndices = [],
+  pendingItems = EMPTY_PENDING_ITEMS,
   initialExcludedIndices = [],
   initialEditedItems = {},
   pendingLargeItem = null,
@@ -117,7 +131,50 @@ export function VoiceDraftReviewSheet({
   onEditManual,
   onCancel,
 }: VoiceDraftReviewSheetProps) {
-  const effectiveFallbackDate = fallbackDate ?? todayInVietnam();
+  const isLiveFallback = fallbackDate === undefined || resolveFallbackDate !== undefined;
+  const resolveEffectiveDate = useCallback(
+    () => (resolveFallbackDate ? resolveFallbackDate() : (fallbackDate ?? todayInVietnam())),
+    [fallbackDate, resolveFallbackDate]
+  );
+  const [liveFallbackDate, setLiveFallbackDate] = useState<string>(() => resolveEffectiveDate());
+  const effectiveFallbackDate = isLiveFallback
+    ? liveFallbackDate
+    : (fallbackDate ?? liveFallbackDate);
+
+  useEffect(() => {
+    if (!isLiveFallback) {
+      return;
+    }
+    let mounted = true;
+    let midnightTimer: ReturnType<typeof setTimeout> | null = null;
+    const syncDate = () => {
+      if (!mounted) return;
+      const nextDate = resolveEffectiveDate();
+      setLiveFallbackDate((prev) => (prev === nextDate ? prev : nextDate));
+    };
+    const scheduleNextMidnight = () => {
+      midnightTimer = setTimeout(() => {
+        syncDate();
+        if (mounted) {
+          scheduleNextMidnight();
+        }
+      }, msUntilVietnamMidnight());
+    };
+    scheduleNextMidnight();
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        syncDate();
+      }
+    });
+    return () => {
+      mounted = false;
+      if (midnightTimer !== null) {
+        clearTimeout(midnightTimer);
+      }
+      subscription?.remove?.();
+    };
+  }, [isLiveFallback, resolveEffectiveDate]);
+
   const [excludedIndices, setExcludedIndices] = useState<number[]>(() => initialExcludedIndices);
   const [editedItems, setEditedItems] = useState<Record<number, VoiceCaptureDraftItem>>(
     () => initialEditedItems
@@ -135,8 +192,8 @@ export function VoiceDraftReviewSheet({
   const isMultiItem = draftItems.length > 1;
 
   const resolvedItems = useMemo(
-    () => draftItems.map((item, idx) => editedItems[idx] ?? item),
-    [draftItems, editedItems]
+    () => draftItems.map((item, idx) => pendingItems[idx] ?? editedItems[idx] ?? item),
+    [draftItems, editedItems, pendingItems]
   );
 
   const selectedValidPairs = useMemo(
@@ -416,27 +473,39 @@ export function VoiceDraftReviewSheet({
                       style={styles.inlineInput}
                       testID={`voice-draft-item-date-input-${idx}`}
                     />
-                    {item.uncertain_fields.includes('occurred_on') && editDateText.trim() ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        disabled={saving}
-                        onPress={() => setEditDateTouched(true)}
-                        style={[
-                          styles.inlineCatChip,
-                          editDateTouched && styles.inlineCatChipActive,
-                        ]}
-                        testID={`voice-draft-item-confirm-date-${idx}`}
-                      >
-                        <Text
+                    {item.uncertain_fields.includes('occurred_on') && editDateText.trim() ? (() => {
+                      const isConfirmedValidDate =
+                        editDateTouched && isValidIsoCalendarDate(editDateText.trim());
+                      return (
+                        <Pressable
+                          accessibilityRole="button"
+                          disabled={saving}
+                          onPress={() => {
+                            if (!isValidIsoCalendarDate(editDateText.trim())) {
+                              setEditDateError('Ngày chi phải theo định dạng YYYY-MM-DD hợp lệ.');
+                              return;
+                            }
+                            setEditDateTouched(true);
+                          }}
                           style={[
-                            styles.inlineCatText,
-                            editDateTouched && styles.inlineCatTextActive,
+                            styles.inlineCatChip,
+                            isConfirmedValidDate && styles.inlineCatChipActive,
                           ]}
+                          testID={`voice-draft-item-confirm-date-${idx}`}
                         >
-                          {editDateTouched ? '✓ Đã xác nhận ngày' : `Xác nhận ngày ${editDateText.trim()}`}
-                        </Text>
-                      </Pressable>
-                    ) : null}
+                          <Text
+                            style={[
+                              styles.inlineCatText,
+                              isConfirmedValidDate && styles.inlineCatTextActive,
+                            ]}
+                          >
+                            {isConfirmedValidDate
+                              ? '✓ Đã xác nhận ngày'
+                              : `Xác nhận ngày ${editDateText.trim()}`}
+                          </Text>
+                        </Pressable>
+                      );
+                    })() : null}
                     {editDateError ? (
                       <Text
                         accessibilityRole="alert"
@@ -554,9 +623,13 @@ export function VoiceDraftReviewSheet({
             disabled={unsavedSelectedItems.length === 0 || saving || editingIndex !== null}
             loading={saving}
             onPress={() => {
+              const currentFallback = isLiveFallback ? resolveEffectiveDate() : effectiveFallbackDate;
+              if (isLiveFallback && currentFallback !== liveFallbackDate) {
+                setLiveFallbackDate(currentFallback);
+              }
               const resolvedPayloadItems = unsavedSelectedPairs.map((pair) => ({
                 ...pair.item,
-                occurred_on: pair.item.occurred_on ?? effectiveFallbackDate,
+                occurred_on: pair.item.occurred_on ?? currentFallback,
               }));
               if (onConfirmMultiple) {
                 onConfirmMultiple(
@@ -670,14 +743,18 @@ export function VoiceDraftReviewSheet({
           testID="voice-draft-confirm-button"
           title={needsLargeConfirmation ? 'Xác nhận khoản chi lớn' : 'Xác nhận'}
           variant="primary"
-          disabled={!canConfirm || saving}
+          disabled={!canConfirm || saving || confirmDisabled}
           loading={saving}
-          onPress={() =>
+          onPress={() => {
+            const currentFallback = isLiveFallback ? resolveEffectiveDate() : effectiveFallbackDate;
+            if (isLiveFallback && currentFallback !== liveFallbackDate) {
+              setLiveFallbackDate(currentFallback);
+            }
             onConfirm({
               ...draft,
-              occurred_on: draft.occurred_on ?? effectiveFallbackDate,
-            })
-          }
+              occurred_on: draft.occurred_on ?? currentFallback,
+            });
+          }}
         />
         {onEditManual ? (
           <Button
@@ -685,14 +762,17 @@ export function VoiceDraftReviewSheet({
             title="Sửa thủ công"
             variant="outline"
             disabled={saving}
-            onPress={() => onEditManual({
-              amount: draft.amount !== null && Number.isSafeInteger(draft.amount) && draft.amount > 0
-                ? String(draft.amount)
-                : '',
-              categoryId: draft.category ?? 'other',
-              note: draft.description ?? '',
-              date: draft.occurred_on ?? effectiveFallbackDate,
-            })}
+            onPress={() => {
+              const currentFallback = isLiveFallback ? resolveEffectiveDate() : effectiveFallbackDate;
+              onEditManual({
+                amount: draft.amount !== null && Number.isSafeInteger(draft.amount) && draft.amount > 0
+                  ? String(draft.amount)
+                  : '',
+                categoryId: draft.category ?? 'other',
+                note: draft.description ?? '',
+                date: draft.occurred_on ?? currentFallback,
+              });
+            }}
           />
         ) : null}
         <Button

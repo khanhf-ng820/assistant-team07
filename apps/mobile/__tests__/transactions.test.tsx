@@ -1231,7 +1231,6 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
     };
 
     let listAttempt = 0;
-    let goalAttempt = 0;
     const listTransactionsZero = jest.fn(async () => {
       listAttempt += 1;
       if (listAttempt === 1) {
@@ -1243,34 +1242,15 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
         ledgerRevision: 3,
       };
     });
-    const getActiveGoalAbsent = jest.fn(async () => {
-      goalAttempt += 1;
-      if (goalAttempt === 1) {
-        throw new ApiError({
-          code: 'NOT_FOUND',
-          message: 'No active goal found',
-          status: 404,
-          ledgerRevision: 2,
-          retryable: false,
-        });
-      }
-      return {
-        data: {
-          id: 'goal-sync',
-          title: 'Laptop',
-          target_amount: 10000000,
-          deadline: '2026-12-30',
-          allocated_amount: 50000,
-          remaining_target: 9950000,
-          saving_days: 20,
-          suggested_daily_saving: 497500,
-          status: 'on_track' as const,
-          is_completed: false,
-          created_at: '2026-12-01T00:00:00Z',
-        },
-        fromCache: false as const,
+    // Goal returns matching 404 revision (3) so retry is driven strictly by listTransactionsZero failing on zero totals
+    const getActiveGoalMatching404 = jest.fn(async () => {
+      throw new ApiError({
+        code: 'NOT_FOUND',
+        message: 'No active goal found',
+        status: 404,
         ledgerRevision: 3,
-      };
+        retryable: false,
+      });
     });
 
     const zeroSnapshot = {
@@ -1294,7 +1274,7 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
           fromCache: false as const,
           ledgerRevision: 3,
         })),
-        getActiveGoal: getActiveGoalAbsent,
+        getActiveGoal: getActiveGoalMatching404,
         listTransactions: listTransactionsZero,
       } as unknown as CarentaApiClient,
     };
@@ -1325,6 +1305,77 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
       expect(screen.queryByText('Đã xóa nơi khác')).toBeNull();
     });
     await zeroRender.unmount();
+
+    // Separate case: successful listTransactions at rev 3, while absent-goal 404 returns stale rev 2 -> must still retry
+    let goalMismatchAttempt = 0;
+    const listTransactionsHealthy = jest.fn(async () => ({
+      data: { items: [], total: 0, total_income: 0, total_expense: 0 },
+      fromCache: false as const,
+      ledgerRevision: 3,
+    }));
+    const getActiveGoalMismatched404 = jest.fn(async () => {
+      goalMismatchAttempt += 1;
+      if (goalMismatchAttempt === 1) {
+        throw new ApiError({
+          code: 'NOT_FOUND',
+          message: 'No active goal found',
+          status: 404,
+          ledgerRevision: 2,
+          retryable: false,
+        });
+      }
+      return {
+        data: {
+          id: 'goal-sync',
+          title: 'Laptop',
+          target_amount: 10000000,
+          deadline: '2026-12-30',
+          allocated_amount: 50000,
+          remaining_target: 9950000,
+          saving_days: 20,
+          suggested_daily_saving: 497500,
+          status: 'on_track' as const,
+          is_completed: false,
+          created_at: '2026-12-01T00:00:00Z',
+        },
+        fromCache: false as const,
+        ledgerRevision: 3,
+      };
+    });
+    const goalMismatchSnapshot = { ...zeroSnapshot };
+    const goalMismatchRuntime: CarentaRuntime = {
+      getSnapshot: () => goalMismatchSnapshot,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient: {
+        getBudgetSummary: jest.fn(async () => ({
+          data: zeroSummary,
+          fromCache: false as const,
+          ledgerRevision: 3,
+        })),
+        getActiveGoal: getActiveGoalMismatched404,
+        listTransactions: listTransactionsHealthy,
+      } as unknown as CarentaApiClient,
+    };
+    function GoalSyncProbe() {
+      const { onboardingProfile } = useLedger();
+      return <Text testID="goal-sync-title">{onboardingProfile?.goal.title ?? 'none'}</Text>;
+    }
+    const goalMismatchRender = await render(
+      <AuthProvider runtime={goalMismatchRuntime}>
+        <LedgerProvider>
+          <GoalSyncProbe />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+    await waitFor(() => {
+      expect(getActiveGoalMismatched404).toHaveBeenCalledTimes(2);
+      expect(listTransactionsHealthy).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('goal-sync-title')).toHaveTextContent('Laptop');
+    });
+    await goalMismatchRender.unmount();
 
     // Verify failed post-delete listTransactions does not rebase cash before delayed habit confirmation,
     // and bounded retry later applies coherent cash + history without double-subtracting
@@ -1573,5 +1624,263 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
     // Older rev-4 delete refresh MUST NOT overwrite the rev-5 hydrated snapshot
     expect(screen.getByTestId('rev-guard-limit')).toHaveTextContent('45000');
     expect(screen.getByTestId('rev-guard-balance')).toHaveTextContent('920000');
+  });
+
+  it('publishes summary and history immediately when GET /goal returns 503, restarts delete refresh after same-session local save, and patches already-rendered row times after SecureStore recovers', async () => {
+    clearTxTimeOverridesForTest();
+    const rowWithSavedTime: TransactionResponse = {
+      id: 'tx-late-time',
+      amount: 35000,
+      kind: 'expense',
+      category: 'food',
+      date: '2026-12-06',
+      note: 'Bún riêu',
+      idempotency_key: 'late-time-1',
+      created_at: '2026-12-06T05:00:00Z', // UTC+7 => 12:00 fallback
+    };
+    const manualSaveTx: TransactionResponse = {
+      id: 'tx-manual-concurrent',
+      amount: 20000,
+      kind: 'expense',
+      category: 'food',
+      date: '2026-12-06',
+      note: 'Trà chanh',
+      idempotency_key: 'manual-concurrent-1',
+      created_at: '2026-12-06T06:00:00Z',
+    };
+    const otherDeviceIncome: TransactionResponse = {
+      id: 'tx-other-device-inc',
+      amount: 100000,
+      kind: 'income',
+      category: 'other',
+      date: '2026-12-06',
+      note: 'Hoàn tiền',
+      idempotency_key: 'other-inc-1',
+      created_at: '2026-12-06T06:10:00Z',
+    };
+
+    const backing = new Map<string, string>([
+      ['carenta.ledger.txTimeOverrides.v1', JSON.stringify({ 'tx-late-time': '08:15' })],
+    ]);
+    let failSecureRead = true;
+    const getSpy = jest.spyOn(SecureStore, 'getItemAsync').mockImplementation(async (key: string) => {
+      if (failSecureRead) {
+        throw new Error('secure storage busy');
+      }
+      return backing.get(key) ?? null;
+    });
+
+    const baseSummary: BudgetSummaryResponse = {
+      cash: 465000,
+      total_income: 0,
+      total_expense: 35000,
+      unpaid_commitments: 0,
+      savings_allocated: 0,
+      savings_reserved: 0,
+      protected: 0,
+      safe_to_spend: 465000,
+      funding_shortfall: 0,
+      days_remaining: 20,
+      daily_budget: 23250,
+      spent_today: 35000,
+      remaining_today: 0,
+      is_overspent_today: false,
+      overspent_amount_today: 0,
+      subsequent_daily_budget: 23250,
+      is_period_exhausted: false,
+      engine: 'deterministic_zero_llm_math',
+    };
+
+    let goalCalls = 0;
+    let resolveDelayedGoal!: (val: {
+      data: {
+        id: string;
+        title: string;
+        target_amount: number;
+        deadline: string;
+        allocated_amount: number;
+        remaining_target: number;
+        saving_days: number;
+        suggested_daily_saving: number;
+        status: 'on_track';
+        is_completed: boolean;
+        created_at: string;
+      };
+      fromCache: false;
+      ledgerRevision: number;
+    }) => void;
+    const getActiveGoal = jest.fn(async () => {
+      goalCalls += 1;
+      if (goalCalls === 1) {
+        throw new ApiError({
+          code: 'SERVER_ERROR',
+          message: 'Goal service 503',
+          status: 503,
+          retryable: true,
+        });
+      }
+      return new Promise<{
+        data: {
+          id: string;
+          title: string;
+          target_amount: number;
+          deadline: string;
+          allocated_amount: number;
+          remaining_target: number;
+          saving_days: number;
+          suggested_daily_saving: number;
+          status: 'on_track';
+          is_completed: boolean;
+          created_at: string;
+        };
+        fromCache: false;
+        ledgerRevision: number;
+      }>((resolve) => {
+        resolveDelayedGoal = resolve;
+      });
+    });
+
+    let phase: 'initial' | 'delete_list_fail' | 'recovered' = 'initial';
+    let deleteListAttempts = 0;
+    const getBudgetSummary = jest.fn(async () => {
+      if (phase === 'initial') {
+        return { data: baseSummary, fromCache: false as const, ledgerRevision: 1 };
+      }
+      return {
+        data: { ...baseSummary, cash: 580000, total_income: 100000, total_expense: 20000 },
+        fromCache: false as const,
+        ledgerRevision: 3,
+      };
+    });
+    const listTransactions = jest.fn(async () => {
+      if (phase === 'initial') {
+        return {
+          data: {
+            items: [rowWithSavedTime],
+            total: 1,
+            total_income: 0,
+            total_expense: 35000,
+          },
+          fromCache: false as const,
+          ledgerRevision: 1,
+        };
+      }
+      deleteListAttempts += 1;
+      if (deleteListAttempts === 1) {
+        throw new Error('list outage during delete');
+      }
+      return {
+        data: {
+          items: [manualSaveTx, otherDeviceIncome],
+          total: 2,
+          total_income: 100000,
+          total_expense: 20000,
+        },
+        fromCache: false as const,
+        ledgerRevision: 3,
+      };
+    });
+
+    let ledgerRef4!: ReturnType<typeof useLedger>;
+    function CombinedProbe() {
+      const ctx = useLedger();
+      ledgerRef4 = ctx;
+      const target = ctx.historyTransactions.find((t) => t.id === 'tx-late-time');
+      return (
+        <>
+          <Text testID="c-balance">{String(ctx.availableBalance)}</Text>
+          <Text testID="c-count">{String(ctx.transactions.length)}</Text>
+          <Text testID="c-hist-count">{String(ctx.historyTransactions.length)}</Text>
+          <Text testID="c-goal">{ctx.onboardingProfile?.goal.title ?? 'pending'}</Text>
+          <Text testID="c-time">{target?.time ?? 'none'}</Text>
+        </>
+      );
+    }
+
+    const snap4 = {
+      status: 'local_dev' as const,
+      isApiConfigured: true,
+      authMode: { kind: 'local_dev' as const },
+      student: null,
+      error: null,
+      canRetryRestore: false,
+      apiBaseUrl: 'http://localhost:8000',
+    };
+    const runtime4: CarentaRuntime = {
+      getSnapshot: () => snap4,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient: {
+        getBudgetSummary,
+        getActiveGoal,
+        listTransactions,
+        deleteTransaction: jest.fn(async () => {
+          phase = 'delete_list_fail';
+        }),
+      } as unknown as CarentaApiClient,
+    };
+
+    try {
+      const rendered4 = await render(
+        <AuthProvider runtime={runtime4}>
+          <LedgerProvider>
+            <CombinedProbe />
+          </LedgerProvider>
+        </AuthProvider>
+      );
+
+      // Summary and history publish immediately even while GET /goal returned 503 and later retry is still pending
+      await waitFor(() => {
+        expect(screen.getByTestId('c-balance')).toHaveTextContent('465000');
+        expect(screen.getByTestId('c-count')).toHaveTextContent('1');
+        expect(screen.getByTestId('c-time')).toHaveTextContent('12:00');
+        expect(screen.getByTestId('c-goal')).toHaveTextContent('pending');
+      });
+
+      // Goal retry and SecureStore retry both succeed cleanly without rerunning full hydration
+      failSecureRead = false;
+      await waitFor(() => expect(resolveDelayedGoal).toBeDefined());
+      await act(async () => {
+        resolveDelayedGoal({
+          data: {
+            id: 'goal-delayed',
+            title: 'Xe đạp',
+            target_amount: 5000000,
+            deadline: '2026-12-30',
+            allocated_amount: 100000,
+            remaining_target: 4900000,
+            saving_days: 20,
+            suggested_daily_saving: 245000,
+            status: 'on_track',
+            is_completed: false,
+            created_at: '2026-12-01T00:00:00Z',
+          },
+          fromCache: false,
+          ledgerRevision: 1,
+        });
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('c-goal')).toHaveTextContent('Xe đạp');
+        expect(screen.getByTestId('c-time')).toHaveTextContent('08:15');
+      });
+
+      // Delete hits failed list, then user performs local save before retry fires ->
+      // restarted bounded read with new sequence pulls in otherDeviceIncome + manualSaveTx
+      await act(async () => {
+        await ledgerRef4.deleteTransaction('tx-late-time');
+        ledgerRef4.addConfirmedExpense(manualSaveTx);
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('c-hist-count')).toHaveTextContent('2');
+        expect(screen.getByTestId('c-balance')).toHaveTextContent('580000');
+      });
+      await rendered4.unmount();
+    } finally {
+      getSpy.mockRestore();
+      clearTxTimeOverridesForTest();
+    }
   });
 });

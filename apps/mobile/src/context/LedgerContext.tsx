@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import type { TransactionResponse } from '../api/contracts';
+import type { GoalResponse, TransactionResponse } from '../api/contracts';
 import { isApiError } from '../api/errors';
 import { useOptionalAuth } from '../auth/AuthContext';
 import {
@@ -24,7 +24,7 @@ import {
 } from '../onboarding/financialOnboarding';
 import {
   getCachedTxTimeOverride,
-  loadTxTimeOverrides,
+  loadTxTimeOverridesWithStatus,
   removeTxTimeOverride,
   setTxTimeOverride,
 } from '../ledger/txTimeStore';
@@ -213,6 +213,9 @@ export function LedgerProvider({
   const draftIdempotencyKeysRef = useRef<Map<string, string>>(new Map());
   const ledgerMutationSeqRef = useRef(0);
   const appliedLedgerRevisionRef = useRef<number | null>(null);
+  const sessionEpochRef = useRef(0);
+  const hydrationPublishSeqRef = useRef(0);
+  const deleteRefreshTokenRef = useRef(0);
   const isMountedRef = useRef(true);
   const deleteRefreshTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
@@ -239,6 +242,46 @@ export function LedgerProvider({
     }));
   }, []);
 
+  const applyGoalProfile = useCallback(
+    (activeGoal: GoalResponse, cash: number, unpaidCommitments: number) => {
+      // BudgetSummaryResponse exposes aggregate `unpaid_commitments` only until an
+      // itemized commitments endpoint exists; keep existing itemized entries when
+      // their sum still matches the server total so re-entering onboarding preserves them.
+      setOnboardingProfile((prev) => {
+        const prevCommitmentsTotal = (prev?.commitments ?? []).reduce(
+          (sum, item) => sum + item.amountVnd,
+          0
+        );
+        const commitments =
+          prev && prev.commitments.length > 0 && prevCommitmentsTotal === unpaidCommitments
+            ? prev.commitments
+            : unpaidCommitments > 0
+              ? [
+                  {
+                    id: 'server-commitments',
+                    title: 'Khoản cố định đã lưu',
+                    amountVnd: unpaidCommitments,
+                    dueDay: 1,
+                  },
+                ]
+              : [];
+
+        return {
+          monthlyAllowanceVnd: cash,
+          commitments,
+          goal: {
+            title: activeGoal.title,
+            targetVnd: activeGoal.target_amount,
+            deadline: activeGoal.deadline,
+            initialSavedVnd: activeGoal.allocated_amount,
+          },
+          completedAt: activeGoal.created_at,
+        };
+      });
+    },
+    []
+  );
+
   // Hydrate persisted budget & active goal from FastAPI on mount/session change (ADR-0001)
   useEffect(() => {
     if (!isApiSessionReady || !auth) {
@@ -246,22 +289,145 @@ export function LedgerProvider({
     }
 
     appliedLedgerRevisionRef.current = null;
+    sessionEpochRef.current += 1;
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let goalRetryTimer: ReturnType<typeof setTimeout> | null = null;
+    let txTimeRetryTimer: ReturnType<typeof setTimeout> | null = null;
     let scheduledRetries = 0;
+    let goalRetryScheduled = false;
+    let txTimeRetryScheduled = false;
     const initialSeq = ledgerMutationSeqRef.current;
+
+    const scheduleGoalRetry = (attempt: number) => {
+      if (cancelled || attempt >= 5 || goalRetryTimer !== null) {
+        return;
+      }
+      goalRetryTimer = setTimeout(() => {
+        goalRetryTimer = null;
+        if (!cancelled) {
+          void retryGoalOnly(attempt);
+        }
+      }, 250);
+    };
+
+    const retryGoalOnly = async (attempt: number): Promise<void> => {
+      if (cancelled || typeof auth.apiClient.getActiveGoal !== 'function') {
+        return;
+      }
+      let goalAbsentRevision: number | undefined;
+      let goalTransientFailure = false;
+      try {
+        const [goalResult, summaryResult] = await Promise.all([
+          auth.apiClient
+            .getActiveGoal(undefined, { allowOfflineFallback: false })
+            .catch((err) => {
+              if (isApiError(err) && (err.status === 404 || err.code === 'NOT_FOUND')) {
+                goalAbsentRevision = err.ledgerRevision;
+              } else if (isApiError(err) && err.retryable) {
+                goalTransientFailure = true;
+              }
+              return null;
+            }),
+          auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: false }),
+        ]);
+        if (cancelled) {
+          return;
+        }
+        if (goalTransientFailure) {
+          scheduleGoalRetry(attempt + 1);
+          return;
+        }
+        const summaryRev = summaryResult.ledgerRevision;
+        const goalRev = goalResult?.ledgerRevision ?? goalAbsentRevision;
+        if (summaryRev !== undefined && goalRev !== undefined && summaryRev !== goalRev) {
+          scheduleGoalRetry(attempt + 1);
+          return;
+        }
+        if (
+          goalRev !== undefined &&
+          appliedLedgerRevisionRef.current !== null &&
+          goalRev < appliedLedgerRevisionRef.current
+        ) {
+          scheduleGoalRetry(attempt + 1);
+          return;
+        }
+        if (goalResult) {
+          applyGoalProfile(
+            goalResult.data,
+            summaryResult.data.cash,
+            summaryResult.data.unpaid_commitments
+          );
+        }
+      } catch (err) {
+        if (!cancelled && (!isApiError(err) || err.retryable)) {
+          scheduleGoalRetry(attempt + 1);
+        }
+      }
+    };
+
+    const scheduleTxTimeRetry = (attempt: number) => {
+      if (cancelled || attempt >= 5 || txTimeRetryTimer !== null) {
+        return;
+      }
+      txTimeRetryTimer = setTimeout(() => {
+        txTimeRetryTimer = null;
+        if (!cancelled) {
+          void retryTxTimeLoad(attempt);
+        }
+      }, 250);
+    };
+
+    const retryTxTimeLoad = async (attempt: number): Promise<void> => {
+      if (cancelled) {
+        return;
+      }
+      try {
+        const nextLoad = await loadTxTimeOverridesWithStatus();
+        if (cancelled) {
+          return;
+        }
+        if (nextLoad.ok) {
+          setLedger((previous) => {
+            let changed = false;
+            const nextTransactions = previous.transactions.map((tx) => {
+              if (!Object.hasOwn(nextLoad.overrides, tx.id)) {
+                return tx;
+              }
+              const targetTime = nextLoad.overrides[tx.id];
+              if (tx.time === targetTime) {
+                return tx;
+              }
+              changed = true;
+              return { ...tx, time: targetTime };
+            });
+            return changed ? { ...previous, transactions: nextTransactions } : previous;
+          });
+        } else {
+          scheduleTxTimeRetry(attempt + 1);
+        }
+      } catch {
+        scheduleTxTimeRetry(attempt + 1);
+      }
+    };
 
     const hydrateFromApi = async (): Promise<void> => {
       let completed = false;
       let sawMismatchOrInterruption = false;
       let shouldScheduleRetry = false;
       try {
-        const persistedTimeOverrides = await loadTxTimeOverrides().catch(
-          (): Record<string, string> => ({})
-        );
+        const timeLoad = await loadTxTimeOverridesWithStatus().catch(() => ({
+          ok: false,
+          overrides: {} as Record<string, string>,
+        }));
         if (cancelled) {
           return;
         }
+        if (!timeLoad.ok && !txTimeRetryScheduled) {
+          txTimeRetryScheduled = true;
+          scheduleTxTimeRetry(0);
+        }
+        const persistedTimeOverrides = timeLoad.overrides;
         for (let attempt = 0; attempt < 3; attempt += 1) {
           const startSeq = ledgerMutationSeqRef.current;
           const allowOfflineFallback =
@@ -324,7 +490,7 @@ export function LedgerProvider({
             continue;
           }
 
-          if (txListFailed || goalReadFailed) {
+          if (txListFailed) {
             if (attempt < 2) {
               sawMismatchOrInterruption = true;
               continue;
@@ -347,6 +513,7 @@ export function LedgerProvider({
 
           if (mappedTransactions !== null) {
             ledgerMutationSeqRef.current += 1;
+            hydrationPublishSeqRef.current += 1;
             if (snapshotRev !== undefined) {
               appliedLedgerRevisionRef.current = snapshotRev;
             }
@@ -367,6 +534,11 @@ export function LedgerProvider({
             goalResult !== null ||
             (mappedTransactions !== null && mappedTransactions.length > 0);
 
+          if (goalReadFailed && !goalRetryScheduled) {
+            goalRetryScheduled = true;
+            scheduleGoalRetry(0);
+          }
+
           if (!hasServerState) {
             completed = true;
             return;
@@ -374,6 +546,7 @@ export function LedgerProvider({
 
           if (mappedTransactions === null) {
             ledgerMutationSeqRef.current += 1;
+            hydrationPublishSeqRef.current += 1;
             if (snapshotRev !== undefined) {
               appliedLedgerRevisionRef.current = snapshotRev;
             }
@@ -382,41 +555,11 @@ export function LedgerProvider({
           }
 
           if (goalResult) {
-            const activeGoal = goalResult.data;
-            // BudgetSummaryResponse exposes aggregate `unpaid_commitments` only until an
-            // itemized commitments endpoint exists; keep existing itemized entries when
-            // their sum still matches the server total so re-entering onboarding preserves them.
-            setOnboardingProfile((prev) => {
-              const prevCommitmentsTotal = (prev?.commitments ?? []).reduce(
-                (sum, item) => sum + item.amountVnd,
-                0
-              );
-              const commitments =
-                prev && prev.commitments.length > 0 && prevCommitmentsTotal === summary.unpaid_commitments
-                  ? prev.commitments
-                  : summary.unpaid_commitments > 0
-                    ? [
-                        {
-                          id: 'server-commitments',
-                          title: 'Khoản cố định đã lưu',
-                          amountVnd: summary.unpaid_commitments,
-                          dueDay: 1,
-                        },
-                      ]
-                    : [];
-
-              return {
-                monthlyAllowanceVnd: summary.cash,
-                commitments,
-                goal: {
-                  title: activeGoal.title,
-                  targetVnd: activeGoal.target_amount,
-                  deadline: activeGoal.deadline,
-                  initialSavedVnd: activeGoal.allocated_amount,
-                },
-                completedAt: activeGoal.created_at,
-              };
-            });
+            applyGoalProfile(
+              goalResult.data,
+              summary.cash,
+              summary.unpaid_commitments
+            );
           }
           completed = true;
           break;
@@ -453,6 +596,7 @@ export function LedgerProvider({
     const deleteTimers = deleteRefreshTimersRef.current;
     return () => {
       cancelled = true;
+      sessionEpochRef.current += 1;
       ledgerMutationSeqRef.current += 1;
       for (const timer of deleteTimers) {
         clearTimeout(timer);
@@ -462,8 +606,16 @@ export function LedgerProvider({
         clearTimeout(retryTimer);
         retryTimer = null;
       }
+      if (goalRetryTimer !== null) {
+        clearTimeout(goalRetryTimer);
+        goalRetryTimer = null;
+      }
+      if (txTimeRetryTimer !== null) {
+        clearTimeout(txTimeRetryTimer);
+        txTimeRetryTimer = null;
+      }
     };
-  }, [auth, isApiSessionReady, reconcileBalance]);
+  }, [applyGoalProfile, auth, isApiSessionReady, reconcileBalance]);
 
   const toggleBalanceVisibility = useCallback(() => {
     setIsBalanceVisible((prev) => !prev);
@@ -824,12 +976,20 @@ export function LedgerProvider({
         isApiSessionReady &&
         typeof auth.apiClient.getBudgetSummary === 'function'
       ) {
-        const refreshSeq = ledgerMutationSeqRef.current;
+        const startSessionEpoch = sessionEpochRef.current;
+        const startHydrationPublishSeq = hydrationPublishSeqRef.current;
+        const token = ++deleteRefreshTokenRef.current;
         const canFetchHistory = typeof auth.apiClient.listTransactions === 'function';
         const MAX_DELETE_REFRESH_RETRIES = 4;
 
+        const isRefreshActive = (): boolean =>
+          isMountedRef.current &&
+          sessionEpochRef.current === startSessionEpoch &&
+          deleteRefreshTokenRef.current === token &&
+          hydrationPublishSeqRef.current === startHydrationPublishSeq;
+
         const scheduleDeleteRetry = (nextAttempt: number) => {
-          if (!isMountedRef.current || ledgerMutationSeqRef.current !== refreshSeq) {
+          if (!isRefreshActive()) {
             return;
           }
           const timer = setTimeout(() => {
@@ -840,9 +1000,10 @@ export function LedgerProvider({
         };
 
         const runDeleteRefresh = async (attempt: number): Promise<void> => {
-          if (!isMountedRef.current || ledgerMutationSeqRef.current !== refreshSeq) {
+          if (!isRefreshActive()) {
             return;
           }
+          const activeSeq = ledgerMutationSeqRef.current;
           try {
             const [summaryResult, txListResult] = await Promise.all([
               auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: false }),
@@ -852,7 +1013,13 @@ export function LedgerProvider({
                     .catch(() => null)
                 : Promise.resolve(null),
             ]);
-            if (!isMountedRef.current || ledgerMutationSeqRef.current !== refreshSeq) {
+            if (!isRefreshActive()) {
+              return;
+            }
+            if (ledgerMutationSeqRef.current !== activeSeq) {
+              if (attempt < MAX_DELETE_REFRESH_RETRIES) {
+                scheduleDeleteRetry(attempt + 1);
+              }
               return;
             }
             const summaryRev = summaryResult.ledgerRevision;
@@ -900,7 +1067,7 @@ export function LedgerProvider({
               }
             }
           } catch {
-            if (canFetchHistory && attempt < MAX_DELETE_REFRESH_RETRIES) {
+            if (canFetchHistory && isRefreshActive() && attempt < MAX_DELETE_REFRESH_RETRIES) {
               scheduleDeleteRetry(attempt + 1);
             }
           }
