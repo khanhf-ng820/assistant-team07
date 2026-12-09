@@ -709,3 +709,238 @@ def test_voice_capture_enforces_wav_container_duration_when_duration_ms_omitted(
     assert too_long_res.status_code == 422
     assert too_long_res.json()["error"]["code"] == "VOICE_DURATION_EXCEEDED"
     assert len(fake_parser.calls) == 1
+
+
+def test_normalize_voice_draft_supports_multiple_items():
+    now_utc = dt.datetime(2026, 11, 29, 3, 0, tzinfo=dt.timezone.utc)  # 10:00 +07:00
+    draft = normalize_voice_draft(
+        {
+            "recognized_text": "Sáng nay ăn phở 45k, uống trà sữa 35k và gửi xe 5k",
+            "items": [
+                {"amount": "45k", "category": "food", "description": "Ăn phở"},
+                {"amount": "35k", "category": "Ăn uống", "description": "Trà sữa"},
+                {"amount": 5000, "category": "transport", "description": "Gửi xe"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert draft.has_low_confidence is False
+    assert draft.amount == 45_000
+    assert draft.category == "food"
+    assert len(draft.items) == 3
+    assert [item.amount for item in draft.items] == [45_000, 35_000, 5_000]
+    assert [item.category for item in draft.items] == ["food", "food", "transport"]
+    assert [item.description for item in draft.items] == ["Ăn phở", "Trà sữa", "Gửi xe"]
+    assert all(item.occurred_on == dt.date(2026, 11, 29) for item in draft.items)
+
+
+def test_normalize_voice_draft_multi_item_preserves_valid_items_with_partial_negation_and_relative_date():
+    now_utc = dt.datetime(2026, 11, 29, 3, 0, tzinfo=dt.timezone.utc)  # 10:00 +07:00
+    draft = normalize_voice_draft(
+        {
+            "recognized_text": "Hôm qua ăn phở 45k, định mua trà sữa mà thôi không mua, với gửi xe 5k",
+            "items": [
+                {"amount": "45k", "category": "food", "description": "Ăn phở"},
+                {"amount": 5000, "category": "transport", "description": "Gửi xe"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert draft.has_low_confidence is False
+    assert len(draft.items) == 2
+    assert [item.amount for item in draft.items] == [45_000, 5_000]
+    assert all(item.occurred_on == dt.date(2026, 11, 28) for item in draft.items)
+
+
+def test_normalize_voice_draft_legacy_recovery_multi_day_negation_and_clock_time():
+    now_utc = dt.datetime(2026, 11, 29, 3, 0, tzinfo=dt.timezone.utc)  # 10:00 +07:00
+
+    # 1. Legacy single draft recovers amount from recognized_text even when description lacks amount
+    legacy_single = normalize_voice_draft(
+        {"recognized_text": "Ăn phở 45k", "amount": None, "category": "food", "description": "Ăn phở"},
+        now=now_utc,
+    )
+    assert legacy_single.amount == 45_000
+    assert legacy_single.has_low_confidence is False
+
+    # Legacy single draft detects 2 amounts in transcript even with short description
+    legacy_multi = normalize_voice_draft(
+        {
+            "recognized_text": "Ăn phở 45k và gửi xe 5k",
+            "amount": 45_000,
+            "category": "food",
+            "description": "Ăn phở",
+        },
+        now=now_utc,
+    )
+    assert legacy_multi.amount is None
+    assert legacy_multi.has_low_confidence is True
+
+    # 2. Multi-day clip resolves per-clause dates and flags ambiguous unmatched items
+    multi_day = normalize_voice_draft(
+        {
+            "recognized_text": "Hôm qua ăn phở 45k, hôm nay gửi xe 5k",
+            "items": [
+                {"amount": 45_000, "category": "food", "description": "Ăn phở"},
+                {"amount": 5_000, "category": "transport", "description": "Gửi xe"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert multi_day.items[0].occurred_on == dt.date(2026, 11, 28)
+    assert multi_day.items[1].occurred_on == dt.date(2026, 11, 29)
+
+    ambiguous_day = normalize_voice_draft(
+        {
+            "recognized_text": "Hôm qua ăn gì đó, hôm nay mua gì đó",
+            "items": [
+                {"amount": 45_000, "category": "food", "description": "Khoản 1"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert ambiguous_day.items[0].occurred_on is None
+    assert "occurred_on" in ambiguous_day.items[0].uncertain_fields
+    assert ambiguous_day.items[0].has_low_confidence is True
+
+    # 3. Full-clip negation rejects even when provider returns an item
+    full_negated = normalize_voice_draft(
+        {
+            "recognized_text": "Không mua cà phê 25k",
+            "items": [
+                {"amount": 25_000, "category": "food", "description": "Cà phê"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert full_negated.amount is None
+    assert full_negated.has_low_confidence is True
+    assert full_negated.items == []
+
+    # Mixed-clip negation excludes negated item while preserving valid items
+    mixed_negated = normalize_voice_draft(
+        {
+            "recognized_text": "Ăn phở 45k, không mua trà sữa 35k",
+            "items": [
+                {"amount": 45_000, "category": "food", "description": "Ăn phở"},
+                {
+                    "amount": 35_000,
+                    "category": "food",
+                    "description": "Trà sữa",
+                    "has_low_confidence": True,
+                },
+            ],
+        },
+        now=now_utc,
+    )
+    assert len(mixed_negated.items) == 1
+    assert mixed_negated.items[0].description == "Ăn phở"
+    assert mixed_negated.items[0].amount == 45_000
+
+    # 4. Single item inside items[] recovers spoken clock time from recognized_text
+    timed_single = normalize_voice_draft(
+        {
+            "recognized_text": "Hôm qua uống cà phê 25k lúc 8h sáng",
+            "items": [
+                {"amount": 25_000, "category": "food", "description": "Cà phê"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert len(timed_single.items) == 1
+    assert timed_single.items[0].timestamp is not None
+    assert timed_single.items[0].timestamp.hour == 8
+
+
+def test_normalize_voice_draft_does_not_leak_clock_from_unrelated_clause():
+    now_utc = dt.datetime(2026, 11, 20, 4, 0, tzinfo=dt.timezone.utc)
+
+    # Negated clause carries a clock time; remaining single item must NOT inherit it
+    negated_clock = normalize_voice_draft(
+        {
+            "recognized_text": "Không mua cà phê lúc 9 giờ sáng nay, ăn phở 45k",
+            "items": [
+                {"amount": 45_000, "category": "food", "description": "Ăn phở"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert len(negated_clock.items) == 1
+    assert negated_clock.items[0].timestamp is None
+
+    # Transcript with multiple amounts is ambiguous; clock from another clause must NOT attach
+    multi_amount_clock = normalize_voice_draft(
+        {
+            "recognized_text": "Trà sữa 30k lúc 9 giờ sáng, ăn phở 45k",
+            "items": [
+                {"amount": 45_000, "category": "food", "description": "Ăn phở"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert len(multi_amount_clock.items) == 1
+    assert multi_amount_clock.items[0].timestamp is None
+
+    # Genuine single-purchase clip split across filler words still recovers its spoken clock time
+    genuine_single = normalize_voice_draft(
+        {
+            "recognized_text": "Uống cà phê với bạn lúc 8h30 sáng 25k",
+            "items": [
+                {"amount": 25_000, "category": "food", "description": "Cà phê"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert len(genuine_single.items) == 1
+    assert genuine_single.items[0].timestamp is not None
+    assert genuine_single.items[0].timestamp.hour == 8
+    assert genuine_single.items[0].timestamp.minute == 30
+
+
+def test_normalize_voice_draft_splits_contrast_and_sentence_clauses_without_breaking_numbers():
+    now_utc = dt.datetime(2026, 11, 29, 3, 0, tzinfo=dt.timezone.utc)
+
+    # Contrast conjunction "nhưng" separates valid expense from negated non-purchase
+    nhung_mixed = normalize_voice_draft(
+        {
+            "recognized_text": "Ăn phở 45k nhưng không mua trà sữa 35k",
+            "items": [
+                {"amount": 45_000, "category": "food", "description": "Ăn phở"},
+                {"amount": 35_000, "category": "food", "description": "Trà sữa"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert len(nhung_mixed.items) == 1
+    assert nhung_mixed.items[0].description == "Ăn phở"
+    assert nhung_mixed.items[0].amount == 45_000
+
+    # Sentence period followed by whitespace separates valid expense from negated sentence
+    period_mixed = normalize_voice_draft(
+        {
+            "recognized_text": "Ăn phở 45k. Không mua trà sữa 35k",
+            "items": [
+                {"amount": 45_000, "category": "food", "description": "Ăn phở"},
+                {"amount": 35_000, "category": "food", "description": "Trà sữa"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert len(period_mixed.items) == 1
+    assert period_mixed.items[0].description == "Ăn phở"
+    assert period_mixed.items[0].amount == 45_000
+
+    # Periods inside decimal / thousand-grouped amounts must NOT break clause matching
+    numeric_dots = normalize_voice_draft(
+        {
+            "recognized_text": "Đổ xăng 1.5tr, mua bánh 45.000đ",
+            "items": [
+                {"amount": 1_500_000, "category": "transport", "description": "Đổ xăng"},
+                {"amount": 45_000, "category": "food", "description": "Mua bánh"},
+            ],
+        },
+        now=now_utc,
+    )
+    assert len(numeric_dots.items) == 2
+    assert numeric_dots.items[0].amount == 1_500_000
+    assert numeric_dots.items[1].amount == 45_000

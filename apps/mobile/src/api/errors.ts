@@ -49,13 +49,15 @@ export type ApiErrorCode =
   | 'STORAGE_CLEAR_FAILED'
   | 'LARGE_AMOUNT_CONFIRMATION_REQUIRED'
   | 'TRANSACTION_DATE_IN_FUTURE'
-  | 'LEDGER_LIMIT_EXCEEDED';
+  | 'LEDGER_LIMIT_EXCEEDED'
+  | 'IDEMPOTENCY_KEY_DELETED';
 
 export interface ApiErrorOptions {
   code: ApiErrorCode | (string & {});
   message: string;
   status?: number;
   requestId?: string;
+  ledgerRevision?: number;
   retryable: boolean;
   userMessage?: string;
 }
@@ -64,6 +66,7 @@ export class ApiError extends Error {
   readonly code: string;
   readonly status?: number;
   readonly requestId?: string;
+  readonly ledgerRevision?: number;
   readonly retryable: boolean;
   readonly userMessage: string;
 
@@ -73,6 +76,7 @@ export class ApiError extends Error {
     this.code = options.code;
     this.status = options.status;
     this.requestId = options.requestId;
+    this.ledgerRevision = options.ledgerRevision;
     this.retryable = options.retryable;
     this.userMessage = options.userMessage ?? options.message;
   }
@@ -146,6 +150,7 @@ const VIETNAMESE_CODE_MESSAGES: Record<string, string> = {
     'Số tiền này lớn bất thường. Vui lòng kiểm tra lại và xác nhận nếu đúng.',
   TRANSACTION_DATE_IN_FUTURE: 'Không thể ghi giao dịch cho ngày trong tương lai.',
   LEDGER_LIMIT_EXCEEDED: 'Số tiền vượt quá giới hạn mà ứng dụng hỗ trợ.',
+  IDEMPOTENCY_KEY_DELETED: 'Giao dịch này đã bị xóa trước đó nên không được tạo lại.',
 };
 
 const STORAGE_FALLBACK_MESSAGES: Record<
@@ -175,6 +180,7 @@ function defaultCodeForStatus(status: number): ApiErrorCode {
   if (status === 403) return 'FORBIDDEN';
   if (status === 404) return 'NOT_FOUND';
   if (status === 409) return 'CONFLICT';
+  if (status === 410) return 'IDEMPOTENCY_KEY_DELETED';
   if (status === 413) return 'PAYLOAD_TOO_LARGE';
   if (status === 422) return 'VALIDATION_ERROR';
   if (status === 429) return 'RATE_LIMITED';
@@ -221,7 +227,8 @@ function parseValidationDetails(items: unknown[]): { message: string; fields?: s
 export function normalizeHttpError(
   status: number,
   body: unknown,
-  headerRequestId?: string
+  headerRequestId?: string,
+  ledgerRevision?: number
 ): ApiError {
   const retryable = status >= 500 || status === 429;
 
@@ -243,6 +250,7 @@ export function normalizeHttpError(
         message,
         status,
         requestId,
+        ledgerRevision,
         retryable,
         userMessage: localizedUserMessage(code, status),
       });
@@ -257,6 +265,7 @@ export function normalizeHttpError(
           message: detail,
           status,
           requestId: headerRequestId,
+          ledgerRevision,
           retryable,
           userMessage: localizedUserMessage(code, status),
         });
@@ -269,6 +278,7 @@ export function normalizeHttpError(
           message: parsed.message,
           status,
           requestId: headerRequestId,
+          ledgerRevision,
           retryable,
           userMessage: localizedUserMessage(code, status, parsed.fields),
         });
@@ -282,6 +292,7 @@ export function normalizeHttpError(
     message: `Request failed (${status})`,
     status,
     requestId: headerRequestId,
+    ledgerRevision,
     retryable,
     userMessage: localizedUserMessage(code, status),
   });

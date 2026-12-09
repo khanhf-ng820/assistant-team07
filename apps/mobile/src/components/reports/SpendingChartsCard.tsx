@@ -1,8 +1,16 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import type { ReportPeriod, SpendingReportResponse } from '../../api/contracts';
 import { formatVnd } from '../../format';
 import { colors, type } from '../../theme';
+import { CATEGORIES, type CategoryId } from '../../types/transaction';
+import { PressableScale } from '../PressableScale';
+
+function displayCategoryName(rawCategory: string): string {
+  return Object.hasOwn(CATEGORIES, rawCategory)
+    ? CATEGORIES[rawCategory as CategoryId].name
+    : rawCategory;
+}
 
 const PERIOD_OPTIONS: { key: ReportPeriod; label: string }[] = [
   { key: 'week', label: 'Tuần' },
@@ -26,6 +34,28 @@ interface SpendingChartsCardProps {
   report: SpendingReportResponse;
 }
 
+function formatDdMmYyyy(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-');
+  if (!y || !m || !d) return isoDate;
+  return `${d}/${m}/${y}`;
+}
+
+function formatPeriodRangeText(
+  period: ReportPeriod,
+  startDate: string,
+  endDate: string
+): string {
+  if (period === 'month') {
+    const [y, m] = startDate.split('-');
+    return `Kỳ thống kê: Tháng ${Number(m)}/${y} (${formatDdMmYyyy(startDate)} – ${formatDdMmYyyy(endDate)})`;
+  }
+  if (period === 'year') {
+    const [y] = startDate.split('-');
+    return `Kỳ thống kê: Năm ${y} (${formatDdMmYyyy(startDate)} – ${formatDdMmYyyy(endDate)})`;
+  }
+  return `Kỳ thống kê: ${formatDdMmYyyy(startDate)} – ${formatDdMmYyyy(endDate)}`;
+}
+
 export function SpendingChartsCard({
   period,
   onChangePeriod,
@@ -39,21 +69,28 @@ export function SpendingChartsCard({
         {PERIOD_OPTIONS.map((opt) => {
           const active = opt.key === period;
           return (
-            <Pressable
+            <PressableScale
               key={opt.key}
               accessibilityRole="button"
               accessibilityLabel={`Xem theo ${opt.label}`}
               accessibilityState={{ selected: active }}
               onPress={() => onChangePeriod(opt.key)}
+              activeScale={0.95}
               style={[styles.togglePill, active && styles.togglePillActive]}
               testID={`period-toggle-${opt.key}`}
             >
               <Text style={[styles.toggleText, active && styles.toggleTextActive]}>
                 {opt.label}
               </Text>
-            </Pressable>
+            </PressableScale>
           );
         })}
+      </View>
+
+      <View style={styles.rangeBanner}>
+        <Text style={styles.rangeText} testID="report-date-range">
+          {formatPeriodRangeText(period, report.start_date, report.end_date)}
+        </Text>
       </View>
 
       <View style={styles.card} testID="spending-bar-chart">
@@ -128,7 +165,7 @@ export function SpendingChartsCard({
                 <View key={cat.category} style={styles.tableRow} testID={`category-row-${idx}`}>
                   <View style={styles.catLeft}>
                     <View style={[styles.dot, { backgroundColor: dotColor }]} />
-                    <Text style={styles.catName}>{cat.category}</Text>
+                    <Text style={styles.catName}>{displayCategoryName(cat.category)}</Text>
                   </View>
                   <View style={styles.catRight}>
                     <Text style={styles.catAmount}>{formatVnd(cat.amount)}</Text>
@@ -167,6 +204,21 @@ const styles = StyleSheet.create({
   },
   toggleText: { ...type.bodyBold, color: colors.muted, fontSize: 13 },
   toggleTextActive: { color: colors.primary },
+  rangeBanner: {
+    backgroundColor: colors.primaryTint,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: colors.primaryLight,
+    alignItems: 'center',
+  },
+  rangeText: {
+    ...type.captionBold,
+    color: colors.primaryDark,
+    fontSize: 12,
+    fontWeight: '600',
+  },
   card: {
     backgroundColor: colors.surface,
     borderRadius: 20,

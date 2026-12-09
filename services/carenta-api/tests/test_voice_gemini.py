@@ -533,3 +533,54 @@ def test_voice_schema_is_sent_as_json_schema_not_legacy_schema():
     )
     assert config.response_schema is None
     assert config.response_json_schema["additionalProperties"] is False
+
+
+def test_gemini_voice_parser_extracts_multiple_expenses_from_single_clip():
+    async def handler(**_kwargs: Any) -> types.GenerateContentResponse:
+        return _make_response(
+            {
+                "recognized_text": "Ăn bún bò 50k với đổ xăng 40k",
+                "amount": 50000,
+                "currency": "VND",
+                "category": "food",
+                "description": "Ăn bún bò",
+                "items": [
+                    {
+                        "amount": "50k",
+                        "currency": "VND",
+                        "category": "food",
+                        "description": "Ăn bún bò",
+                    },
+                    {
+                        "amount": "40k",
+                        "currency": "VND",
+                        "category": "transport",
+                        "description": "Đổ xăng",
+                    },
+                ],
+            }
+        )
+
+    parser = GeminiVoiceParser(
+        client=_FakeGenAIClient(handler),
+        clock=lambda: dt.datetime(2026, 11, 29, 10, 0, tzinfo=dt.timezone(dt.timedelta(hours=7))),
+    )
+    draft = asyncio.run(parser.parse(b"\x00\x00\x00\x18ftypM4A ", "audio/m4a"))
+
+    assert draft.has_low_confidence is False
+    assert len(draft.items) == 2
+    assert draft.items[0].amount == 50_000
+    assert draft.items[0].category == "food"
+    assert draft.items[1].amount == 40_000
+    assert draft.items[1].category == "transport"
+
+
+def test_voice_prompt_separates_negated_signal_from_has_low_confidence():
+    from app.voice_gemini import _build_voice_prompt
+
+    prompt = _build_voice_prompt(
+        dt.datetime(2026, 11, 29, 10, 0, tzinfo=dt.timezone(dt.timedelta(hours=7))),
+        3000,
+    )
+    assert "'negated'" in prompt
+    assert "has_low_confidence: true if negated/not purchased" not in prompt

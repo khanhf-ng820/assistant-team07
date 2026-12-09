@@ -16,6 +16,21 @@ from app.schemas import (
 
 _WEEKDAY_LABELS = ("T2", "T3", "T4", "T5", "T6", "T7", "CN")
 
+_REPORT_CATEGORY_LABELS: dict[str, str] = {
+    "food": "Ăn uống",
+    "transport": "Di chuyển",
+    "shopping": "Mua sắm",
+    "bills": "Hóa đơn",
+    "education": "Học tập",
+    "entertainment": "Giải trí",
+    "other": "Khác",
+}
+
+
+def resolve_report_category_label(category: str) -> str:
+    cleaned = category.strip()
+    return _REPORT_CATEGORY_LABELS.get(cleaned.lower(), cleaned)
+
 
 def _period_bounds(
     period: ReportPeriod, ref_date: dt.date
@@ -110,8 +125,10 @@ def _build_coaching_nudges(
             CoachingNudgeItem(
                 id="empty-period",
                 title="Chưa có chi tiêu trong kỳ",
-                message="Ghi lại giao dịch đầu tiên để nhận phân tích xu hướng và gợi ý tiết kiệm.",
+                message="Chưa ghi nhận khoản chi nào trong khoảng thời gian này.",
+                advice="Ghi lại giao dịch đầu tiên bằng nhập tay, quét hóa đơn hoặc giọng nói để Gemini AI phân tích thói quen chi tiêu.",
                 severity="positive",
+                badge_label="Tiếp tục phát huy",
                 category=None,
                 suggested_daily_cut=0,
             )
@@ -119,7 +136,9 @@ def _build_coaching_nudges(
 
     period_label = {"week": "Tuần này", "month": "Tháng này", "year": "Năm nay"}[period]
     nudges: list[CoachingNudgeItem] = []
+    covered_categories: set[str] = set()
 
+    # 1. Urgent adjustment cards: categories spiking >= 15% vs previous period
     for cat in categories:
         prev_amount = prev_cat_totals.get(cat.category, 0)
         if prev_amount > 0 and cat.amount > prev_amount:
@@ -133,48 +152,114 @@ def _build_coaching_nudges(
                         title=f"{cat.category} tăng {pct_increase}%",
                         message=(
                             f"{period_label} bạn chi cho {cat.category} tăng {pct_increase}% "
-                            f"so với kỳ trước ({cat.amount:,} ₫). Hãy thử giảm khoảng "
-                            f"{daily_cut:,} ₫/ngày để giữ ngân sách."
+                            f"so với kỳ trước ({cat.amount:,} ₫)."
+                        ).replace(",", "."),
+                        advice=(
+                            f"Hãy thử cắt giảm khoảng {daily_cut:,} ₫/ngày ở nhóm {cat.category} "
+                            "và ưu tiên các lựa chọn tiết kiệm hơn trong vài ngày tới."
                         ).replace(",", "."),
                         severity="warning",
+                        badge_label="Cần điều chỉnh gấp",
                         category=cat.category,
                         suggested_daily_cut=daily_cut,
                     )
                 )
+                covered_categories.add(cat.category)
+                if len(nudges) >= 2:
+                    break
+
+    # 2. Concentration warning if no spike detected yet and top category dominates (> 45%)
+    if not nudges and categories and categories[0].percentage >= 45 and len(categories) > 1:
+        top = categories[0]
+        daily_cut = max(5000, ((top.amount // max(1, period_days * 4)) // 1000) * 1000)
+        nudges.append(
+            CoachingNudgeItem(
+                id=f"concentrated-{top.category}",
+                title=f"{top.category} chiếm {top.percentage:.1f}% tổng chi",
+                message=(
+                    f"{period_label} chi tiêu tập trung cao vào {top.category} ({top.amount:,} ₫)."
+                ).replace(",", "."),
+                advice=(
+                    f"Cân nhắc chia nhỏ hạn mức cho {top.category} và giảm khoảng "
+                    f"{daily_cut:,} ₫/ngày để cân đối các nhóm khác."
+                ).replace(",", "."),
+                severity="warning",
+                badge_label="Cần điều chỉnh gấp",
+                category=top.category,
+                suggested_daily_cut=daily_cut,
+            )
+        )
+        covered_categories.add(top.category)
+
+    # 3. Positive "keep up" cards: categories that decreased >= 10% or controlled total spend
+    for cat in categories:
+        if cat.category in covered_categories:
+            continue
+        prev_amount = prev_cat_totals.get(cat.category, 0)
+        if prev_amount > 0 and cat.amount < prev_amount:
+            pct_decrease = round(((prev_amount - cat.amount) * 100) / prev_amount)
+            if pct_decrease >= 10:
+                saved = prev_amount - cat.amount
+                nudges.append(
+                    CoachingNudgeItem(
+                        id=f"improved-{cat.category}",
+                        title=f"{cat.category} giảm {pct_decrease}%",
+                        message=(
+                            f"Bạn đã tiết kiệm được {saved:,} ₫ ở nhóm {cat.category} so với kỳ trước."
+                        ).replace(",", "."),
+                        advice="Tiếp tục duy trì thói quen này và chuyển phần dư vào Hũ tiết kiệm.",
+                        severity="positive",
+                        badge_label="Tiếp tục phát huy",
+                        category=cat.category,
+                        suggested_daily_cut=0,
+                    )
+                )
+                covered_categories.add(cat.category)
                 break
 
-    if not nudges and categories:
+    if prev_total_expense > 0 and total_expense <= prev_total_expense and not any(
+        n.severity == "positive" for n in nudges
+    ):
         top = categories[0]
-        if prev_total_expense > 0 and total_expense <= prev_total_expense:
-            nudges.append(
-                CoachingNudgeItem(
-                    id="on-track",
-                    title="Chi tiêu ổn định",
-                    message=(
-                        f"{period_label} tổng chi {total_expense:,} ₫ đang thấp hơn hoặc bằng kỳ trước. "
-                        f"Nhóm chi cao nhất là {top.category} ({top.percentage:.1f}%)."
-                    ).replace(",", "."),
-                    severity="positive",
-                    category=top.category,
-                    suggested_daily_cut=0,
-                )
+        nudges.append(
+            CoachingNudgeItem(
+                id="on-track",
+                title="Tổng chi tiêu đang trong tầm kiểm soát",
+                message=(
+                    f"{period_label} tổng chi {total_expense:,} ₫ thấp hơn hoặc bằng kỳ trước "
+                    f"({prev_total_expense:,} ₫)."
+                ).replace(",", "."),
+                advice=f"Giữ vững kỷ luật chi tiêu và theo dõi nhóm lớn nhất ({top.category}).",
+                severity="positive",
+                badge_label="Tiếp tục phát huy",
+                category=top.category,
+                suggested_daily_cut=0,
             )
-        else:
-            daily_cut = max(5000, ((top.amount // max(1, period_days * 4)) // 1000) * 1000)
-            nudges.append(
-                CoachingNudgeItem(
-                    id="top-category",
-                    title=f"Nhóm chi chính: {top.category}",
-                    message=(
-                        f"{top.category} chiếm {top.percentage:.1f}% tổng chi ({top.amount:,} ₫). "
-                        f"Cân nhắc tiết kiệm {daily_cut:,} ₫/ngày từ nhóm này."
-                    ).replace(",", "."),
-                    severity="info",
-                    category=top.category,
-                    suggested_daily_cut=daily_cut,
-                )
+        )
+
+    # 4. Watch / top-category guidance card so user always receives balanced multi-card coaching
+    if categories and len(nudges) < 3:
+        watch_cat = next((c for c in categories if c.category not in covered_categories), categories[0])
+        daily_avg = round(watch_cat.amount / max(1, period_days))
+        nudges.append(
+            CoachingNudgeItem(
+                id=f"watch-{watch_cat.category}",
+                title=f"Theo dõi nhóm {watch_cat.category}",
+                message=(
+                    f"{watch_cat.category} chiếm {watch_cat.percentage:.1f}% tổng chi "
+                    f"({watch_cat.amount:,} ₫, trung bình ~{daily_avg:,} ₫/ngày)."
+                ).replace(",", "."),
+                advice=(
+                    f"Ghi chú rõ từng khoản {watch_cat.category} nhỏ trong ngày để tránh cộng dồn vượt hạn mức."
+                ),
+                severity="info",
+                badge_label="Theo dõi",
+                category=watch_cat.category,
+                suggested_daily_cut=0,
             )
-    return nudges
+        )
+
+    return nudges[:4]
 
 
 def build_spending_report(
@@ -196,12 +281,14 @@ def build_spending_report(
     cat_totals: dict[str, int] = {}
     for t in in_period:
         if t.kind == "expense":
-            cat_totals[t.category] = cat_totals.get(t.category, 0) + t.amount
+            label = resolve_report_category_label(t.category)
+            cat_totals[label] = cat_totals.get(label, 0) + t.amount
 
     prev_cat_totals: dict[str, int] = {}
     for t in in_prev:
         if t.kind == "expense":
-            prev_cat_totals[t.category] = prev_cat_totals.get(t.category, 0) + t.amount
+            label = resolve_report_category_label(t.category)
+            prev_cat_totals[label] = prev_cat_totals.get(label, 0) + t.amount
 
     categories: list[CategoryBreakdownItem] = []
     for cat, amount in sorted(cat_totals.items(), key=lambda kv: (-kv[1], kv[0])):

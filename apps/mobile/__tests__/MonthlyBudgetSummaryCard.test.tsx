@@ -29,7 +29,7 @@ function AddTestExpenseButton({ date, amount }: { date: string; amount: number }
 describe('MonthlyBudgetSummaryCard and ledger reconciliation', () => {
   it('derives evaluated, over-budget, unevaluated counts and monthly total from transactions', async () => {
     await render(
-      <LedgerProvider>
+      <LedgerProvider initialDate="2024-07-10">
         <MonthlyBudgetSummaryCard />
       </LedgerProvider>
     );
@@ -42,7 +42,7 @@ describe('MonthlyBudgetSummaryCard and ledger reconciliation', () => {
 
   it('adds to an existing fixture day total rather than replacing it and reconciles monthly totals', async () => {
     await render(
-      <LedgerProvider>
+      <LedgerProvider initialDate="2024-07-10">
         <MonthCalendar mode="detailed" />
         <DayTransactionsSheet visible />
         <MonthlyBudgetSummaryCard />

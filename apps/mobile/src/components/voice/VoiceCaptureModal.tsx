@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,7 +13,10 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type {
+  TransactionCreate,
+  TransactionResponse,
   VoiceCaptureDraft,
+  VoiceCaptureDraftItem,
   VoiceCaptureRequest,
   VoiceDraftLike,
 } from '../../api/contracts';
@@ -33,6 +38,12 @@ import {
   type VoiceRecorderAdapter,
   type VoiceRecordingResult,
 } from '../../voice/voiceRecorderAdapter';
+import {
+  clearPendingVoiceBatch,
+  getPendingVoiceBatch,
+  resolveVoiceAccountKey,
+  savePendingVoiceBatch,
+} from '../../voice/pendingVoiceBatchStore';
 import { Button } from '../Button';
 import { hasValidConfirmableDraft, VoiceDraftReviewSheet } from './VoiceDraftReviewSheet';
 import { VoiceRecordingBar } from './VoiceRecordingBar';
@@ -114,15 +125,93 @@ function resolveVoiceError(error: unknown): { message: string; isOffline: boolea
   };
 }
 
-function extractTimeFromDraft(draft: VoiceDraftLike): string {
+function extractExplicitTimeFromDraft(draft: Pick<VoiceDraftLike, 'timestamp'>): string | undefined {
   if (draft.timestamp) {
     const match = /T(\d{2}:\d{2})/.exec(draft.timestamp);
     if (match?.[1]) {
       return match[1];
     }
   }
-  const now = new Date();
-  return `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+  return undefined;
+}
+
+function buildAttemptDisplayItem(
+  draft: VoiceDraftLike | null,
+  origIdx: number,
+  attempt: { payload: TransactionCreate; spokenTime?: string }
+): VoiceCaptureDraftItem {
+  const baseItem = draft?.items?.[origIdx];
+  const payloadCat = Object.hasOwn(CATEGORIES, attempt.payload.category)
+    ? (attempt.payload.category as CategoryId)
+    : (baseItem?.category ?? 'other');
+  const remainingUncertain = (baseItem?.uncertain_fields ?? []).filter(
+    (f) => f !== 'amount' && f !== 'category'
+  );
+  return {
+    amount: attempt.payload.amount,
+    currency: 'VND',
+    category: payloadCat,
+    merchant: baseItem?.merchant ?? null,
+    description: attempt.payload.note ?? baseItem?.description ?? null,
+    occurred_on: attempt.payload.date,
+    timestamp: baseItem?.timestamp ?? null,
+    uncertain_fields: remainingUncertain,
+    has_low_confidence: remainingUncertain.length > 0,
+  };
+}
+
+function buildPendingDisplayItems(
+  draft: VoiceDraftLike | null,
+  pendingAttempts:
+    | Map<number, { payload: TransactionCreate; spokenTime?: string }>
+    | readonly (readonly [number, { payload: TransactionCreate; spokenTime?: string }])[]
+): Record<number, VoiceCaptureDraftItem> {
+  const result: Record<number, VoiceCaptureDraftItem> = {};
+  const entries =
+    pendingAttempts instanceof Map ? pendingAttempts.entries() : pendingAttempts;
+  for (const [pendingIdx, attempt] of entries) {
+    result[pendingIdx] = buildAttemptDisplayItem(draft, pendingIdx, attempt);
+  }
+  return result;
+}
+
+class BatchItemError {
+  constructor(
+    readonly origIdx: number,
+    readonly amount: number,
+    readonly error: unknown
+  ) {}
+}
+
+function isDefinitiveRejection(error: unknown, isReplay = false): boolean {
+  if (!isApiError(error)) return false;
+  if (!isReplay && (error.status === 401 || error.status === 403)) {
+    return true;
+  }
+  if (
+    error.status === 400 ||
+    error.status === 404 ||
+    error.status === 422
+  ) {
+    return true;
+  }
+  return (
+    error.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED' ||
+    error.code === 'VALIDATION_ERROR' ||
+    error.code === 'TRANSACTION_DATE_IN_FUTURE' ||
+    error.code === 'LEDGER_LIMIT_EXCEEDED' ||
+    error.code === 'BAD_REQUEST'
+  );
+}
+
+function extractTimeFromDraft(draft: VoiceDraftLike): string {
+  return (
+    extractExplicitTimeFromDraft(draft) ??
+    (() => {
+      const now = new Date();
+      return `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+    })()
+  );
 }
 
 async function ensureMicPermission(
@@ -239,8 +328,45 @@ function VoiceCaptureModalBody({
   const [capturedRecording, setCapturedRecording] = useState<VoiceRecordingResult | null>(null);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [needsLargeConfirmation, setNeedsLargeConfirmation] = useState(false);
+  const [pendingLargeSingleAmount, setPendingLargeSingleAmount] = useState<number | null>(null);
+  const [pendingLargeItem, setPendingLargeItem] = useState<{
+    origIdx: number;
+    amount: number;
+  } | null>(null);
+  const [draftVersion, setDraftVersion] = useState(0);
+  const [isSingleDraftDeleted, setIsSingleDraftDeleted] = useState(false);
+  const [pendingSingleDate, setPendingSingleDate] = useState<string | null>(null);
+  const [savedMultiIndices, setSavedMultiIndices] = useState<number[]>([]);
+  const [deletedMultiIndices, setDeletedMultiIndices] = useState<number[]>([]);
+  const [lockedMultiIndices, setLockedMultiIndices] = useState<number[]>([]);
+  const [pendingLockedItems, setPendingLockedItems] = useState<
+    Record<number, VoiceCaptureDraftItem>
+  >({});
+  const [savedMultiItems, setSavedMultiItems] = useState<
+    Record<number, VoiceCaptureDraftItem>
+  >({});
+  const [initialExcludedMultiIndices, setInitialExcludedMultiIndices] = useState<number[]>([]);
+  const [initialEditedMultiItems, setInitialEditedMultiItems] = useState<
+    Record<number, VoiceCaptureDraftItem>
+  >({});
   const draftSaveKey = useRef<string | null>(null);
+  const pendingSingleAttemptRef = useRef<{
+    payload: TransactionCreate;
+    spokenTime?: string;
+  } | null>(null);
+  const savedMultiIndicesRef = useRef<Set<number>>(new Set());
+  const savedMultiItemsRef = useRef<Record<number, VoiceCaptureDraftItem>>({});
+  const deletedMultiIndicesRef = useRef<Set<number>>(new Set());
+  const excludedMultiIndicesRef = useRef<number[]>([]);
+  const editedMultiItemsRef = useRef<Record<number, VoiceCaptureDraftItem>>({});
+  const pendingMultiAttemptsRef = useRef<
+    Map<number, { payload: TransactionCreate; spokenTime?: string }>
+  >(new Map());
+  const accountKey = resolveVoiceAccountKey(auth);
+  const activeDraftRef = useRef<VoiceDraftLike | null>(activeDraft);
+  useEffect(() => {
+    activeDraftRef.current = activeDraft;
+  }, [activeDraft]);
 
   const adapterRef = useRef(adapter);
   const parseRef = useRef(effectiveParseVoiceCapture);
@@ -305,6 +431,9 @@ function VoiceCaptureModalBody({
     clearRevealTimer();
     cleanupCapturedTempFile();
     setIsCapturedFallback(false);
+    setIsSingleDraftDeleted(false);
+    pendingSingleAttemptRef.current = null;
+    setPendingSingleDate(null);
     setRevealedText('');
     setActiveDraft(null);
     setActiveError(null);
@@ -340,11 +469,47 @@ function VoiceCaptureModalBody({
 
   useEffect(() => {
     isMountedRef.current = true;
-    void ensureMicPermission(adapterRef.current, false).then((outcome) => {
-      if (isMountedRef.current) {
-        applyPermissionOutcome(outcome);
-      }
-    });
+    const recoveredBatch = getPendingVoiceBatch(accountKey);
+    if (recoveredBatch && recoveredBatch.pendingAttempts.length > 0) {
+      void Promise.resolve().then(() => {
+        if (!isMountedRef.current) return;
+        draftSaveKey.current = recoveredBatch.draftSaveKey;
+        savedMultiIndicesRef.current = new Set(recoveredBatch.savedIndices);
+        const restoredSavedItems: Record<number, VoiceCaptureDraftItem> = {};
+        for (const savedIdx of recoveredBatch.savedIndices) {
+          const savedItem = recoveredBatch.editedItems[savedIdx];
+          if (savedItem) {
+            restoredSavedItems[savedIdx] = savedItem;
+          }
+        }
+        savedMultiItemsRef.current = restoredSavedItems;
+        deletedMultiIndicesRef.current = new Set(recoveredBatch.deletedIndices);
+        excludedMultiIndicesRef.current = [...recoveredBatch.excludedIndices];
+        editedMultiItemsRef.current = { ...recoveredBatch.editedItems };
+        pendingMultiAttemptsRef.current = new Map(recoveredBatch.pendingAttempts);
+        setSavedMultiIndices(recoveredBatch.savedIndices);
+        setSavedMultiItems(restoredSavedItems);
+        setDeletedMultiIndices(recoveredBatch.deletedIndices);
+        setLockedMultiIndices(recoveredBatch.pendingAttempts.map(([idx]) => idx));
+        setPendingLockedItems(
+          buildPendingDisplayItems(recoveredBatch.draft, recoveredBatch.pendingAttempts)
+        );
+        setInitialExcludedMultiIndices(recoveredBatch.excludedIndices);
+        setInitialEditedMultiItems(recoveredBatch.editedItems);
+        setPendingLargeItem(recoveredBatch.pendingLargeItem);
+        setIsSingleDraftDeleted(false);
+        setSaveError('Phát hiện giao dịch chưa đồng bộ từ phiên trước. Nhấn Xác nhận để đồng bộ lại.');
+        setDraftVersion((v) => v + 1);
+        setActiveDraft(recoveredBatch.draft);
+        setFlowState('review');
+      });
+    } else {
+      void ensureMicPermission(adapterRef.current, false).then((outcome) => {
+        if (isMountedRef.current) {
+          applyPermissionOutcome(outcome);
+        }
+      });
+    }
 
     return () => {
       isMountedRef.current = false;
@@ -355,11 +520,33 @@ function VoiceCaptureModalBody({
         capturedRef.current = null;
       }
     };
-  }, [abortInFlightUpload, applyPermissionOutcome, clearRevealTimer]);
+  }, [abortInFlightUpload, accountKey, applyPermissionOutcome, clearRevealTimer, setActiveDraft, setFlowState]);
 
   const startProgressiveReveal = useCallback(
     (parsedDraft: VoiceCaptureDraft) => {
       clearRevealTimer();
+      draftSaveKey.current = null;
+      pendingSingleAttemptRef.current = null;
+      savedMultiIndicesRef.current.clear();
+      savedMultiItemsRef.current = {};
+      deletedMultiIndicesRef.current.clear();
+      excludedMultiIndicesRef.current = [];
+      editedMultiItemsRef.current = {};
+      pendingMultiAttemptsRef.current.clear();
+      clearPendingVoiceBatch(accountKey);
+      setSavedMultiIndices([]);
+      setSavedMultiItems({});
+      setDeletedMultiIndices([]);
+      setLockedMultiIndices([]);
+      setPendingLockedItems({});
+      setInitialExcludedMultiIndices([]);
+      setInitialEditedMultiItems({});
+      setSaveError(null);
+      setPendingLargeSingleAmount(null);
+      setIsSingleDraftDeleted(false);
+      setPendingSingleDate(null);
+      setPendingLargeItem(null);
+      setDraftVersion((v) => v + 1);
       const steps = buildRevealSteps(parsedDraft.recognized_text);
       setFlowState('revealing');
 
@@ -401,7 +588,7 @@ function VoiceCaptureModalBody({
 
       scheduleNext();
     },
-    [clearRevealTimer, handleClose, setActiveDraft, setFlowState]
+    [clearRevealTimer, handleClose, accountKey, setActiveDraft, setFlowState]
   );
 
   const handleManualFallback = useCallback((prefill?: ManualEntryPrefill) => {
@@ -506,6 +693,27 @@ function VoiceCaptureModalBody({
     cleanupCapturedTempFile();
     abortInFlightUpload();
     clearRevealTimer();
+    draftSaveKey.current = null;
+    pendingSingleAttemptRef.current = null;
+    savedMultiIndicesRef.current.clear();
+    savedMultiItemsRef.current = {};
+    deletedMultiIndicesRef.current.clear();
+    excludedMultiIndicesRef.current = [];
+    editedMultiItemsRef.current = {};
+    pendingMultiAttemptsRef.current.clear();
+    clearPendingVoiceBatch(accountKey);
+    setSavedMultiIndices([]);
+    setSavedMultiItems({});
+    setDeletedMultiIndices([]);
+    setLockedMultiIndices([]);
+    setPendingLockedItems({});
+    setInitialExcludedMultiIndices([]);
+    setInitialEditedMultiItems({});
+    setSaveError(null);
+    setPendingLargeSingleAmount(null);
+    setIsSingleDraftDeleted(false);
+    setPendingSingleDate(null);
+    setPendingLargeItem(null);
     setIsCapturedFallback(false);
     setIsOfflineError(false);
     setRevealedText('');
@@ -521,6 +729,7 @@ function VoiceCaptureModalBody({
   }, [
     abortInFlightUpload,
     applyPermissionOutcome,
+    accountKey,
     cleanupCapturedTempFile,
     clearRevealTimer,
     setActiveDraft,
@@ -530,34 +739,77 @@ function VoiceCaptureModalBody({
 
   const handleConfirmDraft = useCallback(
     async (draftToSave: VoiceDraftLike) => {
-      if (savingDraftRef.current || !hasValidConfirmableDraft(draftToSave)) {
+      if (savingDraftRef.current || isSingleDraftDeleted || !hasValidConfirmableDraft(draftToSave)) {
         return;
       }
 
       const fallbackDate = auth?.isApiConfigured ? todayInVietnam() : (ledger?.selectedDate ?? todayIsoDate());
       const entry = draftToTransactionInput(draftToSave, fallbackDate);
+      const spokenTime = extractExplicitTimeFromDraft(draftToSave);
+      const existingAttempt = auth?.isApiConfigured ? pendingSingleAttemptRef.current : null;
+      const effectiveSpokenTime = existingAttempt ? existingAttempt.spokenTime : spokenTime;
+      const allowLargeOverride =
+        !existingAttempt &&
+        pendingLargeSingleAmount !== null &&
+        pendingLargeSingleAmount === entry.amount;
+      let activePayload: TransactionCreate | null = existingAttempt?.payload ?? null;
       savingDraftRef.current = true;
       setIsSavingDraft(true);
       setSaveError(null);
       try {
         if (auth?.isApiConfigured) {
-          draftSaveKey.current ??= `voice-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-          await auth.apiClient.createTransaction({
-            kind: 'expense',
-            amount: entry.amount,
-            category: entry.categoryId,
-            note: entry.note,
-            date: entry.date,
-            idempotency_key: draftSaveKey.current,
-            ...(needsLargeConfirmation ? { confirm_large_amount: true } : {}),
-          });
+          if (!activePayload) {
+            draftSaveKey.current ??= `voice-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+            activePayload = {
+              kind: 'expense',
+              amount: entry.amount,
+              category: entry.categoryId,
+              note: entry.note,
+              date: entry.date,
+              idempotency_key: draftSaveKey.current,
+              ...(allowLargeOverride ? { confirm_large_amount: true } : {}),
+            };
+            pendingSingleAttemptRef.current = {
+              payload: activePayload,
+              spokenTime: effectiveSpokenTime,
+            };
+          }
+          const created = await auth.apiClient.createTransaction(activePayload);
+          pendingSingleAttemptRef.current = null;
+          if (!isMountedRef.current) return;
+          setPendingSingleDate(null);
+          setPendingLargeSingleAmount(null);
+          if (created?.id) {
+            ledger?.addConfirmedExpense(
+              created,
+              effectiveSpokenTime ? { time: effectiveSpokenTime } : undefined
+            );
+          } else {
+            ledger?.addTransaction(entry);
+          }
+        } else {
+          if (!isMountedRef.current) return;
+          ledger?.addTransaction(entry);
         }
-        if (!isMountedRef.current) return;
-        ledger?.addTransaction(entry);
       } catch (error) {
+        const isDeletedReplay =
+          isApiError(error) && error.code === 'IDEMPOTENCY_KEY_DELETED';
+        const isRejected =
+          isDeletedReplay || isDefinitiveRejection(error, Boolean(existingAttempt));
+        if (isRejected) {
+          pendingSingleAttemptRef.current = null;
+        }
         if (isMountedRef.current) {
-          if (isApiError(error) && error.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED') {
-            setNeedsLargeConfirmation(true);
+          if (isDeletedReplay) {
+            setPendingSingleDate(null);
+            setIsSingleDraftDeleted(true);
+          } else if (isRejected) {
+            setPendingSingleDate(null);
+            if (isApiError(error) && error.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED') {
+              setPendingLargeSingleAmount(activePayload?.amount ?? entry.amount);
+            }
+          } else if (activePayload) {
+            setPendingSingleDate(activePayload.date);
           }
           setSaveError(isApiError(error) ? error.userMessage : 'Không thể lưu khoản chi. Vui lòng thử lại.');
         }
@@ -568,7 +820,238 @@ function VoiceCaptureModalBody({
       }
       handleClose();
     },
-    [auth, handleClose, ledger, needsLargeConfirmation, savingDraftRef]
+    [auth, handleClose, isSingleDraftDeleted, ledger, pendingLargeSingleAmount, savingDraftRef]
+  );
+
+  const handleConfirmMultiple = useCallback(
+    async (items: VoiceCaptureDraftItem[], originalIndices?: number[]) => {
+      const pairs = items
+        .map((item, idx) => ({ item, origIdx: originalIndices?.[idx] ?? idx }))
+        .filter(({ item }) => hasValidConfirmableDraft(item));
+      if (pairs.length === 0 || savingDraftRef.current) return;
+      savingDraftRef.current = true;
+      setIsSavingDraft(true);
+      setSaveError(null);
+      const fallbackDate = auth?.isApiConfigured
+        ? todayInVietnam()
+        : ledger?.selectedDate || todayIsoDate();
+      draftSaveKey.current ??= `voice-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const baseKey = draftSaveKey.current;
+      let savedCount = 0;
+
+      try {
+        for (const { item, origIdx } of pairs) {
+          if (savedMultiIndicesRef.current.has(origIdx)) {
+            savedCount += 1;
+            continue;
+          }
+          if (deletedMultiIndicesRef.current.has(origIdx)) {
+            continue;
+          }
+          const entry = draftToTransactionInput(
+            {
+              amount: item.amount,
+              currency: item.currency,
+              category: item.category,
+              merchant: item.merchant,
+              description: item.description,
+              recognized_text: null,
+              occurred_on: item.occurred_on,
+              timestamp: item.timestamp,
+              uncertain_fields: item.uncertain_fields,
+              has_low_confidence: item.has_low_confidence,
+            },
+            fallbackDate
+          );
+
+          if (auth?.isApiConfigured) {
+            const existingAttempt = pendingMultiAttemptsRef.current.get(origIdx);
+            const spokenTime = existingAttempt
+              ? existingAttempt.spokenTime
+              : extractExplicitTimeFromDraft(item);
+            const allowLargeOverride =
+              !existingAttempt &&
+              pendingLargeItem !== null &&
+              pendingLargeItem.origIdx === origIdx &&
+              pendingLargeItem.amount === entry.amount;
+            const payload: TransactionCreate = existingAttempt
+              ? existingAttempt.payload
+              : {
+                  kind: 'expense',
+                  amount: entry.amount,
+                  category: entry.categoryId,
+                  note: entry.note,
+                  date: entry.date,
+                  idempotency_key: `${baseKey}-${origIdx}`,
+                  ...(allowLargeOverride ? { confirm_large_amount: true } : {}),
+                };
+            if (!existingAttempt) {
+              pendingMultiAttemptsRef.current.set(origIdx, { payload, spokenTime });
+            }
+
+            let created: TransactionResponse;
+            try {
+              created = await auth.apiClient.createTransaction(payload);
+            } catch (itemError) {
+              const isDeletedReplay =
+                isApiError(itemError) && itemError.code === 'IDEMPOTENCY_KEY_DELETED';
+              if (isDeletedReplay) {
+                pendingMultiAttemptsRef.current.delete(origIdx);
+                deletedMultiIndicesRef.current.add(origIdx);
+                if (isMountedRef.current) {
+                  setLockedMultiIndices((prev) => prev.filter((id) => id !== origIdx));
+                  setDeletedMultiIndices((prev) =>
+                    prev.includes(origIdx) ? prev : [...prev, origIdx]
+                  );
+                }
+              } else if (isDefinitiveRejection(itemError, Boolean(existingAttempt))) {
+                pendingMultiAttemptsRef.current.delete(origIdx);
+                if (isMountedRef.current) {
+                  setLockedMultiIndices((prev) => prev.filter((id) => id !== origIdx));
+                }
+              } else if (isMountedRef.current) {
+                setLockedMultiIndices((prev) =>
+                  prev.includes(origIdx) ? prev : [...prev, origIdx]
+                );
+              }
+              throw new BatchItemError(origIdx, payload.amount, itemError);
+            }
+
+            pendingMultiAttemptsRef.current.delete(origIdx);
+            const confirmedItem = buildAttemptDisplayItem(activeDraftRef.current, origIdx, {
+              payload,
+              spokenTime,
+            });
+            savedMultiItemsRef.current = {
+              ...savedMultiItemsRef.current,
+              [origIdx]: confirmedItem,
+            };
+            editedMultiItemsRef.current = {
+              ...editedMultiItemsRef.current,
+              [origIdx]: confirmedItem,
+            };
+            if (isMountedRef.current) {
+              setLockedMultiIndices((prev) => prev.filter((id) => id !== origIdx));
+              setPendingLockedItems(
+                buildPendingDisplayItems(activeDraftRef.current, pendingMultiAttemptsRef.current)
+              );
+              setSavedMultiItems((prev) => ({ ...prev, [origIdx]: confirmedItem }));
+              if (pendingLargeItem?.origIdx === origIdx) {
+                setPendingLargeItem(null);
+              }
+              if (created?.id) {
+                ledger?.addConfirmedExpense(created, spokenTime ? { time: spokenTime } : undefined);
+              } else {
+                ledger?.addTransaction(entry);
+              }
+            }
+          } else {
+            if (!isMountedRef.current) return;
+            ledger?.addTransaction(entry);
+          }
+          savedMultiIndicesRef.current.add(origIdx);
+          if (isMountedRef.current) {
+            setSavedMultiIndices((prev) => (prev.includes(origIdx) ? prev : [...prev, origIdx]));
+          }
+          savedCount += 1;
+        }
+        excludedMultiIndicesRef.current = [];
+        editedMultiItemsRef.current = {};
+        savedMultiItemsRef.current = {};
+        clearPendingVoiceBatch(accountKey);
+        if (!isMountedRef.current) return;
+        setPendingLockedItems({});
+        setSavedMultiItems({});
+        setInitialExcludedMultiIndices([]);
+        setInitialEditedMultiItems({});
+        ledger?.showSuccessToast(`Đã lưu ${savedCount} khoản chi vào sổ chi tiêu`);
+      } catch (caught) {
+        const itemFailure = caught instanceof BatchItemError ? caught : null;
+        const actualError = itemFailure ? itemFailure.error : caught;
+        const nextLargeItem =
+          isApiError(actualError) &&
+          actualError.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED' &&
+          itemFailure
+            ? { origIdx: itemFailure.origIdx, amount: itemFailure.amount }
+            : pendingLargeItem;
+        if (isMountedRef.current) {
+          setPendingLockedItems(
+            buildPendingDisplayItems(activeDraftRef.current, pendingMultiAttemptsRef.current)
+          );
+        }
+        if (accountKey && activeDraftRef.current && pendingMultiAttemptsRef.current.size > 0) {
+          savePendingVoiceBatch({
+            accountKey,
+            draft: activeDraftRef.current,
+            draftSaveKey: baseKey,
+            savedIndices: [...savedMultiIndicesRef.current],
+            deletedIndices: [...deletedMultiIndicesRef.current],
+            excludedIndices: [...excludedMultiIndicesRef.current],
+            editedItems: { ...editedMultiItemsRef.current },
+            pendingAttempts: [...pendingMultiAttemptsRef.current.entries()],
+            pendingLargeItem: nextLargeItem,
+          });
+        } else {
+          clearPendingVoiceBatch(accountKey);
+        }
+        if (isMountedRef.current) {
+          if (isApiError(actualError) && actualError.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED') {
+            if (itemFailure) {
+              setPendingLargeItem({ origIdx: itemFailure.origIdx, amount: itemFailure.amount });
+            }
+          }
+          setSaveError(
+            isApiError(actualError)
+              ? actualError.userMessage
+              : 'Không thể lưu các khoản chi. Vui lòng thử lại.'
+          );
+        }
+        return;
+      } finally {
+        savingDraftRef.current = false;
+        if (isMountedRef.current) setIsSavingDraft(false);
+      }
+      handleClose();
+    },
+    [accountKey, auth, handleClose, ledger, pendingLargeItem, savingDraftRef]
+  );
+
+  const handleBatchStateChange = useCallback(
+    (nextState: {
+      excludedIndices: number[];
+      editedItems: Record<number, VoiceCaptureDraftItem>;
+    }) => {
+      excludedMultiIndicesRef.current = [...nextState.excludedIndices];
+      const nextEditedItems: Record<number, VoiceCaptureDraftItem> = {
+        ...nextState.editedItems,
+      };
+      for (const savedIdx of savedMultiIndicesRef.current) {
+        const confirmedItem = savedMultiItemsRef.current[savedIdx];
+        if (confirmedItem) {
+          nextEditedItems[savedIdx] = confirmedItem;
+        }
+      }
+      editedMultiItemsRef.current = nextEditedItems;
+      if (
+        accountKey &&
+        activeDraftRef.current &&
+        draftSaveKey.current &&
+        pendingMultiAttemptsRef.current.size > 0
+      ) {
+        savePendingVoiceBatch({
+          accountKey,
+          draft: activeDraftRef.current,
+          draftSaveKey: draftSaveKey.current,
+          savedIndices: [...savedMultiIndicesRef.current],
+          deletedIndices: [...deletedMultiIndicesRef.current],
+          excludedIndices: excludedMultiIndicesRef.current,
+          editedItems: nextEditedItems,
+          pendingAttempts: [...pendingMultiAttemptsRef.current.entries()],
+          pendingLargeItem,
+        });
+      }
+    },
+    [accountKey, pendingLargeItem]
   );
 
   const handleOpenSettings = useCallback(() => {
@@ -585,8 +1068,9 @@ function VoiceCaptureModalBody({
         onPress={handleClose}
       />
 
-      <View
+      <KeyboardAvoidingView
         testID="voice-capture-sheet"
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         onStartShouldSetResponder={() => true}
         style={styles.sheetWrapper}
       >
@@ -673,11 +1157,31 @@ function VoiceCaptureModalBody({
 
               {!isCapturedFallback && !onDraftReady && flowState === 'review' && activeDraft && (
                 <VoiceDraftReviewSheet
+                  key={`review-${draftVersion}`}
                   draft={activeDraft}
                   saving={isSavingDraft}
                   saveError={saveError}
-                  needsLargeConfirmation={needsLargeConfirmation}
+                  confirmDisabled={isSingleDraftDeleted}
+                  fallbackDate={
+                    auth?.isApiConfigured ? undefined : ledger?.selectedDate || todayIsoDate()
+                  }
+                  frozenFallbackDate={pendingSingleDate}
+                  resolveFallbackDate={auth?.isApiConfigured ? todayInVietnam : undefined}
+                  needsLargeConfirmation={
+                    pendingLargeSingleAmount !== null &&
+                    pendingLargeSingleAmount === activeDraft.amount
+                  }
+                  savedIndices={savedMultiIndices}
+                  deletedIndices={deletedMultiIndices}
+                  pendingIndices={lockedMultiIndices}
+                  pendingItems={pendingLockedItems}
+                  savedItems={savedMultiItems}
+                  initialExcludedIndices={initialExcludedMultiIndices}
+                  initialEditedItems={initialEditedMultiItems}
+                  pendingLargeItem={pendingLargeItem}
                   onConfirm={(draft) => void handleConfirmDraft(draft)}
+                  onConfirmMultiple={(items, indices) => void handleConfirmMultiple(items, indices)}
+                  onBatchStateChange={handleBatchStateChange}
                   onEditManual={manualEntryHandler ? handleManualFallback : undefined}
                   onCancel={handleClose}
                 />
@@ -768,7 +1272,7 @@ function VoiceCaptureModalBody({
             </View>
           </ScrollView>
         )}
-      </View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

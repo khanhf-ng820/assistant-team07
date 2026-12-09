@@ -1,8 +1,10 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useLedger } from '../../context/LedgerContext';
+import { todayInVietnam } from '../../savings/goal';
 import { colors, type } from '../../theme';
-import { formatCompactK, formatIsoDate, formatVND } from '../../types/transaction';
+import { formatCompactK, formatIsoDate, formatVND, parseIsoDate } from '../../types/transaction';
+import { PressableScale } from '../PressableScale';
 
 interface MonthCalendarProps {
   mode?: 'compact' | 'detailed';
@@ -126,6 +128,15 @@ export function MonthCalendar({
   };
 
   const calendarCells = buildCalendarMatrix(activeYear, activeMonth, dailySummaries);
+  const todayKey = todayInVietnam();
+  const parsedToday = parseIsoDate(todayKey);
+  const isViewingCurrentMonth =
+    activeYear === parsedToday.year && activeMonth === parsedToday.month;
+
+  const handleJumpToToday = () => {
+    setActiveYearMonth(parsedToday.year, parsedToday.month);
+    setSelectedDate(todayKey);
+  };
 
   const handleDayPress = (cell: CalendarCellData) => {
     if (!cell.isCurrentMonth) return;
@@ -141,7 +152,7 @@ export function MonthCalendar({
       {/* Detailed Mode Top Navigation Header */}
       {mode === 'detailed' ? (
         <View style={styles.detailedHeaderRow}>
-          <Pressable
+          <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Quay lại"
             onPress={onBackPress}
@@ -150,7 +161,7 @@ export function MonthCalendar({
             testID="calendar-back-button"
           >
             <Text style={styles.backChevron}>‹</Text>
-          </Pressable>
+          </PressableScale>
           <Text accessibilityRole="header" style={styles.detailedHeaderTitle}>
             Lịch chi tiêu tháng
           </Text>
@@ -159,7 +170,7 @@ export function MonthCalendar({
 
       {/* Month Title & Arrow Controls */}
       <View style={styles.monthSelectorRow}>
-        <Pressable
+        <PressableScale
           accessibilityRole={mode === 'compact' ? 'button' : 'header'}
           accessibilityLabel={
             mode === 'compact'
@@ -167,6 +178,7 @@ export function MonthCalendar({
               : `Tháng ${activeMonth} năm ${activeYear}`
           }
           onPress={mode === 'compact' ? onOpenDetailed : undefined}
+          disabled={mode !== 'compact'}
           hitSlop={8}
           style={({ pressed }) => [
             styles.monthTitleButton,
@@ -177,10 +189,22 @@ export function MonthCalendar({
           <Text style={styles.monthTitleText}>
             Tháng {activeMonth} năm {activeYear}
           </Text>
-        </Pressable>
+        </PressableScale>
 
         <View style={styles.monthControls}>
-          <Pressable
+          {!isViewingCurrentMonth ? (
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel="Quay về hôm nay"
+              onPress={handleJumpToToday}
+              hitSlop={8}
+              style={({ pressed }) => [styles.todayButton, pressed && styles.pressed]}
+              testID="today-month-button"
+            >
+              <Text style={styles.todayButtonText}>Hôm nay</Text>
+            </PressableScale>
+          ) : null}
+          <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Tháng trước"
             onPress={handlePrevMonth}
@@ -189,8 +213,8 @@ export function MonthCalendar({
             testID="prev-month-button"
           >
             <Text style={styles.arrowIcon}>‹</Text>
-          </Pressable>
-          <Pressable
+          </PressableScale>
+          <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Tháng sau"
             onPress={handleNextMonth}
@@ -199,7 +223,7 @@ export function MonthCalendar({
             testID="next-month-button"
           >
             <Text style={styles.arrowIcon}>›</Text>
-          </Pressable>
+          </PressableScale>
         </View>
       </View>
 
@@ -216,6 +240,7 @@ export function MonthCalendar({
       <View style={styles.gridContainer}>
         {calendarCells.map((cell) => {
           const isSelected = cell.dateKey === selectedDate && cell.isCurrentMonth;
+          const isToday = cell.dateKey === todayKey && cell.isCurrentMonth;
           const hasSpending = cell.amount > 0 && cell.isCurrentMonth;
           const statusText = hasSpending
             ? cell.isOverBudget
@@ -224,7 +249,7 @@ export function MonthCalendar({
             : 'chưa có chi tiêu';
 
           return (
-            <Pressable
+            <PressableScale
               key={cell.dateKey}
               accessibilityRole="button"
               accessibilityLabel={`Ngày ${cell.dayNumber} tháng ${cell.month}, ${
@@ -232,13 +257,16 @@ export function MonthCalendar({
                   ? `${formatVND(cell.amount)}, trạng thái: ${statusText}`
                   : 'chưa có chi tiêu'
               }`}
+              accessibilityHint={isToday ? 'Hôm nay' : undefined}
               accessibilityState={{ selected: isSelected }}
               onPress={() => handleDayPress(cell)}
               disabled={!cell.isCurrentMonth}
               hitSlop={4}
+              activeScale={0.93}
               style={({ pressed }) => [
                 styles.cell,
                 mode === 'detailed' && styles.detailedCell,
+                isToday && !isSelected && styles.cellToday,
                 isSelected && styles.cellSelected,
                 pressed && styles.pressed,
               ]}
@@ -248,6 +276,7 @@ export function MonthCalendar({
                 style={[
                   styles.dayNumberText,
                   !cell.isCurrentMonth && styles.dayNumberDimmed,
+                  isToday && !isSelected && styles.dayNumberToday,
                   isSelected && styles.dayNumberSelected,
                 ]}
               >
@@ -280,7 +309,7 @@ export function MonthCalendar({
               ) : (
                 <View style={styles.statusDotPlaceholder} />
               )}
-            </Pressable>
+            </PressableScale>
           );
         })}
       </View>
@@ -355,7 +384,24 @@ const styles = StyleSheet.create({
   },
   monthControls: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
+  },
+  todayButton: {
+    minHeight: 48,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: colors.primaryTint,
+    borderWidth: 1,
+    borderColor: colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  todayButtonText: {
+    ...type.captionBold,
+    color: colors.primaryDark,
+    fontSize: 12,
+    fontWeight: '700',
   },
   arrowButton: {
     minWidth: 48,
@@ -412,6 +458,11 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     justifyContent: 'space-between',
   },
+  cellToday: {
+    backgroundColor: colors.surface,
+    borderWidth: 1.5,
+    borderColor: colors.primary,
+  },
   cellSelected: {
     backgroundColor: colors.primaryTint,
     borderWidth: 2,
@@ -424,6 +475,10 @@ const styles = StyleSheet.create({
   },
   dayNumberDimmed: {
     color: colors.borderStrong,
+  },
+  dayNumberToday: {
+    color: colors.primary,
+    fontWeight: '800',
   },
   dayNumberSelected: {
     color: colors.primaryDark,

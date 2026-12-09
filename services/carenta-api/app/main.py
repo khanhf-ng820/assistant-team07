@@ -31,11 +31,16 @@ from app.auth import (
 from app.errors import ApiHttpError, register_error_handlers
 from app.receipt_ocr import ReceiptExtractor, build_receipt_router
 from app.habits import HabitSuggestionResponse
-from app.reports import build_spending_report
+from app.reports_gemini import (
+    GeminiReportCoach,
+    ReportCoachProtocol,
+    SpendingReportService,
+)
 from app.orchestrator import AssistantOrchestrator, InsightProviderProtocol
 from app.validation import MAX_AMOUNT_VND, FinancialInputError
 from app.repository import (
     ActiveGoalExistsError,
+    DeletedIdempotencyKeyError,
     IdempotencyConflictError,
     InMemoryRepository,
     repository as default_repository,
@@ -60,6 +65,7 @@ from app.schemas import (
 from app.settings import (
     SchedulerSettings,
     load_gemini_settings,
+    load_report_coach_enabled,
     load_scheduler_settings,
     load_vietmap_settings,
 )
@@ -148,6 +154,7 @@ def create_router(
     scheduler: BackgroundJobScheduler | None = None,
     orchestrator: AssistantOrchestrator | None = None,
     voice_service: VoiceCaptureService | None = None,
+    report_service: SpendingReportService | None = None,
 ) -> APIRouter:
     router = APIRouter()
     if scheduler is not None:
@@ -162,6 +169,7 @@ def create_router(
         scheduler=active_scheduler,
     )
     active_voice_service = voice_service or VoiceCaptureService()
+    active_report_service = report_service or SpendingReportService()
 
     def _create_active_goal(
         user_id: str, payload: GoalCreate, today: Optional[dt.date]
@@ -177,12 +185,16 @@ def create_router(
 
     @router.get("/transactions", response_model=TransactionListResponse)
     def list_transactions(
+        response: Response,
         start_date: Optional[dt.date] = Query(None, description="Filter transactions on or after this date"),
         end_date: Optional[dt.date] = Query(None, description="Filter transactions on or before this date"),
         kind: Optional[Literal["income", "expense"]] = Query(None, description="Filter by transaction type"),
         identity: AuthIdentity = Depends(get_current_identity),
     ) -> TransactionListResponse:
-        items = repo.list_transactions(identity.user_id, start_date=start_date, end_date=end_date, kind=kind)
+        items, revision = repo.list_transactions_with_revision(
+            identity.user_id, start_date=start_date, end_date=end_date, kind=kind
+        )
+        response.headers["X-Ledger-Revision"] = str(revision)
         total_income = sum(t.amount for t in items if t.kind == "income")
         total_expense = sum(t.amount for t in items if t.kind == "expense")
         return TransactionListResponse(
@@ -201,10 +213,15 @@ def create_router(
             created = repo.create_transaction(identity.user_id, payload)
         except IdempotencyConflictError as exc:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+        except DeletedIdempotencyKeyError as exc:
+            raise ApiHttpError(
+                status.HTTP_410_GONE, "IDEMPOTENCY_KEY_DELETED", str(exc)
+            ) from exc
         except FinancialInputError as exc:
             # #56: future dates, ledger overflow, and MU01 large-amount confirmation.
             raise ApiHttpError(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.code, exc.message) from exc
-        active_orchestrator.on_transaction_recorded(identity.user_id, created)
+        if repo.get_transaction(identity.user_id, created.id) is not None:
+            active_orchestrator.on_transaction_recorded(identity.user_id, created)
         return created
 
     @router.get("/transactions/{transaction_id}", response_model=TransactionResponse)
@@ -216,6 +233,15 @@ def create_router(
         if not item:
             raise HTTPException(status_code=404, detail="Transaction not found")
         return item
+
+    @router.delete("/transactions/{transaction_id}", status_code=status.HTTP_204_NO_CONTENT)
+    def delete_transaction(
+        transaction_id: str,
+        identity: AuthIdentity = Depends(get_current_identity),
+    ) -> None:
+        if not repo.delete_transaction(identity.user_id, transaction_id):
+            raise HTTPException(status_code=404, detail="Transaction not found")
+        active_orchestrator.on_ledger_mutated(identity.user_id)
 
     @router.get("/habits/suggestion", response_model=HabitSuggestionResponse)
     def get_habit_suggestion(
@@ -251,20 +277,31 @@ def create_router(
 
     @router.get("/budget/summary", response_model=BudgetSummaryResponse)
     def get_budget_summary(
+        response: Response,
         today: Optional[dt.date] = Query(None, description="Calculation reference date (defaults to today)"),
         days_remaining: Optional[int] = Query(None, gt=0, description="Override remaining days in planning period"),
         identity: AuthIdentity = Depends(get_current_identity),
     ) -> BudgetSummaryResponse:
-        return repo.get_budget_summary(identity.user_id, today=today, days_remaining=days_remaining)
+        summary, revision = repo.get_budget_summary_with_revision(
+            identity.user_id, today=today, days_remaining=days_remaining
+        )
+        response.headers["X-Ledger-Revision"] = str(revision)
+        return summary
 
     @router.get("/reports", response_model=SpendingReportResponse)
-    def get_spending_report(
+    async def get_spending_report(
         period: ReportPeriod = Query("week", description="Aggregation window: week, month, or year"),
         today: Optional[dt.date] = Query(None, description="Reference date (defaults to UTC+7 today)"),
         identity: AuthIdentity = Depends(get_current_identity),
     ) -> SpendingReportResponse:
-        items = repo.list_transactions(identity.user_id)
-        return build_spending_report(items, period=period, today=today)
+        items, revision = repo.list_transactions_with_revision(identity.user_id)
+        return await active_report_service.build_report(
+            user_id=identity.user_id,
+            transactions=items,
+            ledger_revision=revision,
+            period=period,
+            today=today,
+        )
 
     @router.post("/budget/config", status_code=status.HTTP_200_OK)
     def configure_budget(
@@ -299,12 +336,18 @@ def create_router(
 
     @router.get("/goal", response_model=GoalResponse)
     def get_active_goal(
+        response: Response,
         today: Optional[dt.date] = Query(None, description="Calculation reference date"),
         identity: AuthIdentity = Depends(get_current_identity),
     ) -> GoalResponse:
-        goal = repo.get_active_goal(identity.user_id, today=today)
+        goal, revision = repo.get_active_goal_with_revision(identity.user_id, today=today)
+        response.headers["X-Ledger-Revision"] = str(revision)
         if not goal:
-            raise HTTPException(status_code=404, detail="No active goal found")
+            raise HTTPException(
+                status_code=404,
+                detail="No active goal found",
+                headers={"X-Ledger-Revision": str(revision)},
+            )
         return goal
 
     @router.post("/goal", response_model=GoalResponse, status_code=status.HTTP_201_CREATED)
@@ -414,6 +457,7 @@ def create_app(
     voice_parser: VoiceParserProtocol | None = None,
     voice_quota_tracker: VoiceQuotaTracker | None = None,
     voice_storage_hook: VoiceStorageHook | None = None,
+    report_coach: ReportCoachProtocol | None = None,
     *,
     receipt_extractor: ReceiptExtractor | None = None,
     routing_provider: RoutingProvider | None = None,
@@ -457,6 +501,7 @@ def create_app(
         quota_tracker=voice_quota_tracker,
         storage_hook=voice_storage_hook,
     )
+    active_report_service = SpendingReportService(coach=report_coach)
 
     resolved_routing_provider = routing_provider
     if resolved_routing_provider is None:
@@ -476,19 +521,31 @@ def create_app(
     async def lifespan(_app: FastAPI):
         await active_scheduler.start()
         gemini_client = None
-        if voice_parser is None:
+        want_default_voice = voice_parser is None
+        want_default_report = report_coach is None and load_report_coach_enabled()
+        want_default_transport = transport_advisor is None and want_default_voice
+        if want_default_voice or want_default_report:
             try:
                 gemini_settings = load_gemini_settings()
                 if gemini_settings is not None:
                     gemini_client = build_gemini_client(gemini_settings)
-                    active_voice_service.set_parser(
-                        GeminiVoiceParser(
-                            client=gemini_client,
-                            model=gemini_settings.model,
-                            timeout_seconds=gemini_settings.timeout_ms / 1000.0,
+                    if want_default_voice:
+                        active_voice_service.set_parser(
+                            GeminiVoiceParser(
+                                client=gemini_client,
+                                model=gemini_settings.model,
+                                timeout_seconds=gemini_settings.timeout_ms / 1000.0,
+                            )
                         )
-                    )
-                    if transport_advisor is None:
+                    if want_default_report:
+                        active_report_service.set_coach(
+                            GeminiReportCoach(
+                                client=gemini_client,
+                                model=gemini_settings.model,
+                                timeout_seconds=min(15.0, gemini_settings.timeout_ms / 1000.0),
+                            )
+                        )
+                    if want_default_transport:
                         active_transport_service.set_advisor(
                             GeminiTransportAdvisor(
                                 client=gemini_client,
@@ -497,15 +554,18 @@ def create_app(
                             )
                         )
             except Exception as exc:
-                logger.error("%s: gemini configuration failed (%s)", type(exc).__name__, exc)
+                logger.error("%s: Gemini configuration failed (%s)", type(exc).__name__, exc)
 
         try:
             yield
         finally:
             try:
                 if gemini_client is not None:
-                    active_voice_service.set_parser(UnavailableVoiceParser())
-                    if transport_advisor is None:
+                    if want_default_voice:
+                        active_voice_service.set_parser(UnavailableVoiceParser())
+                    if want_default_report:
+                        active_report_service.set_coach(None)
+                    if want_default_transport:
                         active_transport_service.set_advisor(None)
                     try:
                         await gemini_client.aio.aclose()
@@ -545,6 +605,7 @@ def create_app(
         scheduler=active_scheduler,
         orchestrator=active_orchestrator,
         voice_service=active_voice_service,
+        report_service=active_report_service,
     )
     receipt_router = build_receipt_router(get_current_identity, receipt_extractor)
     transport_router = build_transport_router(get_current_identity, active_transport_service)

@@ -1,9 +1,10 @@
 import { useRouter } from 'expo-router';
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../src/auth/AuthContext';
 import { ApiHealthCheck } from '../../src/components/ApiHealthCheck';
+import { PressableScale } from '../../src/components/PressableScale';
 import { MonthCalendar } from '../../src/components/calendar/MonthCalendar';
 import { GreetingHeader } from '../../src/components/dashboard/GreetingHeader';
 import { MonthlyBudgetSummaryCard } from '../../src/components/dashboard/MonthlyBudgetSummaryCard';
@@ -25,7 +26,7 @@ function SessionStatusBar() {
       <View style={styles.sessionContainer}>
         <View style={styles.sessionRow}>
           <Text style={styles.userText}>{student.email ?? student.id}</Text>
-          <Pressable
+          <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Đăng xuất"
             onPress={() => {
@@ -36,7 +37,7 @@ function SessionStatusBar() {
             style={styles.logoutButton}
           >
             <Text style={styles.logoutText}>Đăng xuất</Text>
-          </Pressable>
+          </PressableScale>
         </View>
         {error ? (
           <Text accessibilityLiveRegion="polite" style={styles.errorText}>
@@ -77,7 +78,7 @@ export default function StatsScreen() {
 
         {/* Visible Action Button for Page 17 (docs/carenta-implementation-plan §4 line 100) */}
         <View style={styles.actionContainer}>
-          <Pressable
+          <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Xem lịch chi tiết"
             onPress={() => router.push('/calendar-detail')}
@@ -87,8 +88,8 @@ export default function StatsScreen() {
           >
             <Text style={styles.viewDetailButtonText}>Xem lịch chi tiết</Text>
             <Text style={styles.viewDetailChevron}>›</Text>
-          </Pressable>
-          <Pressable
+          </PressableScale>
+          <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Xem báo cáo và gợi ý AI"
             onPress={() => router.push('/reports')}
@@ -98,8 +99,19 @@ export default function StatsScreen() {
           >
             <Text style={styles.viewDetailButtonText}>Xem báo cáo & gợi ý AI</Text>
             <Text style={styles.viewDetailChevron}>›</Text>
-          </Pressable>
-          <Pressable
+          </PressableScale>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel="Xem lịch sử giao dịch"
+            onPress={() => router.push('/transactions')}
+            hitSlop={8}
+            style={({ pressed }) => [styles.viewReportsButton, pressed && styles.pressed]}
+            testID="view-transactions-button"
+          >
+            <Text style={styles.viewDetailButtonText}>Lịch sử giao dịch</Text>
+            <Text style={styles.viewDetailChevron}>›</Text>
+          </PressableScale>
+          <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Tìm đường tiết kiệm"
             onPress={() => router.push('/transport')}
@@ -114,7 +126,7 @@ export default function StatsScreen() {
               </Text>
             </View>
             <Text style={styles.viewDetailChevron}>›</Text>
-          </Pressable>
+          </PressableScale>
         </View>
 
         {/* Monthly Budget Summary Card */}

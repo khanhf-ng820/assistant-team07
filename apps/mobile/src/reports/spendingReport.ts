@@ -144,13 +144,16 @@ export function buildLocalSpendingReport(
 
   const periodLabel = period === 'week' ? 'Tuần này' : period === 'month' ? 'Tháng này' : 'Năm nay';
   const nudges: CoachingNudgeItem[] = [];
+  const coveredCategories = new Set<string>();
 
   if (totalExpense === 0) {
     nudges.push({
       id: 'empty-period',
       title: 'Chưa có chi tiêu trong kỳ',
-      message: 'Ghi lại giao dịch đầu tiên để xem biểu đồ và nhận gợi ý tiết kiệm từ AI.',
+      message: 'Chưa ghi nhận khoản chi nào trong khoảng thời gian này.',
+      advice: 'Ghi lại giao dịch đầu tiên để xem biểu đồ và nhận gợi ý tiết kiệm từ AI.',
       severity: 'positive',
+      badge_label: 'Tiếp tục phát huy',
       category: null,
       suggested_daily_cut: 0,
     });
@@ -164,26 +167,89 @@ export function buildLocalSpendingReport(
           nudges.push({
             id: `spike-${cat.category}`,
             title: `${cat.category} tăng ${pct}%`,
-            message: `${periodLabel} bạn chi cho ${cat.category} tăng ${pct}% (${formatVnd(cat.amount)}). Hãy giảm ${formatVnd(dailyCut)}/ngày để giữ ngân sách.`,
+            message: `${periodLabel} bạn chi cho ${cat.category} tăng ${pct}% so với kỳ trước (${formatVnd(cat.amount)}).`,
+            advice: `Hãy giảm khoảng ${formatVnd(dailyCut)}/ngày ở nhóm ${cat.category} để giữ ngân sách.`,
             severity: 'warning',
+            badge_label: 'Cần điều chỉnh gấp',
             category: cat.category,
             suggested_daily_cut: dailyCut,
           });
+          coveredCategories.add(cat.category);
+          if (nudges.length >= 2) break;
+        }
+      }
+    }
+
+    if (nudges.length === 0 && categories.length > 1 && categories[0].percentage >= 45) {
+      const top = categories[0];
+      const dailyCut = Math.max(5000, Math.floor(top.amount / (days * 4) / 1000) * 1000);
+      nudges.push({
+        id: `concentrated-${top.category}`,
+        title: `${top.category} chiếm ${top.percentage.toFixed(1)}% tổng chi`,
+        message: `${periodLabel} chi tiêu đang tập trung nhiều vào ${top.category} (${formatVnd(top.amount)}).`,
+        advice: `Cân nhắc đặt hạn mức riêng cho ${top.category} và giảm ${formatVnd(dailyCut)}/ngày.`,
+        severity: 'warning',
+        badge_label: 'Cần điều chỉnh gấp',
+        category: top.category,
+        suggested_daily_cut: dailyCut,
+      });
+      coveredCategories.add(top.category);
+    }
+
+    for (const cat of categories) {
+      if (coveredCategories.has(cat.category)) continue;
+      const prev = prevCatTotals.get(cat.category) ?? 0;
+      if (prev > 0 && cat.amount < prev) {
+        const pctDrop = Math.round(((prev - cat.amount) * 100) / prev);
+        if (pctDrop >= 10) {
+          const saved = prev - cat.amount;
+          nudges.push({
+            id: `improved-${cat.category}`,
+            title: `${cat.category} giảm ${pctDrop}%`,
+            message: `Bạn đã chi ít hơn ${formatVnd(saved)} cho ${cat.category} so với kỳ trước.`,
+            advice: 'Tiếp tục duy trì thói quen tốt này và chuyển phần dư vào Hũ tiết kiệm.',
+            severity: 'positive',
+            badge_label: 'Tiếp tục phát huy',
+            category: cat.category,
+            suggested_daily_cut: 0,
+          });
+          coveredCategories.add(cat.category);
           break;
         }
       }
     }
 
-    if (nudges.length === 0 && categories.length > 0) {
+    if (
+      prevTotalExpense > 0 &&
+      totalExpense <= prevTotalExpense &&
+      !nudges.some((n) => n.severity === 'positive') &&
+      categories.length > 0
+    ) {
       const top = categories[0];
-      const dailyCut = Math.max(5000, Math.floor(top.amount / (days * 4) / 1000) * 1000);
       nudges.push({
-        id: 'top-category',
-        title: `Nhóm chi chính: ${top.category}`,
-        message: `${top.category} chiếm ${top.percentage.toFixed(1)}% tổng chi (${formatVnd(top.amount)}). Thử tiết kiệm ${formatVnd(dailyCut)}/ngày từ nhóm này.`,
-        severity: 'info',
+        id: 'on-track',
+        title: 'Chi tiêu trong tầm kiểm soát',
+        message: `${periodLabel} tổng chi ${formatVnd(totalExpense)} thấp hơn hoặc bằng kỳ trước (${formatVnd(prevTotalExpense)}).`,
+        advice: `Duy trì nhịp chi tiêu hiện tại và để ý nhóm chi chính (${top.category}).`,
+        severity: 'positive',
+        badge_label: 'Tiếp tục phát huy',
         category: top.category,
-        suggested_daily_cut: dailyCut,
+        suggested_daily_cut: 0,
+      });
+    }
+
+    if (categories.length > 0 && nudges.length < 3) {
+      const watchCat = categories.find((c) => !coveredCategories.has(c.category)) ?? categories[0];
+      const dailyAvg = Math.round(watchCat.amount / Math.max(1, days));
+      nudges.push({
+        id: `watch-${watchCat.category}`,
+        title: `Theo dõi nhóm ${watchCat.category}`,
+        message: `${watchCat.category} chiếm ${watchCat.percentage.toFixed(1)}% tổng chi (${formatVnd(watchCat.amount)}, ~${formatVnd(dailyAvg)}/ngày).`,
+        advice: `Ghi chú rõ các khoản nhỏ trong nhóm ${watchCat.category} để tránh dồn chi cuối kỳ.`,
+        severity: 'info',
+        badge_label: 'Theo dõi',
+        category: watchCat.category,
+        suggested_daily_cut: 0,
       });
     }
   }

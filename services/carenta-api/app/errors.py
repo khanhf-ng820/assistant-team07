@@ -38,11 +38,18 @@ class ApiErrorEnvelope(BaseModel):
 class ApiHttpError(Exception):
     """Domain HTTP error carrying a stable machine code and safe client message."""
 
-    def __init__(self, status_code: int, code: str, message: str) -> None:
+    def __init__(
+        self,
+        status_code: int,
+        code: str,
+        message: str,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.message = message
+        self.headers = dict(headers) if headers else None
 
 
 def resolve_request_id(request: Request) -> str:
@@ -58,16 +65,25 @@ def resolve_request_id(request: Request) -> str:
 
 
 def _error_response(
-    request: Request, status_code: int, code: str, message: str
+    request: Request,
+    status_code: int,
+    code: str,
+    message: str,
+    extra_headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     request_id = resolve_request_id(request)
     payload = ApiErrorEnvelope(
         error=ApiErrorDetail(code=code, message=message, request_id=request_id)
     ).model_dump()
+    headers = {"X-Request-ID": request_id}
+    if extra_headers:
+        for key, value in extra_headers.items():
+            if key.lower() != "x-request-id":
+                headers[key] = value
     return JSONResponse(
         status_code=status_code,
         content=payload,
-        headers={"X-Request-ID": request_id},
+        headers=headers,
     )
 
 
@@ -83,7 +99,9 @@ def register_error_handlers(application: FastAPI) -> None:
 
     @application.exception_handler(ApiHttpError)
     async def handle_api_http_error(request: Request, exc: ApiHttpError) -> JSONResponse:
-        return _error_response(request, exc.status_code, exc.code, exc.message)
+        return _error_response(
+            request, exc.status_code, exc.code, exc.message, extra_headers=exc.headers
+        )
 
     @application.exception_handler(StarletteHTTPException)
     async def handle_http_exception(
@@ -91,7 +109,14 @@ def register_error_handlers(application: FastAPI) -> None:
     ) -> JSONResponse:
         code = _STATUS_CODES.get(exc.status_code, f"HTTP_{exc.status_code}")
         message = exc.detail if isinstance(exc.detail, str) and exc.detail else "Request failed."
-        return _error_response(request, exc.status_code, code, message)
+        extra_headers = (
+            {str(k): str(v) for k, v in exc.headers.items()}
+            if getattr(exc, "headers", None)
+            else None
+        )
+        return _error_response(
+            request, exc.status_code, code, message, extra_headers=extra_headers
+        )
 
     @application.exception_handler(RequestValidationError)
     async def handle_validation_error(

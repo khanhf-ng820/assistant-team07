@@ -1,10 +1,11 @@
 import React from 'react';
-import { Text } from 'react-native';
+import { Text, StyleSheet, View } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Button } from '../src/components/Button';
 import { Card } from '../src/components/Card';
 import { CaptureChooser } from '../src/components/CaptureChooser';
 import { Header } from '../src/components/Header';
+import { PressableScale } from '../src/components/PressableScale';
 import { Toast } from '../src/components/Toast';
 import { selectCaptureChooserOption } from './helpers/captureChooser';
 import { colors, radius, shadows, spacing, theme, typography } from '../src/theme';
@@ -275,5 +276,146 @@ describe('CaptureChooser Integration', () => {
     expect(sheet.props.onStartShouldSetResponder()).toBe(true);
     await fireEvent.press(screen.getByTestId('capture-backdrop'));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('PressableScale Component', () => {
+  it('handles pressIn/pressOut spring feedback, callback styles, and disabled state', async () => {
+    const onPress = jest.fn();
+    const onPressIn = jest.fn();
+    const onPressOut = jest.fn();
+
+    await render(
+      <PressableScale
+        testID="pressable-scale-btn"
+        onPress={onPress}
+        onPressIn={onPressIn}
+        onPressOut={onPressOut}
+        style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
+      >
+        <Text>Nhấn thử</Text>
+      </PressableScale>
+    );
+
+    const btn = screen.getByTestId('pressable-scale-btn');
+    await fireEvent(btn, 'pressIn');
+    const pressedStyle = StyleSheet.flatten(btn.props.style);
+    const readAnim = (val: unknown): number => {
+      if (typeof val === 'number') return val;
+      if (typeof val === 'object' && val !== null && '__getValue' in val) {
+        return (val as { __getValue: () => number }).__getValue();
+      }
+      return Number(val);
+    };
+    // Caller opacity (0.5) must be composed with opacityAnim rather than overwritten
+    expect(readAnim(pressedStyle?.opacity)).toBeCloseTo(0.5, 1);
+
+    await fireEvent(btn, 'pressOut');
+    await fireEvent.press(btn);
+    expect(onPressIn).toHaveBeenCalledTimes(1);
+    expect(onPressOut).toHaveBeenCalledTimes(1);
+    expect(onPress).toHaveBeenCalledTimes(1);
+
+    const disabledPress = jest.fn();
+    await render(
+      <PressableScale testID="pressable-scale-disabled" disabled onPress={disabledPress}>
+        <Text>Bị khóa</Text>
+      </PressableScale>
+    );
+    await fireEvent.press(screen.getByTestId('pressable-scale-disabled'));
+    expect(disabledPress).not.toHaveBeenCalled();
+
+    // Button forwards width/flex/height layout props to Animated.View wrapper and fills inner Pressable height while keeping 48dp minimum
+    await render(<Button title="Chia đều" style={{ flex: 1, width: '50%' }} testID="flex-btn" />);
+    const flexBtn = screen.getByTestId('flex-btn');
+    expect(StyleSheet.flatten(flexBtn.parent?.props.style)).toMatchObject({ flex: 1, width: '50%' });
+    expect(StyleSheet.flatten(flexBtn.props.style)).toMatchObject({
+      width: '100%',
+      flexGrow: 1,
+      minHeight: 48,
+    });
+
+    await render(
+      <View style={{ height: 140 }}>
+        <Button title="Cao" style={{ height: 80 }} testID="tall-btn" />
+      </View>
+    );
+    const tallBtn = screen.getByTestId('tall-btn');
+    expect(StyleSheet.flatten(tallBtn.parent?.props.style)).toMatchObject({ height: 80 });
+    expect(StyleSheet.flatten(tallBtn.props.style)).toMatchObject({
+      flexGrow: 1,
+      minHeight: 48,
+    });
+
+    // PressableScale composes animated scale with caller transforms (enabled & disabled)
+    await render(
+      <PressableScale
+        testID="transformed-pressable"
+        style={{ transform: [{ translateY: -18 }] }}
+      >
+        <Text>Add</Text>
+      </PressableScale>
+    );
+    const transformed = screen.getByTestId('transformed-pressable');
+    const resolvedTransform = StyleSheet.flatten(transformed.props.style)?.transform;
+    expect(resolvedTransform).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ translateY: -18 }),
+        expect.objectContaining({ scale: expect.anything() }),
+      ])
+    );
+  });
+
+  it('resets scale and opacity animations back to 1 when disabled becomes true mid-press', async () => {
+    const { rerender } = await render(
+      <PressableScale
+        testID="mid-press-scale"
+        style={({ pressed }) => ({ borderWidth: pressed ? 2 : 1 })}
+      >
+        {({ pressed }) => <Text testID="mid-press-label">{pressed ? 'Pressed' : 'Idle'}</Text>}
+      </PressableScale>
+    );
+
+    const node = screen.getByTestId('mid-press-scale');
+    await fireEvent(node, 'pressIn');
+    expect(screen.getByTestId('mid-press-label')).toHaveTextContent('Pressed');
+
+    // Flip disabled=true without firing pressOut: pressed callback resets and animated style is cleared
+    await rerender(
+      <PressableScale
+        testID="mid-press-scale"
+        disabled
+        style={({ pressed }) => ({ borderWidth: pressed ? 2 : 1 })}
+      >
+        {({ pressed }) => <Text testID="mid-press-label">{pressed ? 'Pressed' : 'Idle'}</Text>}
+      </PressableScale>
+    );
+
+    expect(screen.getByTestId('mid-press-label')).toHaveTextContent('Idle');
+    expect(StyleSheet.flatten(screen.getByTestId('mid-press-scale').props.style)).toMatchObject({
+      borderWidth: 1,
+    });
+
+    // Re-enabling keeps scale=1 and opacity=1 instead of staying stuck shrunk/dimmed
+    await rerender(
+      <PressableScale
+        testID="mid-press-scale"
+        disabled={false}
+        style={({ pressed }) => ({ borderWidth: pressed ? 2 : 1 })}
+      >
+        {({ pressed }) => <Text testID="mid-press-label">{pressed ? 'Pressed' : 'Idle'}</Text>}
+      </PressableScale>
+    );
+
+    const reenabledStyle = StyleSheet.flatten(screen.getByTestId('mid-press-scale').props.style);
+    const readAnimNumber = (val: unknown): unknown =>
+      typeof val === 'object' && val !== null && '__getValue' in val
+        ? (val as { __getValue: () => number }).__getValue()
+        : val;
+    expect(readAnimNumber(reenabledStyle?.opacity)).toBe(1);
+    const scaleEntry = (reenabledStyle?.transform as { scale?: unknown }[])?.find(
+      (entry) => entry.scale !== undefined
+    );
+    expect(readAnimNumber(scaleEntry?.scale)).toBe(1);
   });
 });
