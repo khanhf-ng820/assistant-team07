@@ -300,23 +300,34 @@ export function LedgerProvider({
     let txTimeRetryScheduled = false;
     const initialSeq = ledgerMutationSeqRef.current;
 
-    const scheduleGoalRetry = (attempt: number) => {
-      if (cancelled || attempt >= 5 || goalRetryTimer !== null) {
+    const scheduleGoalRetry = (attempt: number, startProfileWriteGen: number) => {
+      if (
+        cancelled ||
+        attempt >= 5 ||
+        goalRetryTimer !== null ||
+        profileWriteGenRef.current !== startProfileWriteGen
+      ) {
         return;
       }
       goalRetryTimer = setTimeout(() => {
         goalRetryTimer = null;
-        if (!cancelled) {
-          void retryGoalOnly(attempt);
+        if (!cancelled && profileWriteGenRef.current === startProfileWriteGen) {
+          void retryGoalOnly(attempt, startProfileWriteGen);
         }
       }, 250);
     };
 
-    const retryGoalOnly = async (attempt: number): Promise<void> => {
-      if (cancelled || typeof auth.apiClient.getActiveGoal !== 'function') {
+    const retryGoalOnly = async (
+      attempt: number,
+      startProfileWriteGen: number
+    ): Promise<void> => {
+      if (
+        cancelled ||
+        profileWriteGenRef.current !== startProfileWriteGen ||
+        typeof auth.apiClient.getActiveGoal !== 'function'
+      ) {
         return;
       }
-      const startProfileWriteGen = profileWriteGenRef.current;
       let goalAbsentRevision: number | undefined;
       let goalTransientFailure = false;
       try {
@@ -337,13 +348,13 @@ export function LedgerProvider({
           return;
         }
         if (goalTransientFailure) {
-          scheduleGoalRetry(attempt + 1);
+          scheduleGoalRetry(attempt + 1, startProfileWriteGen);
           return;
         }
         const summaryRev = summaryResult.ledgerRevision;
         const goalRev = goalResult?.ledgerRevision ?? goalAbsentRevision;
         if (summaryRev !== undefined && goalRev !== undefined && summaryRev !== goalRev) {
-          scheduleGoalRetry(attempt + 1);
+          scheduleGoalRetry(attempt + 1, startProfileWriteGen);
           return;
         }
         if (
@@ -351,7 +362,7 @@ export function LedgerProvider({
           appliedLedgerRevisionRef.current !== null &&
           goalRev < appliedLedgerRevisionRef.current
         ) {
-          scheduleGoalRetry(attempt + 1);
+          scheduleGoalRetry(attempt + 1, startProfileWriteGen);
           return;
         }
         if (goalResult) {
@@ -362,8 +373,12 @@ export function LedgerProvider({
           );
         }
       } catch (err) {
-        if (!cancelled && (!isApiError(err) || err.retryable)) {
-          scheduleGoalRetry(attempt + 1);
+        if (
+          !cancelled &&
+          profileWriteGenRef.current === startProfileWriteGen &&
+          (!isApiError(err) || err.retryable)
+        ) {
+          scheduleGoalRetry(attempt + 1, startProfileWriteGen);
         }
       }
     };
@@ -538,7 +553,7 @@ export function LedgerProvider({
 
           if (goalReadFailed && !goalRetryScheduled) {
             goalRetryScheduled = true;
-            scheduleGoalRetry(0);
+            scheduleGoalRetry(0, profileWriteGenRef.current);
           }
 
           if (!hasServerState) {
@@ -1019,6 +1034,15 @@ export function LedgerProvider({
             if (!isRefreshActive()) {
               return;
             }
+            if (
+              ledgerMutationSeqRef.current !== activeSeq ||
+              hydrationPublishSeqRef.current !== activeHydrationSeq
+            ) {
+              if (attempt < MAX_DELETE_REFRESH_RETRIES) {
+                scheduleDeleteRetry(attempt + 1);
+              }
+              return;
+            }
             const summaryRev = summaryResult.ledgerRevision;
             const txRev = txListResult?.ledgerRevision;
             const effectiveRev = summaryRev ?? txRev;
@@ -1027,15 +1051,6 @@ export function LedgerProvider({
               appliedLedgerRevisionRef.current !== null &&
               effectiveRev < appliedLedgerRevisionRef.current
             ) {
-              return;
-            }
-            if (
-              ledgerMutationSeqRef.current !== activeSeq ||
-              hydrationPublishSeqRef.current !== activeHydrationSeq
-            ) {
-              if (attempt < MAX_DELETE_REFRESH_RETRIES) {
-                scheduleDeleteRetry(attempt + 1);
-              }
               return;
             }
 

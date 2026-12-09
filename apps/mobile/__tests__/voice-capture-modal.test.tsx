@@ -2463,6 +2463,10 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
 
       // Advance Vietnam date between timeout and retry
       todaySpy.mockReturnValue('2026-12-07');
+      expect(screen.getByTestId('voice-draft-date')).toHaveTextContent(
+        'Thử lại theo ngày (Chủ Nhật, 6 tháng 12, 2026)'
+      );
+      expect(screen.getByTestId('voice-draft-date')).not.toHaveTextContent(/Hôm nay/);
 
       await fireEvent.press(screen.getByTestId('voice-draft-confirm-button'));
       await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
@@ -2589,7 +2593,7 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
                   merchant: null,
                   description: 'Cà phê',
                   recognized_text: 'cà phê 15k, sách 80k',
-                  occurred_on: '2026-12-06',
+                  occurred_on: null,
                   timestamp: null,
                   uncertain_fields: [],
                   has_low_confidence: false,
@@ -2600,7 +2604,7 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
                       category: 'food',
                       merchant: null,
                       description: 'Cà phê',
-                      occurred_on: '2026-12-06',
+                      occurred_on: null,
                       timestamp: null,
                       uncertain_fields: [],
                       has_low_confidence: false,
@@ -2646,12 +2650,20 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
         expect(screen.getByTestId('voice-draft-item-pending-1')).toBeTruthy();
       });
 
-      // Saved item 0 retains confirmed request value (18.000) and editedItems still stores item 1's edit
+      // Saved item 0 retains confirmed request value (18.000) and first request's date (Chủ Nhật, 6 tháng 12, 2026),
+      // while editedItems still stores item 1's edit
       expect(within(screen.getByTestId('voice-draft-item-0')).getByText(/18\.000/)).toBeTruthy();
+      expect(
+        within(screen.getByTestId('voice-draft-item-0')).getByText('Chủ Nhật, 6 tháng 12, 2026')
+      ).toBeTruthy();
       const persisted = getPendingVoiceBatch('student-multi-edit-preserve');
       expect(persisted?.editedItems[0]?.amount).toBe(18000);
+      expect(persisted?.editedItems[0]?.occurred_on).toBe('2026-12-06');
       expect(persisted?.editedItems[1]?.amount).toBe(95000);
       await firstSession.unmount();
+
+      // Advance Vietnam date before reopening the modal
+      todaySpy.mockReturnValue('2026-12-07');
 
       // Recover in a new modal session and trigger definitive rejection on item 1
       const resumed = await render(
@@ -2668,6 +2680,9 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
         expect(screen.getByTestId('voice-draft-item-saved-0')).toBeTruthy();
         expect(screen.getByTestId('voice-draft-item-pending-1')).toBeTruthy();
         expect(within(screen.getByTestId('voice-draft-item-0')).getByText(/18\.000/)).toBeTruthy();
+        expect(
+          within(screen.getByTestId('voice-draft-item-0')).getByText('Chủ Nhật, 6 tháng 12, 2026')
+        ).toBeTruthy();
       });
 
       await fireEvent.press(screen.getByTestId('voice-draft-confirm-multiple-button'));

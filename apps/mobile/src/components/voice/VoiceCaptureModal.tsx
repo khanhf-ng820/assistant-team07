@@ -1163,16 +1163,10 @@ function VoiceCaptureModalBody({
                   saveError={saveError}
                   confirmDisabled={isSingleDraftDeleted}
                   fallbackDate={
-                    pendingSingleDate ??
-                    (auth?.isApiConfigured ? undefined : ledger?.selectedDate || todayIsoDate())
+                    auth?.isApiConfigured ? undefined : ledger?.selectedDate || todayIsoDate()
                   }
-                  resolveFallbackDate={
-                    pendingSingleDate
-                      ? undefined
-                      : auth?.isApiConfigured
-                        ? todayInVietnam
-                        : undefined
-                  }
+                  frozenFallbackDate={pendingSingleDate}
+                  resolveFallbackDate={auth?.isApiConfigured ? todayInVietnam : undefined}
                   needsLargeConfirmation={
                     pendingLargeSingleAmount !== null &&
                     pendingLargeSingleAmount === activeDraft.amount

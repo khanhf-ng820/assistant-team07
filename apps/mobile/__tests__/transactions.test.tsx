@@ -2072,6 +2072,11 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
       fromCache: false;
       ledgerRevision: number;
     }) => void;
+    let resolveReplacementSummary!: (val: {
+      data: BudgetSummaryResponse;
+      fromCache: false;
+      ledgerRevision: number;
+    }) => void;
     let deleteSummaryCalls = 0;
 
     const txKept: TransactionResponse = {
@@ -2142,11 +2147,13 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
           ledgerRevision: 3,
         };
       }
-      return {
-        data: { ...summaryBase, cash: 485000, daily_budget: 24250 },
-        fromCache: false as const,
-        ledgerRevision: 4,
-      };
+      return new Promise<{
+        data: BudgetSummaryResponse;
+        fromCache: false;
+        ledgerRevision: number;
+      }>((resolve) => {
+        resolveReplacementSummary = resolve;
+      });
     });
 
     const listTransactionsRace = jest.fn(async () => {
@@ -2169,7 +2176,7 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
         return {
           data: { items: [txKept], total: 1, total_income: 0, total_expense: 15000 },
           fromCache: false as const,
-          ledgerRevision: 2,
+          ledgerRevision: 3,
         };
       }
       if (listCallsAfterDelete === 2) {
@@ -2250,8 +2257,8 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
 
     await waitFor(() => expect(screen.getByTestId('hd-balance')).toHaveTextContent('460000'));
 
-    // Pending delete refresh resolves at rev=3 (not older than published rev=3, but hydrationPublishSeqRef changed) ->
-    // schedules a fresh bounded read at rev=4 instead of discarding reconciliation or applying 400000
+    // Pending delete refresh resolves with matching summary & list rev=3 (no revision mismatch),
+    // but hydrationPublishSeqRef changed -> schedules replacement read without overwriting rev=3 hydration state
     await act(async () => {
       resolveDeleteRefreshSummary({
         data: { ...summaryBase, cash: 400000, daily_budget: 20000 },
@@ -2261,8 +2268,21 @@ describe('TransactionsHistoryScreen & deleteTransaction', () => {
       await deletePromise;
     });
 
+    await waitFor(() => expect(resolveReplacementSummary).toBeDefined());
+    expect(screen.getByTestId('hd-balance')).toHaveTextContent('460000');
+    expect(screen.getByTestId('hd-limit')).toHaveTextContent('23000');
+
+    await act(async () => {
+      resolveReplacementSummary({
+        data: { ...summaryBase, cash: 485000, daily_budget: 24250 },
+        fromCache: false,
+        ledgerRevision: 4,
+      });
+    });
+
     await waitFor(() => {
       expect(screen.getByTestId('hd-balance')).toHaveTextContent('485000');
+      expect(screen.getByTestId('hd-limit')).toHaveTextContent('24250');
       expect(screen.getByTestId('hd-count')).toHaveTextContent('1');
     });
 

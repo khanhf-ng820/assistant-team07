@@ -19,6 +19,7 @@ export interface VoiceDraftReviewSheetProps {
   saveError?: string | null;
   confirmDisabled?: boolean;
   fallbackDate?: string;
+  frozenFallbackDate?: string | null;
   resolveFallbackDate?: () => string;
   needsLargeConfirmation?: boolean;
   savedIndices?: number[];
@@ -117,6 +118,7 @@ export function VoiceDraftReviewSheet({
   saveError,
   confirmDisabled = false,
   fallbackDate,
+  frozenFallbackDate = null,
   resolveFallbackDate,
   needsLargeConfirmation = false,
   savedIndices = [],
@@ -133,15 +135,16 @@ export function VoiceDraftReviewSheet({
   onEditManual,
   onCancel,
 }: VoiceDraftReviewSheetProps) {
-  const isLiveFallback = fallbackDate === undefined || resolveFallbackDate !== undefined;
+  const isFrozenFallback = Boolean(frozenFallbackDate);
+  const isLiveFallback =
+    !isFrozenFallback && (fallbackDate === undefined || resolveFallbackDate !== undefined);
   const resolveEffectiveDate = useCallback(
     () => (resolveFallbackDate ? resolveFallbackDate() : (fallbackDate ?? todayInVietnam())),
     [fallbackDate, resolveFallbackDate]
   );
   const [liveFallbackDate, setLiveFallbackDate] = useState<string>(() => resolveEffectiveDate());
-  const effectiveFallbackDate = isLiveFallback
-    ? liveFallbackDate
-    : (fallbackDate ?? liveFallbackDate);
+  const effectiveFallbackDate =
+    frozenFallbackDate ?? (isLiveFallback ? liveFallbackDate : (fallbackDate ?? liveFallbackDate));
 
   useEffect(() => {
     if (!isLiveFallback) {
@@ -158,10 +161,12 @@ export function VoiceDraftReviewSheet({
       midnightTimer = setTimeout(() => {
         syncDate();
         if (mounted) {
-          scheduleNextMidnight();
+          syncDate();
+    scheduleNextMidnight();
         }
       }, msUntilVietnamMidnight());
     };
+    syncDate();
     scheduleNextMidnight();
     const subscription = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
@@ -732,9 +737,11 @@ export function VoiceDraftReviewSheet({
           <Text testID="voice-draft-date" style={styles.detailValue}>
             {draft.occurred_on
               ? formatVietnameseDate(draft.occurred_on)
-              : draft.uncertain_fields.includes('occurred_on')
-                ? `Chưa rõ ngày (lưu ${formatVietnameseDate(effectiveFallbackDate)})`
-                : `Hôm nay (${formatVietnameseDate(effectiveFallbackDate)})`}
+              : frozenFallbackDate
+                ? `Thử lại theo ngày (${formatVietnameseDate(frozenFallbackDate)})`
+                : draft.uncertain_fields.includes('occurred_on')
+                  ? `Chưa rõ ngày (lưu ${formatVietnameseDate(effectiveFallbackDate)})`
+                  : `Hôm nay (${formatVietnameseDate(effectiveFallbackDate)})`}
           </Text>
         </View>
       </View>
