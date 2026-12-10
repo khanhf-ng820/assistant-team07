@@ -23,8 +23,11 @@ export function PendingCaptureBanner({
   const [summary, setSummary] = useState<PendingCaptureListResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const canFetchPending =
+    isApiSessionReady && typeof apiClient?.listPendingCaptures === 'function';
+
   const loadPending = useCallback(async () => {
-    if (!isApiSessionReady) {
+    if (!canFetchPending) {
       setSummary(null);
       setError(null);
       return;
@@ -36,10 +39,10 @@ export function PendingCaptureBanner({
     } catch (err) {
       setError(formatApiError(err, 'Không thể tải đơn Shopee chờ duyệt.'));
     }
-  }, [apiClient, isApiSessionReady]);
+  }, [apiClient, canFetchPending]);
 
   useEffect(() => {
-    if (!isApiSessionReady) {
+    if (!canFetchPending) {
       return;
     }
     let cancelled = false;
@@ -59,9 +62,9 @@ export function PendingCaptureBanner({
     return () => {
       cancelled = true;
     };
-  }, [apiClient, isApiSessionReady, refreshTrigger]);
+  }, [apiClient, canFetchPending, refreshTrigger]);
 
-  if (!isApiSessionReady) {
+  if (!canFetchPending) {
     return null;
   }
 
