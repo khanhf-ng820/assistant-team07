@@ -555,6 +555,11 @@ def create_app(
         repo=active_repo,
         on_transaction_recorded=active_orchestrator.on_transaction_recorded,
     )
+    active_orchestrator.set_itemized_summary_provider(
+        lambda user_id, today: active_email_ingest_service.get_itemized_stats(
+            user_id, period="month", today=today
+        )
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):

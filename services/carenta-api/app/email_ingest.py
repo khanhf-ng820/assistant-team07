@@ -19,15 +19,18 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from app.auth import AuthIdentity
 from app.errors import ApiHttpError
+from app.reports import _period_bounds
 from app.repository import (
     DeletedIdempotencyKeyError,
     IdempotencyConflictError,
     InMemoryRepository,
+    get_current_date,
 )
-from app.schemas import BudgetSummaryResponse, TransactionCreate, TransactionResponse
+from app.schemas import BudgetSummaryResponse, ReportPeriod, TransactionCreate, TransactionResponse
 from app.settings import DEFAULT_FORWARDING_DOMAIN
 from app.validation import MAX_AMOUNT_VND, FinancialInputError
 from app.shopee_parser import (
+    ITEM_TAXONOMY,
     LOCAL_TZ,
     DeterministicShopeeEmailParser,
     EmailParserInput,
@@ -54,7 +57,10 @@ __all__ = [
     "GmailVerificationState",
     "InMemoryForwardingAliasStore",
     "InMemoryPendingCaptureStore",
+    "ITEM_CATEGORY_LABELS",
     "ItemCategory",
+    "ItemizedCategoryBreakdown",
+    "ItemizedStatsResponse",
     "OrderItemResponse",
     "ParsedOrderItem",
     "ParsedShopeeEmail",
@@ -65,6 +71,7 @@ __all__ = [
     "PendingCaptureReviewRequest",
     "PendingCaptureReviewResponse",
     "PendingCaptureStatus",
+    "TopPurchasedItem",
     "build_email_ingest_router",
 ]
 
@@ -183,6 +190,44 @@ class PendingCaptureReviewResponse(BaseModel):
     pending_capture: PendingCaptureResponse
     transaction: TransactionResponse | None = None
     budget_summary: BudgetSummaryResponse | None = None
+
+
+ITEM_CATEGORY_LABELS: dict[ItemCategory, str] = {
+    "study": "Học tập",
+    "snacks_drinks": "Ăn vặt & Đồ uống",
+    "fashion": "Thời trang",
+    "tech_accessories": "Phụ kiện & Công nghệ",
+    "personal_care": "Chăm sóc cá nhân",
+    "dorm_living": "Đồ dùng phòng trọ",
+    "other": "Khác",
+}
+
+
+class ItemizedCategoryBreakdown(BaseModel):
+    category: ItemCategory
+    label: str
+    amount: int
+    item_count: int
+    percentage: float
+
+
+class TopPurchasedItem(BaseModel):
+    name: str
+    item_category: ItemCategory
+    quantity: int
+    total_amount: int
+    order_count: int
+
+
+class ItemizedStatsResponse(BaseModel):
+    period: ReportPeriod
+    start_date: str
+    end_date: str
+    total_amount: int
+    total_items: int
+    order_count: int
+    categories: list[ItemizedCategoryBreakdown]
+    top_items: list[TopPurchasedItem]
 
 
 @dataclass
@@ -729,6 +774,139 @@ class InMemoryPendingCaptureStore:
             budget_summary=repo.get_budget_summary(owner_id),
         )
 
+    def get_itemized_stats(
+        self,
+        owner_id: str,
+        *,
+        repo: InMemoryRepository,
+        period: ReportPeriod = "month",
+        today: dt.date | None = None,
+        start_date: dt.date | None = None,
+        end_date: dt.date | None = None,
+        top_limit: int = 5,
+    ) -> ItemizedStatsResponse:
+        if (start_date is None) != (end_date is None):
+            raise ApiHttpError(
+                422,
+                "INVALID_DATE_RANGE",
+                "Both start_date and end_date are required together.",
+            )
+        if start_date is not None and end_date is not None:
+            if start_date > end_date:
+                raise ApiHttpError(
+                    422,
+                    "INVALID_DATE_RANGE",
+                    "start_date must be on or before end_date.",
+                )
+            range_start, range_end = start_date, end_date
+        else:
+            ref_date = today or get_current_date()
+            range_start, range_end, _, _ = _period_bounds(period, ref_date)
+
+        with self._lock:
+            captures = list(self._captures_by_owner.get(owner_id, []))
+
+        cat_amounts: dict[ItemCategory, int] = {cat: 0 for cat in ITEM_TAXONOMY}
+        cat_counts: dict[ItemCategory, int] = {cat: 0 for cat in ITEM_TAXONOMY}
+        top_agg: dict[tuple[str, ItemCategory], dict[str, int | str | set[str]]] = {}
+        order_ids_included: set[str] = set()
+        total_amount = 0
+        total_items = 0
+
+        for capture in captures:
+            if capture.status not in ("confirmed", "attached"):
+                continue
+
+            tx_id = capture.confirmed_transaction_id
+            if tx_id is None:
+                tx_id = next(
+                    (it.transaction_id for it in capture.order_items if it.transaction_id),
+                    None,
+                )
+            if tx_id is None:
+                continue
+
+            linked_tx = repo.get_transaction(owner_id, tx_id)
+            effective_date = (
+                linked_tx.date
+                if linked_tx is not None
+                else dt.date.fromisoformat(capture.order_date)
+            )
+            if not (range_start <= effective_date <= range_end):
+                continue
+
+            order_ids_included.add(capture.id)
+            for item in capture.order_items:
+                item_tx_id = item.transaction_id or capture.confirmed_transaction_id
+                if item_tx_id is None:
+                    continue
+                cat = item.item_category
+                cat_amounts[cat] += item.line_total
+                cat_counts[cat] += item.quantity
+                total_amount += item.line_total
+                total_items += item.quantity
+
+                agg_key = (item.name.strip().lower(), cat)
+                entry = top_agg.get(agg_key)
+                if entry is None:
+                    top_agg[agg_key] = {
+                        "name": item.name.strip(),
+                        "quantity": item.quantity,
+                        "total_amount": item.line_total,
+                        "orders": {capture.id},
+                    }
+                else:
+                    entry["quantity"] = int(entry["quantity"]) + item.quantity
+                    entry["total_amount"] = int(entry["total_amount"]) + item.line_total
+                    cast_orders = entry["orders"]
+                    if isinstance(cast_orders, set):
+                        cast_orders.add(capture.id)
+
+        categories: list[ItemizedCategoryBreakdown] = []
+        for cat in ITEM_TAXONOMY:
+            amt = cat_amounts[cat]
+            pct = round((amt / total_amount) * 100.0, 1) if total_amount > 0 else 0.0
+            categories.append(
+                ItemizedCategoryBreakdown(
+                    category=cat,
+                    label=ITEM_CATEGORY_LABELS[cat],
+                    amount=amt,
+                    item_count=cat_counts[cat],
+                    percentage=pct,
+                )
+            )
+
+        sorted_top = sorted(
+            top_agg.items(),
+            key=lambda pair: (
+                -int(pair[1]["total_amount"]),
+                -int(pair[1]["quantity"]),
+                str(pair[1]["name"]).lower(),
+            ),
+        )[: max(1, top_limit)]
+
+        top_items = [
+            TopPurchasedItem(
+                name=str(entry["name"]),
+                item_category=key[1],
+                quantity=int(entry["quantity"]),
+                total_amount=int(entry["total_amount"]),
+                order_count=len(entry["orders"]) if isinstance(entry["orders"], set) else 1,
+            )
+            for key, entry in sorted_top
+        ]
+
+        return ItemizedStatsResponse(
+            period=period,
+            start_date=range_start.isoformat(),
+            end_date=range_end.isoformat(),
+            total_amount=total_amount,
+            total_items=total_items,
+            order_count=len(order_ids_included),
+            categories=categories,
+            top_items=top_items,
+        )
+
 
 class EmailIngestService:
     """Coordinates Forwarding Alias lifecycle, PII-redacted Shopee ingestion, and Pending Captures."""
@@ -786,6 +964,26 @@ class EmailIngestService:
             payload,
             repo=self._repo,
             on_transaction_recorded=self._on_transaction_recorded,
+        )
+
+    def get_itemized_stats(
+        self,
+        owner_id: str,
+        *,
+        period: ReportPeriod = "month",
+        today: dt.date | None = None,
+        start_date: dt.date | None = None,
+        end_date: dt.date | None = None,
+        top_limit: int = 5,
+    ) -> ItemizedStatsResponse:
+        return self._pending_store.get_itemized_stats(
+            owner_id,
+            repo=self._repo,
+            period=period,
+            today=today,
+            start_date=start_date,
+            end_date=end_date,
+            top_limit=top_limit,
         )
 
     async def _ingest_shopee_email(
@@ -987,6 +1185,22 @@ def build_email_ingest_router(
         identity: AuthIdentity = Depends(get_current_identity),
     ) -> PendingCaptureReviewResponse:
         return service.review_pending_capture(identity.user_id, capture_id, payload)
+
+    @router.get("/ingest/itemized-stats", response_model=ItemizedStatsResponse)
+    def get_itemized_stats(
+        period: ReportPeriod = "month",
+        today: dt.date | None = None,
+        start_date: dt.date | None = None,
+        end_date: dt.date | None = None,
+        identity: AuthIdentity = Depends(get_current_identity),
+    ) -> ItemizedStatsResponse:
+        return service.get_itemized_stats(
+            identity.user_id,
+            period=period,
+            today=today,
+            start_date=start_date,
+            end_date=end_date,
+        )
 
     @router.post(
         "/ingest/test-order",

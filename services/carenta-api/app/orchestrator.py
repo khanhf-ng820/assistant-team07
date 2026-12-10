@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
+import inspect
 import threading
-from typing import Literal, Protocol
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Literal, Protocol
+
+if TYPE_CHECKING:
+    from app.email_ingest import ItemizedStatsResponse
 
 from app.assistant_schemas import (
     AssistantInsight,
@@ -58,28 +63,39 @@ class DeterministicInsightProvider:
         budget_summary: BudgetSummaryResponse,
         ledger_revision: int,
         today: dt.date,
+        itemized_summary: ItemizedStatsResponse | None = None,
     ) -> str:
         del user_id, ledger_revision, today
         if budget_summary.funding_shortfall > 0:
-            return (
+            base = (
                 f"Đang thiếu hụt {format_vnd_dots(budget_summary.funding_shortfall)}đ "
                 "cho các khoản cố định và tiết kiệm. Hãy rà soát lại các khoản chi chưa cần thiết."
             )
-        if budget_summary.is_overspent_today:
-            return (
+        elif budget_summary.is_overspent_today:
+            base = (
                 f"Hôm nay bạn đã vượt hạn mức {format_vnd_dots(budget_summary.overspent_amount_today)}đ. "
                 f"Hạn mức đề xuất các ngày còn lại là "
                 f"{format_vnd_dots(budget_summary.subsequent_daily_budget)}đ/ngày."
             )
-        if budget_summary.spent_today == 0:
-            return (
+        elif budget_summary.spent_today == 0:
+            base = (
                 f"Bạn còn {format_vnd_dots(budget_summary.safe_to_spend)}đ có thể chi đến cuối tháng "
                 f"({format_vnd_dots(budget_summary.daily_budget)}đ/ngày)."
             )
-        return (
-            f"Hôm nay đã chi {format_vnd_dots(budget_summary.spent_today)}đ, "
-            f"còn {format_vnd_dots(budget_summary.remaining_today)}đ trong hạn mức ngày."
-        )
+        else:
+            base = (
+                f"Hôm nay đã chi {format_vnd_dots(budget_summary.spent_today)}đ, "
+                f"còn {format_vnd_dots(budget_summary.remaining_today)}đ trong hạn mức ngày."
+            )
+
+        if itemized_summary is not None and itemized_summary.total_amount > 0:
+            top_cat = max(itemized_summary.categories, key=lambda c: c.amount)
+            if top_cat.amount > 0:
+                return (
+                    f"{base} Chi tiêu mua sắm tháng này nổi bật ở nhóm "
+                    f"{top_cat.label} ({format_vnd_dots(top_cat.amount)}đ)."
+                )
+        return base
 
 
 class AssistantOrchestrator:
@@ -93,15 +109,23 @@ class AssistantOrchestrator:
         scheduler: BackgroundJobScheduler,
         clock: Clock | None = None,
         insight_provider: InsightProviderProtocol | None = None,
+        itemized_summary_provider: Callable[[str, dt.date], ItemizedStatsResponse] | None = None,
     ) -> None:
         self._repo = repo
         self._state = state_store
         self._scheduler = scheduler
         self._clock = clock or default_utc_clock
         self._provider = insight_provider
+        self._itemized_summary_provider = itemized_summary_provider
         self._fallback = DeterministicInsightProvider()
         self._cache_lock = threading.Lock()
         self._insight_cache: dict[str, tuple[int, dt.date, AssistantInsight]] = {}
+
+    def set_itemized_summary_provider(
+        self,
+        provider: Callable[[str, dt.date], ItemizedStatsResponse] | None,
+    ) -> None:
+        self._itemized_summary_provider = provider
 
     def invalidate_insights(self, user_id: str) -> None:
         with self._cache_lock:
@@ -286,15 +310,34 @@ class AssistantOrchestrator:
 
         source: Literal["provider", "deterministic_fallback"] = "deterministic_fallback"
         summary_text: str | None = None
+        itemized_summary = (
+            self._itemized_summary_provider(user_id, local_today)
+            if self._itemized_summary_provider is not None
+            else None
+        )
 
         if self._provider is not None:
             try:
-                candidate = self._provider.generate_insight(
-                    user_id=user_id,
-                    budget_summary=budget_summary,
-                    ledger_revision=ledger_revision,
-                    today=local_today,
+                sig = inspect.signature(self._provider.generate_insight)
+                accepts_itemized = "itemized_summary" in sig.parameters or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD
+                    for p in sig.parameters.values()
                 )
+                if accepts_itemized:
+                    candidate = self._provider.generate_insight(
+                        user_id=user_id,
+                        budget_summary=budget_summary,
+                        ledger_revision=ledger_revision,
+                        today=local_today,
+                        itemized_summary=itemized_summary,
+                    )
+                else:
+                    candidate = self._provider.generate_insight(
+                        user_id=user_id,
+                        budget_summary=budget_summary,
+                        ledger_revision=ledger_revision,
+                        today=local_today,
+                    )
                 cleaned = candidate.strip() if isinstance(candidate, str) else ""
                 if cleaned:
                     summary_text = cleaned
@@ -308,6 +351,7 @@ class AssistantOrchestrator:
                 budget_summary=budget_summary,
                 ledger_revision=ledger_revision,
                 today=local_today,
+                itemized_summary=itemized_summary,
             )
             source = "deterministic_fallback"
 

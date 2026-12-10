@@ -17,6 +17,7 @@ import {
   type GoalUpdate,
   type HabitSuggestionResponse,
   type HealthResponse,
+  type ItemizedStatsResponse,
   type ReceiptOcrDraft,
   type JobName,
   type JobStatusResponse,
@@ -49,6 +50,7 @@ import {
   parseGoalList,
   parseHabitSuggestion,
   parseHealthResponse,
+  parseItemizedStatsResponse,
   parseReceiptOcrDraft,
   parseJobStatusResponse,
   parseProactiveTriggerListResponse,
@@ -211,6 +213,15 @@ export interface CarentaApiClient {
     options?: RequestOptions
   ) => Promise<PendingCaptureReviewResponse>;
   triggerSampleTestOrder: (options?: RequestOptions) => Promise<PendingCaptureResponse>;
+  getItemizedStats: (
+    query?: {
+      readonly period?: ReportPeriod;
+      readonly today?: string;
+      readonly start_date?: string;
+      readonly end_date?: string;
+    },
+    options?: RequestOptions
+  ) => Promise<ItemizedStatsResponse>;
 }
 
 export type RuntimeAuthMode =
@@ -1246,6 +1257,19 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
         method: 'POST',
         signal: reqOptions?.signal,
       }),
+    getItemizedStats: (query, reqOptions) =>
+      requestJson(
+        `/api/v1/ingest/itemized-stats${buildQuery({
+          period: query?.period,
+          today: query?.today,
+          start_date: query?.start_date,
+          end_date: query?.end_date,
+        })}`,
+        parseItemizedStatsResponse,
+        {
+          signal: reqOptions?.signal,
+        }
+      ),
   };
 
   return {
