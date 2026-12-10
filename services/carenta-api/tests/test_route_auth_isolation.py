@@ -103,6 +103,9 @@ _BASE_FINANCIAL_ROUTES = [
     ),
     ("GET", "/transport/autocomplete?q=KHTN", None),
     ("GET", "/transport/place?ref_id=mock-khtn-cs1", None),
+    ("GET", "/ingest/forwarding-alias", None),
+    ("POST", "/ingest/forwarding-alias/regenerate", None),
+    ("DELETE", "/ingest/forwarding-alias/verification", None),
 ]
 
 FINANCIAL_ROUTES = [

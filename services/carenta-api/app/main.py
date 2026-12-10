@@ -28,6 +28,11 @@ from app.auth import (
     load_auth_config,
     make_current_identity_dependency,
 )
+from app.email_ingest import (
+    EmailIngestService,
+    InMemoryForwardingAliasStore,
+    build_email_ingest_router,
+)
 from app.errors import ApiHttpError, register_error_handlers
 from app.receipt_ocr import ReceiptExtractor, build_receipt_router
 from app.habits import HabitSuggestionResponse
@@ -63,7 +68,9 @@ from app.schemas import (
     TransactionResponse,
 )
 from app.settings import (
+    EmailIngestSettings,
     SchedulerSettings,
+    load_email_ingest_settings,
     load_gemini_settings,
     load_report_coach_enabled,
     load_scheduler_settings,
@@ -463,6 +470,8 @@ def create_app(
     routing_provider: RoutingProvider | None = None,
     transport_advisor: TransportAdvisorProtocol | None = None,
     transport_advisor_timeout_seconds: float = ADVISOR_TIMEOUT_SECONDS,
+    email_webhook_secret: str | None = None,
+    forwarding_domain: str | None = None,
 ) -> FastAPI:
     resolved_config = auth_config or load_auth_config()
     get_current_identity = make_current_identity_dependency(
@@ -515,6 +524,30 @@ def create_app(
         clock=clock,
         advisor=transport_advisor,
         advisor_timeout_seconds=transport_advisor_timeout_seconds,
+    )
+    resolved_email_settings = load_email_ingest_settings()
+    if email_webhook_secret is not None or forwarding_domain is not None:
+        cleaned_email_secret = (
+            email_webhook_secret.strip()
+            if email_webhook_secret is not None
+            else (
+                resolved_email_settings.webhook_secret.get_secret_value()
+                if resolved_email_settings.webhook_secret is not None
+                else ""
+            )
+        )
+        resolved_domain = (
+            forwarding_domain.strip().lower()
+            if forwarding_domain is not None and forwarding_domain.strip()
+            else resolved_email_settings.forwarding_domain
+        )
+        resolved_email_settings = EmailIngestSettings(
+            webhook_secret=SecretStr(cleaned_email_secret) if cleaned_email_secret else None,
+            forwarding_domain=resolved_domain,
+        )
+    active_email_ingest_service = EmailIngestService(
+        store=InMemoryForwardingAliasStore(domain=resolved_email_settings.forwarding_domain),
+        webhook_secret=resolved_email_settings.webhook_secret,
     )
 
     @asynccontextmanager
@@ -609,6 +642,9 @@ def create_app(
     )
     receipt_router = build_receipt_router(get_current_identity, receipt_extractor)
     transport_router = build_transport_router(get_current_identity, active_transport_service)
+    email_ingest_router = build_email_ingest_router(
+        get_current_identity, active_email_ingest_service
+    )
     application.include_router(auth_router, prefix="/api/v1", tags=["auth"])
     application.include_router(auth_router, prefix="/v1", tags=["auth"])
     application.include_router(api_v1_router, prefix="/api/v1", tags=["API v1"])
@@ -617,6 +653,8 @@ def create_app(
     application.include_router(receipt_router, prefix="/v1", tags=["capture"])
     application.include_router(transport_router, prefix="/api/v1", tags=["transport"])
     application.include_router(transport_router, prefix="/v1", tags=["transport"])
+    application.include_router(email_ingest_router, prefix="/api/v1", tags=["ingest"])
+    application.include_router(email_ingest_router, prefix="/v1", tags=["ingest"])
 
     application.add_api_route(
         "/v1/captures/voice",

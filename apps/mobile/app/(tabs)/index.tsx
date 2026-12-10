@@ -127,6 +127,17 @@ export default function StatsScreen() {
             </View>
             <Text style={styles.viewDetailChevron}>›</Text>
           </PressableScale>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel="Tự động ghi nhận đơn Shopee"
+            onPress={() => router.push('/auto-capture')}
+            hitSlop={8}
+            style={({ pressed }) => [styles.viewReportsButton, pressed && styles.pressed]}
+            testID="auto-capture-settings-button"
+          >
+            <Text style={styles.viewDetailButtonText}>Tự động ghi nhận đơn Shopee</Text>
+            <Text style={styles.viewDetailChevron}>›</Text>
+          </PressableScale>
         </View>
 
         {/* Monthly Budget Summary Card */}

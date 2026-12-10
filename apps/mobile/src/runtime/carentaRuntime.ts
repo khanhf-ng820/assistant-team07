@@ -5,6 +5,8 @@ import {
   type BudgetConfigResponse,
   type BudgetSummaryQuery,
   type BudgetSummaryResponse,
+  type ClearVerificationResponse,
+  type ForwardingAliasResponse,
   type GoalAllocationRequest,
   type GoalCreate,
   type GoalResponse,
@@ -34,6 +36,8 @@ import {
   parseAuthIdentity,
   parseBudgetConfigResponse,
   parseBudgetSummary,
+  parseClearVerificationResponse,
+  parseForwardingAliasResponse,
   parseGoal,
   parseGoalList,
   parseHabitSuggestion,
@@ -190,6 +194,9 @@ export interface CarentaApiClient {
     refId: string,
     options?: RequestOptions
   ) => Promise<TransportPlaceDetail>;
+  getForwardingAlias: (options?: RequestOptions) => Promise<ForwardingAliasResponse>;
+  regenerateForwardingAlias: (options?: RequestOptions) => Promise<ForwardingAliasResponse>;
+  clearForwardingVerification: (options?: RequestOptions) => Promise<ClearVerificationResponse>;
 }
 
 export type RuntimeAuthMode =
@@ -1192,6 +1199,20 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
           signal: reqOptions?.signal,
         }
       ),
+    getForwardingAlias: (reqOptions) =>
+      requestJson('/api/v1/ingest/forwarding-alias', parseForwardingAliasResponse, {
+        signal: reqOptions?.signal,
+      }),
+    regenerateForwardingAlias: (reqOptions) =>
+      requestJson('/api/v1/ingest/forwarding-alias/regenerate', parseForwardingAliasResponse, {
+        method: 'POST',
+        signal: reqOptions?.signal,
+      }),
+    clearForwardingVerification: (reqOptions) =>
+      requestJson('/api/v1/ingest/forwarding-alias/verification', parseClearVerificationResponse, {
+        method: 'DELETE',
+        signal: reqOptions?.signal,
+      }),
   };
 
   return {
