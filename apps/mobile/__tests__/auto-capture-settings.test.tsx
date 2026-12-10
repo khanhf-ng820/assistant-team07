@@ -5,6 +5,7 @@ import { Share } from 'react-native';
 import type {
   ClearVerificationResponse,
   ForwardingAliasResponse,
+  PendingCaptureResponse,
 } from '../src/api/contracts';
 import { AuthProvider } from '../src/auth/AuthContext';
 import type { CarentaApiClient, CarentaRuntime } from '../src/runtime/carentaRuntime';
@@ -149,6 +150,64 @@ describe('Auto-Capture Settings & Gmail verification (#145)', () => {
       expect(getByTestId('forwarding-alias-value')).toHaveTextContent(
         'carenta-9999888877776666@ingest.carenta.app'
       );
+    });
+  });
+
+  it('triggers sample test order ("Gửi đơn mẫu test") and shows Pending Capture confirmation', async () => {
+    const getForwardingAlias = jest.fn(
+      async (): Promise<ForwardingAliasResponse> => ({
+        alias_email: 'carenta-a1b2c3d4e5f60708@ingest.carenta.app',
+        created_at: '2026-12-10T10:00:00Z',
+        verification: null,
+      })
+    );
+    const triggerSampleTestOrder = jest.fn(
+      async (): Promise<PendingCaptureResponse> => ({
+        id: 'pc-sample-1',
+        source: 'sample_test',
+        platform: 'shopee_vn',
+        external_order_id: 'TESTABCDEF12',
+        merchant: 'Shopee',
+        order_date: '2026-12-10',
+        total_paid: 135000,
+        shipping_fee: 15000,
+        discount_total: 10000,
+        payment_method: 'shopeepay',
+        needs_review: false,
+        review_reason: null,
+        status: 'pending',
+        order_items: [
+          {
+            id: 'oi-1',
+            name: 'Sổ tay ghi chép A5',
+            quantity: 1,
+            unit_price: 45000,
+            line_total: 45000,
+            item_category: 'study',
+          },
+        ],
+        created_at: '2026-12-10T10:05:00Z',
+      })
+    );
+
+    const runtime = createMockRuntime({
+      getForwardingAlias,
+      triggerSampleTestOrder,
+    });
+    const { getByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <AutoCaptureSettingsScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('send-sample-test-order-button')).toBeTruthy();
+    });
+
+    await fireEvent.press(getByTestId('send-sample-test-order-button'));
+    await waitFor(() => {
+      expect(triggerSampleTestOrder).toHaveBeenCalledTimes(1);
+      expect(getByTestId('sample-test-order-result')).toHaveTextContent(/135\.000/);
     });
   });
 });

@@ -30,9 +30,11 @@ from app.auth import (
 )
 from app.email_ingest import (
     EmailIngestService,
+    EmailParserProtocol,
     InMemoryForwardingAliasStore,
     build_email_ingest_router,
 )
+from app.shopee_parser import DeterministicShopeeEmailParser, GeminiEmailParser
 from app.errors import ApiHttpError, register_error_handlers
 from app.receipt_ocr import ReceiptExtractor, build_receipt_router
 from app.habits import HabitSuggestionResponse
@@ -472,6 +474,7 @@ def create_app(
     transport_advisor_timeout_seconds: float = ADVISOR_TIMEOUT_SECONDS,
     email_webhook_secret: str | None = None,
     forwarding_domain: str | None = None,
+    email_parser: EmailParserProtocol | None = None,
 ) -> FastAPI:
     resolved_config = auth_config or load_auth_config()
     get_current_identity = make_current_identity_dependency(
@@ -548,6 +551,7 @@ def create_app(
     active_email_ingest_service = EmailIngestService(
         store=InMemoryForwardingAliasStore(domain=resolved_email_settings.forwarding_domain),
         webhook_secret=resolved_email_settings.webhook_secret,
+        email_parser=email_parser,
     )
 
     @asynccontextmanager
@@ -557,7 +561,8 @@ def create_app(
         want_default_voice = voice_parser is None
         want_default_report = report_coach is None and load_report_coach_enabled()
         want_default_transport = transport_advisor is None and want_default_voice
-        if want_default_voice or want_default_report:
+        want_default_email = email_parser is None and want_default_voice
+        if want_default_voice or want_default_report or want_default_email:
             try:
                 gemini_settings = load_gemini_settings()
                 if gemini_settings is not None:
@@ -586,6 +591,14 @@ def create_app(
                                 timeout_seconds=transport_advisor_timeout_seconds,
                             )
                         )
+                    if want_default_email:
+                        active_email_ingest_service.set_email_parser(
+                            GeminiEmailParser(
+                                client=gemini_client,
+                                model=gemini_settings.model,
+                                timeout_seconds=min(15.0, gemini_settings.timeout_ms / 1000.0),
+                            )
+                        )
             except Exception as exc:
                 logger.error("%s: Gemini configuration failed (%s)", type(exc).__name__, exc)
 
@@ -600,6 +613,10 @@ def create_app(
                         active_report_service.set_coach(None)
                     if want_default_transport:
                         active_transport_service.set_advisor(None)
+                    if want_default_email:
+                        active_email_ingest_service.set_email_parser(
+                            DeterministicShopeeEmailParser()
+                        )
                     try:
                         await gemini_client.aio.aclose()
                     finally:

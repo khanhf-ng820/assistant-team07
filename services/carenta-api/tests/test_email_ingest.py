@@ -276,3 +276,357 @@ def test_gmail_verification_extraction_surface_clear_and_regenerate_reset():
     ).json()
     assert regen["alias_email"] != alias_a
     assert regen["verification"] is None
+
+
+def test_non_shopee_short_circuits_before_parser_and_shopee_redacts_pii():
+    from app.email_ingest import EmailParserInput, ParsedOrderItem, ParsedShopeeEmail
+
+    seen_inputs: list[EmailParserInput] = []
+
+    class SpyEmailParser:
+        async def parse(self, parser_input: EmailParserInput) -> ParsedShopeeEmail:
+            seen_inputs.append(parser_input)
+            return ParsedShopeeEmail(
+                external_order_id="261210ABC123",
+                merchant="Shopee",
+                order_date=dt.date(2026, 12, 10),
+                total_paid=185000,
+                shipping_fee=15000,
+                discount_total=10000,
+                payment_method="shopeepay",
+                items=[
+                    ParsedOrderItem(
+                        name="Bút bi Thiên Long (hộp 10 cây)",
+                        quantity=1,
+                        unit_price=80000,
+                        line_total=80000,
+                        item_category="study",
+                    ),
+                    ParsedOrderItem(
+                        name="Cà phê sữa đá gói",
+                        quantity=2,
+                        unit_price=50000,
+                        line_total=100000,
+                        item_category="snacks_drinks",
+                    ),
+                ],
+            )
+
+    app = create_app(
+        auth_config=AuthConfig(
+            supabase_url="https://proj.supabase.co",
+            jwt_secret=TEST_SECRET,
+            local_dev_auth=False,
+        ),
+        repository=InMemoryRepository(),
+        email_webhook_secret=TEST_WEBHOOK_SECRET,
+        email_parser=SpyEmailParser(),
+    )
+    headers = {"Authorization": f"Bearer {_make_token('student-a')}"}
+    alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()[
+        "alias_email"
+    ]
+
+    # 1. Unrelated email & manual Fwd without Shopee order markers must NOT invoke parser
+    for from_addr, subj, body in [
+        ("no-reply@grab.com", "Chuyến đi GrabCar của bạn", "Cảm ơn bạn đã đi Grab"),
+        ("friend@gmail.com", "Fwd: Lịch họp nhóm CS252", "Họp lúc 9h sáng nhé"),
+    ]:
+        ignored = _request(
+            app,
+            "POST",
+            "/api/v1/ingest/email-webhook",
+            json={
+                "to": alias,
+                "from": from_addr,
+                "subject": subj,
+                "text_body": body,
+                "message_id": f"<ignored-{hash(subj)}@mail.gmail.com>",
+            },
+            headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+        )
+        assert ignored.status_code == 200
+        assert ignored.json() == {
+            "status": "ignored",
+            "reason": "non_shopee_non_verification",
+        }
+    assert len(seen_inputs) == 0
+
+    # 2. Gmail auto-forwarded Shopee email with HTML boilerplate + PII
+    shopee_html = """
+    <html><head><style>.hdr{color:red}</style><script>track()</script></head>
+    <body>
+      <div class="hdr">Shopee Vietnam</div>
+      <p>Xin chào Nguyễn Văn An,</p>
+      <p>Tên người nhận: Nguyễn Văn An</p>
+      <p>Số điện thoại: 0901 234 567</p>
+      <p>Địa chỉ nhận hàng: 227 Nguyễn Văn Cừ, Phường 4, Quận 5, TP. Hồ Chí Minh</p>
+      <p>Mã đơn hàng: 261210ABC123</p>
+      <p>Tổng thanh toán: 185.000đ</p>
+    </body></html>
+    """
+    resp = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json={
+            "to": alias,
+            "from": "Shopee <order@shopee.vn>",
+            "subject": "Xác nhận đơn hàng #261210ABC123",
+            "html_body": shopee_html,
+            "message_id": "<shopee-1@mail.shopee.vn>",
+        },
+        headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "pending_capture_created"
+
+    assert len(seen_inputs) == 1
+    parser_text = seen_inputs[0].redacted_text
+    assert "<script>" not in parser_text
+    assert "track()" not in parser_text
+    assert "Nguyễn Văn An" not in parser_text
+    assert "0901 234 567" not in parser_text
+    assert "227 Nguyễn Văn Cừ" not in parser_text
+    assert "[REDACTED_NAME]" in parser_text
+    assert "[REDACTED_PHONE]" in parser_text
+    assert "[REDACTED_ADDRESS]" in parser_text
+    assert "261210ABC123" in parser_text
+
+
+def test_manual_fwd_shopee_cod_idempotency_and_safe_to_spend_isolation():
+    app = _build_app()
+    headers = {"Authorization": f"Bearer {_make_token('student-a')}"}
+
+    # Seed opening balance so Safe-to-Spend is non-zero and measurable
+    _request(
+        app,
+        "POST",
+        "/api/v1/budget/config",
+        json={"opening_balance": 1_000_000, "unpaid_commitments": 200_000},
+        headers=headers,
+    )
+    baseline_budget = _request(app, "GET", "/api/v1/budget/summary", headers=headers).json()
+    assert baseline_budget["safe_to_spend"] == 800_000
+
+    alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()[
+        "alias_email"
+    ]
+
+    # Manual Fwd: Shopee Vietnam COD email using the built-in deterministic parser
+    manual_fwd_payload = {
+        "to": alias,
+        "from": "student.personal@gmail.com",
+        "subject": "Fwd: Xác nhận đơn hàng Shopee #261210COD99",
+        "message_id": "<fwd-msg-001@mail.gmail.com>",
+        "text_body": (
+            "---------- Forwarded message ---------\n"
+            "From: Shopee <order@shopee.vn>\n"
+            "Tên người nhận: Trần Thị Bình\n"
+            "SĐT: 0987654321\n"
+            "Địa chỉ giao hàng: 12 Lý Thường Kiệt, Quận 10, TP.HCM\n"
+            "Mã đơn hàng: 261210COD99\n"
+            "- Tai nghe có dây Baseus x1 - 120.000đ\n"
+            "- Sữa rửa mặt Simple 150ml x1 - 95.000đ\n"
+            "Phí vận chuyển: 15.000đ\n"
+            "Giảm giá Voucher Shopee: 10.000đ\n"
+            "Phương thức thanh toán: Thanh toán khi nhận hàng (COD)\n"
+            "Tổng thanh toán: 220.000đ\n"
+        ),
+    }
+    first = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json=manual_fwd_payload,
+        headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+    )
+    assert first.status_code == 200
+    assert first.json()["status"] == "pending_capture_created"
+
+    # Duplicate message_id is deduplicated idempotently
+    dup_msg = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json=manual_fwd_payload,
+        headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+    )
+    assert dup_msg.status_code == 200
+    assert dup_msg.json()["status"] == "deduplicated"
+    assert dup_msg.json()["reason"] == "duplicate_message_id"
+
+    # Different message_id with same external_order_id is also deduplicated
+    dup_order_payload = {
+        **manual_fwd_payload,
+        "message_id": "<fwd-msg-002@mail.gmail.com>",
+    }
+    dup_order = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json=dup_order_payload,
+        headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+    )
+    assert dup_order.status_code == 200
+    assert dup_order.json()["status"] == "deduplicated"
+    assert dup_order.json()["reason"] == "duplicate_external_order_id"
+
+    # Pending captures list has exactly 1 capture with COD & 2 categorized Order Items
+    pending = _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers)
+    assert pending.status_code == 200
+    body = pending.json()
+    assert body["total_count"] == 1
+    assert body["total_amount"] == 220_000
+    cap = body["items"][0]
+    assert cap["external_order_id"] == "261210COD99"
+    assert cap["payment_method"] == "cod"
+    assert cap["total_paid"] == 220_000
+    assert cap["needs_review"] is False
+    assert [i["item_category"] for i in cap["order_items"]] == [
+        "tech_accessories",
+        "personal_care",
+    ]
+
+    # Cash, Protected Funds, Safe-to-Spend, and Transactions are completely untouched
+    after_budget = _request(app, "GET", "/api/v1/budget/summary", headers=headers).json()
+    assert after_budget["cash"] == baseline_budget["cash"]
+    assert after_budget["protected"] == baseline_budget["protected"]
+    assert after_budget["safe_to_spend"] == baseline_budget["safe_to_spend"]
+    txs = _request(app, "GET", "/api/v1/transactions", headers=headers).json()
+    assert txs["total"] == 0
+
+
+def test_math_cross_check_flags_needs_review_over_2000_vnd_or_empty_items():
+    from app.email_ingest import EmailParserInput, ParsedOrderItem, ParsedShopeeEmail
+
+    responses = iter(
+        [
+            # Within 2,000đ tolerance -> needs_review = False
+            ParsedShopeeEmail(
+                external_order_id="ORD-OK-2000",
+                total_paid=102_000,
+                shipping_fee=0,
+                discount_total=0,
+                payment_method="shopeepay",
+                items=[
+                    ParsedOrderItem(
+                        name="Vở Campus",
+                        quantity=1,
+                        unit_price=100_000,
+                        line_total=100_000,
+                        item_category="study",
+                    )
+                ],
+            ),
+            # Over 2,000đ tolerance -> needs_review = True, math_mismatch
+            ParsedShopeeEmail(
+                external_order_id="ORD-BAD-2001",
+                total_paid=102_001,
+                shipping_fee=0,
+                discount_total=0,
+                payment_method="shopeepay",
+                items=[
+                    ParsedOrderItem(
+                        name="Vở Campus",
+                        quantity=1,
+                        unit_price=100_000,
+                        line_total=100_000,
+                        item_category="study",
+                    )
+                ],
+            ),
+            # Empty items -> needs_review = True, empty_items
+            ParsedShopeeEmail(
+                external_order_id="ORD-EMPTY",
+                total_paid=55_000,
+                shipping_fee=0,
+                discount_total=0,
+                payment_method="cod",
+                items=[],
+            ),
+        ]
+    )
+
+    class SequenceParser:
+        async def parse(self, parser_input: EmailParserInput) -> ParsedShopeeEmail:
+            return next(responses)
+
+    app = create_app(
+        auth_config=AuthConfig(
+            supabase_url="https://proj.supabase.co",
+            jwt_secret=TEST_SECRET,
+            local_dev_auth=False,
+        ),
+        repository=InMemoryRepository(),
+        email_webhook_secret=TEST_WEBHOOK_SECRET,
+        email_parser=SequenceParser(),
+    )
+    headers = {"Authorization": f"Bearer {_make_token('student-a')}"}
+    alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()[
+        "alias_email"
+    ]
+
+    for idx in range(3):
+        resp = _request(
+            app,
+            "POST",
+            "/api/v1/ingest/email-webhook",
+            json={
+                "to": alias,
+                "from": "order@shopee.vn",
+                "subject": f"Xác nhận đơn hàng #{idx}",
+                "text_body": f"Mã đơn hàng: ORD{idx}\nTổng thanh toán: 100000đ",
+                "message_id": f"<math-{idx}@shopee.vn>",
+            },
+            headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+        )
+        assert resp.status_code == 200
+
+    items = _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers).json()[
+        "items"
+    ]
+    by_order = {item["external_order_id"]: item for item in items}
+    assert by_order["ORD-OK-2000"]["needs_review"] is False
+    assert by_order["ORD-OK-2000"]["review_reason"] is None
+    assert by_order["ORD-BAD-2001"]["needs_review"] is True
+    assert by_order["ORD-BAD-2001"]["review_reason"] == "math_mismatch"
+    assert by_order["ORD-EMPTY"]["needs_review"] is True
+    assert by_order["ORD-EMPTY"]["review_reason"] == "empty_items"
+
+
+def test_sample_test_order_endpoint_and_owner_isolation():
+    app = _build_app()
+    headers_a = {"Authorization": f"Bearer {_make_token('student-a')}"}
+    headers_b = {"Authorization": f"Bearer {_make_token('student-b')}"}
+
+    first = _request(app, "POST", "/api/v1/ingest/test-order", headers=headers_a)
+    assert first.status_code == 201
+    cap1 = first.json()
+    assert cap1["source"] == "sample_test"
+    assert cap1["merchant"] == "Shopee"
+    assert cap1["total_paid"] == 135_000
+    assert cap1["payment_method"] == "shopeepay"
+    assert cap1["needs_review"] is False
+    assert len(cap1["order_items"]) == 2
+    assert {item["item_category"] for item in cap1["order_items"]} == {
+        "study",
+        "tech_accessories",
+    }
+
+    second = _request(app, "POST", "/api/v1/ingest/test-order", headers=headers_a)
+    assert second.status_code == 201
+    assert second.json()["id"] != cap1["id"]
+
+    list_a = _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers_a)
+    assert list_a.status_code == 200
+    assert list_a.json()["total_count"] == 2
+    assert list_a.json()["total_amount"] == 270_000
+
+    list_b = _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers_b)
+    assert list_b.status_code == 200
+    assert list_b.json()["total_count"] == 0
+    assert list_b.json()["total_amount"] == 0
+
+
+

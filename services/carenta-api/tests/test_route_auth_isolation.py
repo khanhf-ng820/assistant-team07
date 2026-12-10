@@ -106,6 +106,8 @@ _BASE_FINANCIAL_ROUTES = [
     ("GET", "/ingest/forwarding-alias", None),
     ("POST", "/ingest/forwarding-alias/regenerate", None),
     ("DELETE", "/ingest/forwarding-alias/verification", None),
+    ("GET", "/ingest/pending-captures", None),
+    ("POST", "/ingest/test-order", None),
 ]
 
 FINANCIAL_ROUTES = [
