@@ -253,4 +253,82 @@ describe('PendingReviewScreen (#148)', () => {
       expect(getByTestId('pending-review-empty')).toBeTruthy();
     });
   });
+
+  it('highlights duplicate candidate and allows attaching Order Items to existing transaction without double-counting', async () => {
+    const duplicateCapture: PendingCaptureResponse = {
+      ...SAMPLE_SHOPEEPAY_CAPTURE,
+      id: 'cap-dup-1',
+      matched_transaction_id: 'tx-existing-1',
+      duplicate_candidate: {
+        id: 'tx-existing-1',
+        amount: 135000,
+        category: 'shopping',
+        date: '2026-12-10',
+        note: 'ShopeePay manual entry',
+      },
+    };
+    const listPendingCaptures = jest.fn(
+      async (): Promise<PendingCaptureListResponse> => ({
+        items: [duplicateCapture],
+        total_count: 1,
+        total_amount: 135000,
+      })
+    );
+    const reviewPendingCapture = jest.fn(
+      async (): Promise<PendingCaptureReviewResponse> => ({
+        pending_capture: {
+          ...duplicateCapture,
+          status: 'attached',
+          confirmed_transaction_id: 'tx-existing-1',
+        },
+        transaction: {
+          id: 'tx-existing-1',
+          amount: 135000,
+          kind: 'expense',
+          category: 'shopping',
+          date: '2026-12-10',
+          note: 'ShopeePay manual entry',
+          idempotency_key: 'manual-1',
+          created_at: '2026-12-10T08:00:00Z',
+        },
+        budget_summary: null,
+      })
+    );
+    const runtime = createMockRuntime({ listPendingCaptures, reviewPendingCapture });
+
+    const { getByTestId, queryByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <PendingReviewScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('duplicate-banner-cap-dup-1')).toBeTruthy();
+    });
+
+    expect(getByTestId('duplicate-badge-cap-dup-1')).toBeTruthy();
+    expect(getByTestId('duplicate-banner-cap-dup-1')).toHaveTextContent(/ShopeePay manual entry/);
+    expect(getByTestId('duplicate-banner-cap-dup-1')).toHaveTextContent(/2026-12-10/);
+    expect(getByTestId('duplicate-banner-cap-dup-1')).toHaveTextContent(/Mua sắm/);
+    expect(getByTestId('attach-button-cap-dup-1')).toBeTruthy();
+    expect(getByTestId('confirm-button-cap-dup-1')).toHaveTextContent('Tạo giao dịch mới');
+    expect(getByTestId('ignore-button-cap-dup-1')).toBeTruthy();
+
+    await fireEvent.press(getByTestId('item-category-item-3-study'));
+    await fireEvent.press(getByTestId('attach-button-cap-dup-1'));
+
+    await waitFor(() => {
+      expect(reviewPendingCapture).toHaveBeenCalledWith('cap-dup-1', {
+        action: 'ATTACH',
+        target_transaction_id: 'tx-existing-1',
+        item_categories: {
+          'item-3': 'study',
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(queryByTestId('pending-capture-card-cap-dup-1')).toBeNull();
+    });
+  });
 });

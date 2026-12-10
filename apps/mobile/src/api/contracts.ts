@@ -1350,6 +1350,14 @@ export interface OrderItemResponse {
   transaction_id?: string | null;
 }
 
+export interface DuplicateCandidateSummary {
+  id: string;
+  amount: number;
+  category: string;
+  date: string;
+  note: string | null;
+}
+
 export interface PendingCaptureResponse {
   id: string;
   source: 'shopee_email' | 'sample_test';
@@ -1365,6 +1373,8 @@ export interface PendingCaptureResponse {
   review_reason: string | null;
   status: PendingCaptureStatus;
   confirmed_transaction_id?: string | null;
+  matched_transaction_id?: string | null;
+  duplicate_candidate?: DuplicateCandidateSummary | null;
   order_items: OrderItemResponse[];
   created_at: string;
 }
@@ -1474,6 +1484,17 @@ export function parseOrderItemResponse(body: unknown): OrderItemResponse {
   };
 }
 
+export function parseDuplicateCandidateSummary(body: unknown): DuplicateCandidateSummary {
+  const obj = asRecord(body, 'DuplicateCandidateSummary');
+  return {
+    id: asString(obj, 'id', 'DuplicateCandidateSummary'),
+    amount: asSafeInteger(obj, 'amount', 'DuplicateCandidateSummary'),
+    category: asString(obj, 'category', 'DuplicateCandidateSummary'),
+    date: asString(obj, 'date', 'DuplicateCandidateSummary'),
+    note: asNullableString(obj, 'note', 'DuplicateCandidateSummary') ?? null,
+  };
+}
+
 export function parsePendingCaptureResponse(body: unknown): PendingCaptureResponse {
   const obj = asRecord(body, 'PendingCaptureResponse');
   const source = asString(obj, 'source', 'PendingCaptureResponse');
@@ -1507,6 +1528,12 @@ export function parsePendingCaptureResponse(body: unknown): PendingCaptureRespon
     status: status as PendingCaptureStatus,
     confirmed_transaction_id:
       asNullableString(obj, 'confirmed_transaction_id', 'PendingCaptureResponse') ?? null,
+    matched_transaction_id:
+      asNullableString(obj, 'matched_transaction_id', 'PendingCaptureResponse') ?? null,
+    duplicate_candidate:
+      obj.duplicate_candidate === null || obj.duplicate_candidate === undefined
+        ? null
+        : parseDuplicateCandidateSummary(obj.duplicate_candidate),
     order_items: obj.order_items.map(parseOrderItemResponse),
     created_at: asString(obj, 'created_at', 'PendingCaptureResponse'),
   };

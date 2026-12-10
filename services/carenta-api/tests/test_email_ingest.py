@@ -842,6 +842,289 @@ def test_re_review_already_resolved_pending_capture_returns_409():
     assert retry_confirm.json()["error"]["code"] == "PENDING_CAPTURE_ALREADY_RESOLVED"
 
 
+def test_duplicate_detection_matches_same_amount_within_24h_for_same_student_only():
+    repo = InMemoryRepository()
+    app = _build_app(repo=repo)
+    headers_a = {"Authorization": f"Bearer {_make_token('student-a')}"}
+    headers_b = {"Authorization": f"Bearer {_make_token('student-b')}"}
+
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=7))).date()
+    yesterday = (today - dt.timedelta(days=1)).isoformat()
+    two_days_ago = (today - dt.timedelta(days=2)).isoformat()
+
+    # Student B has a matching-amount expense today -> must NEVER match Student A.
+    b_tx = _request(
+        app,
+        "POST",
+        "/api/v1/transactions",
+        json={
+            "amount": 135_000,
+            "kind": "expense",
+            "category": "shopping",
+            "date": today.isoformat(),
+            "note": "Student B Shopee",
+            "idempotency_key": "b-tx-1",
+        },
+        headers=headers_b,
+    )
+    assert b_tx.status_code == 201
+
+    # Student A has:
+    # 1) an old expense (2 days ago, outside ±24h)
+    # 2) an income with same amount today (not an expense)
+    # 3) a different-amount expense today
+    for idx, payload in enumerate(
+        [
+            {
+                "amount": 135_000,
+                "kind": "expense",
+                "category": "shopping",
+                "date": two_days_ago,
+                "note": "Old order",
+                "idempotency_key": "a-old",
+            },
+            {
+                "amount": 135_000,
+                "kind": "income",
+                "category": "other",
+                "date": today.isoformat(),
+                "note": "Refund",
+                "idempotency_key": "a-income",
+            },
+            {
+                "amount": 135_001,
+                "kind": "expense",
+                "category": "shopping",
+                "date": today.isoformat(),
+                "note": "Off by 1 VND",
+                "idempotency_key": "a-diff-amt",
+            },
+        ]
+    ):
+        resp = _request(app, "POST", "/api/v1/transactions", json=payload, headers=headers_a)
+        assert resp.status_code == 201
+
+    # Create sample test order (total_paid = 135_000, order_date = today) -> no duplicate yet.
+    cap_resp = _request(app, "POST", "/api/v1/ingest/test-order", headers=headers_a)
+    assert cap_resp.status_code == 201
+    cap = cap_resp.json()
+    assert cap["matched_transaction_id"] is None
+    assert cap["duplicate_candidate"] is None
+
+    # Now Student A logs an expense of 135_000 yesterday (within ±24h).
+    match_tx_resp = _request(
+        app,
+        "POST",
+        "/api/v1/transactions",
+        json={
+            "amount": 135_000,
+            "kind": "expense",
+            "category": "shopping",
+            "date": yesterday,
+            "note": "ShopeePay manual entry",
+            "idempotency_key": "a-match-yesterday",
+        },
+        headers=headers_a,
+    )
+    assert match_tx_resp.status_code == 201
+    match_tx = match_tx_resp.json()
+
+    # Fetch pending captures -> dynamically detects the ±24h duplicate candidate.
+    listed = _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers_a)
+    assert listed.status_code == 200
+    fetched = listed.json()["items"][0]
+    assert fetched["matched_transaction_id"] == match_tx["id"]
+    assert fetched["duplicate_candidate"] == {
+        "id": match_tx["id"],
+        "amount": 135_000,
+        "category": "shopping",
+        "date": yesterday,
+        "note": "ShopeePay manual entry",
+    }
+
+    # Creating a new sample test order now also detects the duplicate on creation.
+    cap2_resp = _request(app, "POST", "/api/v1/ingest/test-order", headers=headers_a)
+    assert cap2_resp.status_code == 201
+    cap2 = cap2_resp.json()
+    assert cap2["matched_transaction_id"] == match_tx["id"]
+    assert cap2["duplicate_candidate"]["id"] == match_tx["id"]
+
+
+def test_attach_pending_capture_links_order_items_without_creating_transaction_or_changing_safe_to_spend():
+    repo = InMemoryRepository()
+    app = _build_app(repo=repo)
+    headers = {"Authorization": f"Bearer {_make_token('student-a')}"}
+
+    _request(
+        app,
+        "POST",
+        "/api/v1/budget/config",
+        json={"opening_balance": 1_000_000, "unpaid_commitments": 100_000},
+        headers=headers,
+    )
+    today_iso = dt.datetime.now(dt.timezone(dt.timedelta(hours=7))).date().isoformat()
+    existing_tx = _request(
+        app,
+        "POST",
+        "/api/v1/transactions",
+        json={
+            "amount": 135_000,
+            "kind": "expense",
+            "category": "shopping",
+            "date": today_iso,
+            "note": "Shopee manual",
+            "idempotency_key": "manual-shopee-1",
+        },
+        headers=headers,
+    ).json()
+
+    before_budget = _request(app, "GET", "/api/v1/budget/summary", headers=headers).json()
+    assert before_budget["safe_to_spend"] == 765_000
+
+    capture = _request(app, "POST", "/api/v1/ingest/test-order", headers=headers).json()
+    assert capture["matched_transaction_id"] == existing_tx["id"]
+    item_a, item_b = capture["order_items"][0], capture["order_items"][1]
+
+    attach = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{capture['id']}/review",
+        json={
+            "action": "ATTACH",
+            "target_transaction_id": existing_tx["id"],
+            "item_categories": {
+                item_a["id"]: "dorm_living",
+                item_b["id"]: "fashion",
+            },
+        },
+        headers=headers,
+    )
+    assert attach.status_code == 200
+    body = attach.json()
+    assert body["pending_capture"]["status"] == "attached"
+    assert body["pending_capture"]["confirmed_transaction_id"] == existing_tx["id"]
+    assert body["transaction"]["id"] == existing_tx["id"]
+    assert body["budget_summary"]["safe_to_spend"] == 765_000
+
+    items_by_id = {it["id"]: it for it in body["pending_capture"]["order_items"]}
+    assert items_by_id[item_a["id"]]["transaction_id"] == existing_tx["id"]
+    assert items_by_id[item_a["id"]]["item_category"] == "dorm_living"
+    assert items_by_id[item_b["id"]]["transaction_id"] == existing_tx["id"]
+    assert items_by_id[item_b["id"]]["item_category"] == "fashion"
+
+    # Still exactly 1 transaction and Safe-to-Spend unchanged; pending inbox is empty.
+    tx_list = _request(app, "GET", "/api/v1/transactions", headers=headers).json()
+    assert tx_list["total"] == 1
+    assert _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers).json()["total_count"] == 0
+
+    # Re-reviewing an attached capture returns 409.
+    retry = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{capture['id']}/review",
+        json={"action": "CONFIRM"},
+        headers=headers,
+    )
+    assert retry.status_code == 409
+    assert retry.json()["error"]["code"] == "PENDING_CAPTURE_ALREADY_RESOLVED"
+
+
+def test_attach_enforces_student_identity_ownership_and_validates_target_transaction():
+    repo = InMemoryRepository()
+    app = _build_app(repo=repo)
+    headers_a = {"Authorization": f"Bearer {_make_token('student-a')}"}
+    headers_b = {"Authorization": f"Bearer {_make_token('student-b')}"}
+
+    today_iso = dt.datetime.now(dt.timezone(dt.timedelta(hours=7))).date().isoformat()
+    tx_b = _request(
+        app,
+        "POST",
+        "/api/v1/transactions",
+        json={
+            "amount": 135_000,
+            "kind": "expense",
+            "category": "shopping",
+            "date": today_iso,
+            "note": "Student B expense",
+            "idempotency_key": "tx-b-own",
+        },
+        headers=headers_b,
+    ).json()
+    income_a = _request(
+        app,
+        "POST",
+        "/api/v1/transactions",
+        json={
+            "amount": 135_000,
+            "kind": "income",
+            "category": "other",
+            "date": today_iso,
+            "note": "Student A income",
+            "idempotency_key": "tx-a-inc",
+        },
+        headers=headers_a,
+    ).json()
+
+    cap_a = _request(app, "POST", "/api/v1/ingest/test-order", headers=headers_a).json()
+
+    # Missing target_transaction_id -> 422
+    missing = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{cap_a['id']}/review",
+        json={"action": "ATTACH"},
+        headers=headers_a,
+    )
+    assert missing.status_code == 422
+    assert missing.json()["error"]["code"] == "TARGET_TRANSACTION_REQUIRED"
+
+    # Cross-owner target_transaction_id (Student B's tx) -> 404
+    cross_tx = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{cap_a['id']}/review",
+        json={"action": "ATTACH", "target_transaction_id": tx_b["id"]},
+        headers=headers_a,
+    )
+    assert cross_tx.status_code == 404
+    assert cross_tx.json()["error"]["code"] == "TARGET_TRANSACTION_NOT_FOUND"
+
+    # Nonexistent target_transaction_id -> 404
+    nonexistent = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{cap_a['id']}/review",
+        json={"action": "ATTACH", "target_transaction_id": "does-not-exist"},
+        headers=headers_a,
+    )
+    assert nonexistent.status_code == 404
+
+    # Income transaction cannot be attached to -> 422
+    income_attach = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{cap_a['id']}/review",
+        json={"action": "ATTACH", "target_transaction_id": income_a["id"]},
+        headers=headers_a,
+    )
+    assert income_attach.status_code == 422
+    assert income_attach.json()["error"]["code"] == "INVALID_TARGET_TRANSACTION"
+
+    # Cross-owner capture_id (Student B trying to attach Student A's capture) -> 404
+    cross_cap = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{cap_a['id']}/review",
+        json={"action": "ATTACH", "target_transaction_id": tx_b["id"]},
+        headers=headers_b,
+    )
+    assert cross_cap.status_code == 404
+    assert cross_cap.json()["error"]["code"] == "PENDING_CAPTURE_NOT_FOUND"
+
+    # Capture remains pending for Student A.
+    assert _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers_a).json()["total_count"] == 1
+
+
 
 
 

@@ -201,6 +201,33 @@ export default function PendingReviewScreen() {
     }
   };
 
+  const handleAttach = async (capture: PendingCaptureResponse, targetTransactionId: string) => {
+    const draft = drafts[capture.id] ?? buildInitialDraft(capture);
+    setBusyCaptureId(capture.id);
+    setErrorByCapture((prev) => {
+      const copy = { ...prev };
+      delete copy[capture.id];
+      return copy;
+    });
+
+    try {
+      await apiClient.reviewPendingCapture(capture.id, {
+        action: 'ATTACH',
+        target_transaction_id: targetTransactionId,
+        item_categories: draft.itemCategories,
+      });
+      ledger?.showSuccessToast('Đã gắn sản phẩm vào giao dịch có sẵn');
+      setCaptures((prev) => prev.filter((item) => item.id !== capture.id));
+    } catch (err) {
+      setErrorByCapture((prev) => ({
+        ...prev,
+        [capture.id]: formatError(err),
+      }));
+    } finally {
+      setBusyCaptureId(null);
+    }
+  };
+
   const categoryList = Object.values(CATEGORIES);
 
   return (
@@ -259,11 +286,16 @@ export default function PendingReviewScreen() {
             const draft = drafts[capture.id] ?? buildInitialDraft(capture);
             const isBusy = busyCaptureId === capture.id;
             const captureError = errorByCapture[capture.id];
+            const duplicateCandidate = capture.duplicate_candidate ?? null;
+            const candidateCategoryLabel = duplicateCandidate
+              ? (CATEGORIES[duplicateCandidate.category as CategoryId]?.name ??
+                duplicateCandidate.category)
+              : null;
 
             return (
               <Card
                 key={capture.id}
-                style={styles.captureCard}
+                style={[styles.captureCard, duplicateCandidate ? styles.captureCardDuplicate : null]}
                 testID={`pending-capture-card-${capture.id}`}
               >
                 <View style={styles.cardHeader}>
@@ -277,6 +309,14 @@ export default function PendingReviewScreen() {
                     </Text>
                   </View>
                   <View style={styles.badgeRow}>
+                    {duplicateCandidate ? (
+                      <View
+                        style={styles.duplicateBadge}
+                        testID={`duplicate-badge-${capture.id}`}
+                      >
+                        <Text style={styles.duplicateBadgeText}>Trùng khớp ±24h</Text>
+                      </View>
+                    ) : null}
                     {capture.payment_method === 'cod' ? (
                       <View style={styles.codBadge} testID={`cod-badge-${capture.id}`}>
                         <Text style={styles.codBadgeText}>COD</Text>
@@ -292,6 +332,29 @@ export default function PendingReviewScreen() {
                     ) : null}
                   </View>
                 </View>
+
+                {duplicateCandidate ? (
+                  <View
+                    style={styles.duplicateBanner}
+                    testID={`duplicate-banner-${capture.id}`}
+                  >
+                    <Text style={styles.duplicateBannerTitle}>
+                      Phát hiện giao dịch trùng khớp (±24h)
+                    </Text>
+                    <Text style={styles.duplicateBannerMeta}>
+                      {formatVND(duplicateCandidate.amount)} • {candidateCategoryLabel} •{' '}
+                      {duplicateCandidate.date}
+                    </Text>
+                    {duplicateCandidate.note ? (
+                      <Text style={styles.duplicateBannerNote}>
+                        Ghi chú: {duplicateCandidate.note}
+                      </Text>
+                    ) : null}
+                    <Text style={styles.duplicateBannerHint}>
+                      Gắn sản phẩm vào giao dịch này để không bị tính trùng vào Safe-to-Spend.
+                    </Text>
+                  </View>
+                ) : null}
 
                 {capture.needs_review && capture.review_reason ? (
                   <View style={styles.warningBox}>
@@ -431,25 +494,56 @@ export default function PendingReviewScreen() {
                   </Text>
                 ) : null}
 
-                <View style={styles.actionRow}>
-                  <View style={styles.actionHalf}>
+                {duplicateCandidate ? (
+                  <View style={styles.duplicateActions}>
                     <Button
                       disabled={isBusy}
-                      title="Bỏ qua"
-                      onPress={() => void handleIgnore(capture)}
-                      testID={`ignore-button-${capture.id}`}
-                      variant="secondary"
+                      title={isBusy ? 'Đang xử lý...' : 'Gắn vào giao dịch có sẵn'}
+                      onPress={() => void handleAttach(capture, duplicateCandidate.id)}
+                      testID={`attach-button-${capture.id}`}
                     />
+                    <View style={styles.actionRow}>
+                      <View style={styles.actionHalf}>
+                        <Button
+                          disabled={isBusy}
+                          title="Bỏ qua"
+                          onPress={() => void handleIgnore(capture)}
+                          testID={`ignore-button-${capture.id}`}
+                          variant="secondary"
+                        />
+                      </View>
+                      <View style={styles.actionHalf}>
+                        <Button
+                          disabled={isBusy}
+                          title="Tạo giao dịch mới"
+                          onPress={() => void handleConfirm(capture)}
+                          testID={`confirm-button-${capture.id}`}
+                          variant="secondary"
+                        />
+                      </View>
+                    </View>
                   </View>
-                  <View style={styles.actionHalf}>
-                    <Button
-                      disabled={isBusy}
-                      title={isBusy ? 'Đang xử lý...' : 'Xác nhận'}
-                      onPress={() => void handleConfirm(capture)}
-                      testID={`confirm-button-${capture.id}`}
-                    />
+                ) : (
+                  <View style={styles.actionRow}>
+                    <View style={styles.actionHalf}>
+                      <Button
+                        disabled={isBusy}
+                        title="Bỏ qua"
+                        onPress={() => void handleIgnore(capture)}
+                        testID={`ignore-button-${capture.id}`}
+                        variant="secondary"
+                      />
+                    </View>
+                    <View style={styles.actionHalf}>
+                      <Button
+                        disabled={isBusy}
+                        title={isBusy ? 'Đang xử lý...' : 'Xác nhận'}
+                        onPress={() => void handleConfirm(capture)}
+                        testID={`confirm-button-${capture.id}`}
+                      />
+                    </View>
                   </View>
-                </View>
+                )}
               </Card>
             );
           })
@@ -484,6 +578,32 @@ const styles = StyleSheet.create({
   errorText: { ...type.caption, color: colors.danger },
   mutedText: { ...type.caption, color: colors.muted },
   captureCard: { gap: spacing.md },
+  captureCardDuplicate: {
+    borderWidth: 1.5,
+    borderColor: colors.warning,
+  },
+  duplicateBadge: {
+    backgroundColor: colors.warningLight,
+    borderWidth: 1,
+    borderColor: colors.warning,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
+    borderRadius: radius.xs,
+  },
+  duplicateBadgeText: { ...type.captionBold, color: colors.warning },
+  duplicateBanner: {
+    backgroundColor: colors.warningLight,
+    borderWidth: 1,
+    borderColor: colors.warning,
+    borderRadius: radius.sm,
+    padding: spacing.sm,
+    gap: 4,
+  },
+  duplicateBannerTitle: { ...type.captionBold, color: colors.text },
+  duplicateBannerMeta: { ...type.bodyBold, color: colors.text },
+  duplicateBannerNote: { ...type.caption, color: colors.text },
+  duplicateBannerHint: { ...type.caption, color: colors.muted },
+  duplicateActions: { gap: spacing.sm, marginTop: spacing.xs },
   cardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',

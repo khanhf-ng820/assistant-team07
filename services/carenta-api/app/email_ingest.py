@@ -47,6 +47,7 @@ from app.shopee_parser import (
 
 __all__ = [
     "ClearVerificationResponse",
+    "DuplicateCandidateSummary",
     "EmailIngestService",
     "EmailParserInput",
     "EmailParserProtocol",
@@ -136,6 +137,14 @@ class OrderItemResponse(BaseModel):
     transaction_id: str | None = None
 
 
+class DuplicateCandidateSummary(BaseModel):
+    id: str
+    amount: int
+    category: str
+    date: str
+    note: str | None = None
+
+
 class PendingCaptureResponse(BaseModel):
     id: str
     source: Literal["shopee_email", "sample_test"]
@@ -151,6 +160,8 @@ class PendingCaptureResponse(BaseModel):
     review_reason: str | None = None
     status: PendingCaptureStatus
     confirmed_transaction_id: str | None = None
+    matched_transaction_id: str | None = None
+    duplicate_candidate: DuplicateCandidateSummary | None = None
     order_items: list[OrderItemResponse]
     created_at: str
 
@@ -440,6 +451,51 @@ class InMemoryForwardingAliasStore:
             return True
 
 
+def _find_duplicate_candidate(
+    owner_id: str,
+    capture: PendingCaptureResponse,
+    repo: InMemoryRepository,
+) -> DuplicateCandidateSummary | None:
+    """Find an owner-scoped confirmed expense with the exact same VND amount within ±24h."""
+    order_date = dt.date.fromisoformat(capture.order_date)
+    window_start = order_date - dt.timedelta(days=1)
+    window_end = order_date + dt.timedelta(days=1)
+    candidates = [
+        tx
+        for tx in repo.list_transactions(
+            owner_id,
+            start_date=window_start,
+            end_date=window_end,
+            kind="expense",
+        )
+        if tx.amount == capture.total_paid
+    ]
+    if not candidates:
+        return None
+    best = min(candidates, key=lambda tx: abs((tx.date - order_date).days))
+    return DuplicateCandidateSummary(
+        id=best.id,
+        amount=best.amount,
+        category=best.category,
+        date=best.date.isoformat(),
+        note=best.note,
+    )
+
+
+def _with_duplicate_candidate(
+    owner_id: str,
+    capture: PendingCaptureResponse,
+    repo: InMemoryRepository,
+) -> PendingCaptureResponse:
+    candidate = _find_duplicate_candidate(owner_id, capture, repo)
+    return capture.model_copy(
+        update={
+            "matched_transaction_id": candidate.id if candidate is not None else None,
+            "duplicate_candidate": candidate,
+        }
+    )
+
+
 class InMemoryPendingCaptureStore:
     """Thread-safe owner-scoped store for Pending Captures, Order Items, and audit events."""
 
@@ -599,10 +655,50 @@ class InMemoryPendingCaptureStore:
                     )
 
             if payload.action == "ATTACH":
-                raise ApiHttpError(
-                    501,
-                    "ATTACH_NOT_IMPLEMENTED",
-                    "Attaching to an existing transaction is not implemented yet.",
+                target_tx_id = (payload.target_transaction_id or "").strip()
+                if not target_tx_id:
+                    raise ApiHttpError(
+                        422,
+                        "TARGET_TRANSACTION_REQUIRED",
+                        "target_transaction_id is required when action is ATTACH.",
+                    )
+                target_tx = repo.get_transaction(owner_id, target_tx_id)
+                if target_tx is None:
+                    raise ApiHttpError(
+                        404,
+                        "TARGET_TRANSACTION_NOT_FOUND",
+                        "Target transaction not found.",
+                    )
+                if target_tx.kind != "expense":
+                    raise ApiHttpError(
+                        422,
+                        "INVALID_TARGET_TRANSACTION",
+                        "Order Items can only be attached to an expense transaction.",
+                    )
+
+                updated_items = [
+                    item.model_copy(
+                        update={
+                            "item_category": payload.item_categories.get(
+                                item.id, item.item_category
+                            ),
+                            "transaction_id": target_tx.id,
+                        }
+                    )
+                    for item in capture.order_items
+                ]
+                updated_capture = capture.model_copy(
+                    update={
+                        "status": "attached",
+                        "confirmed_transaction_id": target_tx.id,
+                        "order_items": updated_items,
+                    }
+                )
+                owner_list[target_idx] = updated_capture
+                return PendingCaptureReviewResponse(
+                    pending_capture=updated_capture,
+                    transaction=target_tx,
+                    budget_summary=repo.get_budget_summary(owner_id),
                 )
 
             if payload.action == "IGNORE":
@@ -849,7 +945,15 @@ class EmailIngestService:
         return self._store.clear_verification(owner_id)
 
     def list_pending_captures(self, owner_id: str) -> PendingCaptureListResponse:
-        return self._pending_store.list_pending(owner_id)
+        pending = self._pending_store.list_pending(owner_id)
+        enriched = [
+            _with_duplicate_candidate(owner_id, item, self._repo) for item in pending.items
+        ]
+        return PendingCaptureListResponse(
+            items=enriched,
+            total_count=pending.total_count,
+            total_amount=pending.total_amount,
+        )
 
     def review_pending_capture(
         self, owner_id: str, capture_id: str, payload: PendingCaptureReviewRequest
@@ -927,18 +1031,19 @@ class EmailIngestService:
                 pending_capture_id=existing_id,
             )
 
+        enriched = _with_duplicate_candidate(owner_id, created, self._repo)
         self._pending_store.record_event(
             owner_id=owner_id,
             alias_email=alias_email,
             message_id=message_id,
-            external_order_id=created.external_order_id,
+            external_order_id=enriched.external_order_id,
             status="pending_capture_created",
             reason=review_reason,
         )
-        return created, EmailWebhookResponse(
+        return enriched, EmailWebhookResponse(
             status="pending_capture_created",
             reason=review_reason,
-            pending_capture_id=created.id,
+            pending_capture_id=enriched.id,
         )
 
     async def create_sample_test_order(self, owner_id: str) -> PendingCaptureResponse:
