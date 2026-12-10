@@ -1270,3 +1270,53 @@ export function parseTransportPlaceDetail(body: unknown): TransportPlaceDetail {
     lng: asFiniteNumber(obj, 'lng', 'TransportPlaceDetail'),
   };
 }
+
+export interface GmailVerificationState {
+  code: string | null;
+  link: string | null;
+  received_at: string | null;
+}
+
+export interface ForwardingAliasResponse {
+  alias_email: string;
+  created_at: string;
+  verification: GmailVerificationState | null;
+}
+
+export interface ClearVerificationResponse {
+  cleared: boolean;
+  alias_email: string;
+}
+
+function parseGmailVerificationState(body: unknown): GmailVerificationState {
+  const obj = asRecord(body, 'GmailVerificationState');
+  return {
+    code: asNullableString(obj, 'code', 'GmailVerificationState') ?? null,
+    link: asNullableString(obj, 'link', 'GmailVerificationState') ?? null,
+    received_at: asNullableString(obj, 'received_at', 'GmailVerificationState') ?? null,
+  };
+}
+
+export function parseForwardingAliasResponse(body: unknown): ForwardingAliasResponse {
+  const obj = asRecord(body, 'ForwardingAliasResponse');
+  const rawVerification = obj.verification;
+  return {
+    alias_email: asString(obj, 'alias_email', 'ForwardingAliasResponse'),
+    created_at: asString(obj, 'created_at', 'ForwardingAliasResponse'),
+    verification:
+      rawVerification === undefined || rawVerification === null
+        ? null
+        : parseGmailVerificationState(rawVerification),
+  };
+}
+
+export function parseClearVerificationResponse(body: unknown): ClearVerificationResponse {
+  const obj = asRecord(body, 'ClearVerificationResponse');
+  if (typeof obj.cleared !== 'boolean') {
+    unexpected('Expected boolean ClearVerificationResponse.cleared');
+  }
+  return {
+    cleared: obj.cleared,
+    alias_email: asString(obj, 'alias_email', 'ClearVerificationResponse'),
+  };
+}

@@ -189,3 +189,33 @@ def load_vietmap_settings(environ: Mapping[str, str] | None = None) -> VietMapSe
         base_url=base_url.rstrip("/"),
         timeout_ms=DEFAULT_VIETMAP_TIMEOUT_MS,
     )
+
+
+DEFAULT_FORWARDING_DOMAIN = "ingest.carenta.app"
+
+
+@dataclass(frozen=True)
+class EmailIngestSettings:
+    """Backend-only configuration for Forwarding Alias generation and webhook verification."""
+
+    webhook_secret: SecretStr | None = None
+    forwarding_domain: str = DEFAULT_FORWARDING_DOMAIN
+
+
+def load_email_ingest_settings(
+    environ: Mapping[str, str] | None = None,
+) -> EmailIngestSettings:
+    """Load email-forwarding ingest settings from environment variables."""
+    env = os.environ if environ is None else environ
+    raw_secret = env.get("CARENTA_EMAIL_WEBHOOK_SECRET", "").strip()
+    webhook_secret = SecretStr(raw_secret) if raw_secret else None
+
+    raw_domain = env.get("CARENTA_FORWARDING_DOMAIN", "").strip().lower()
+    if "CARENTA_FORWARDING_DOMAIN" in env and not raw_domain:
+        raise ValueError("CARENTA_FORWARDING_DOMAIN must not be empty when set.")
+    forwarding_domain = raw_domain or DEFAULT_FORWARDING_DOMAIN
+
+    return EmailIngestSettings(
+        webhook_secret=webhook_secret,
+        forwarding_domain=forwarding_domain,
+    )
