@@ -59,3 +59,15 @@ _Avoid_: Real-time price, AI price, Surge quote
 **Transit Leg**:
 One contiguous segment of a public-transport itinerary (walking to a stop, riding one bus route or Metro Line 1 segment, or transferring between stops) derived from CARENTA's local HCMC transit network.
 _Avoid_: Map step, Polyline
+
+**Forwarding Alias**:
+An opaque, Student-Identity-owned inbound email address used to forward e-commerce order confirmations into CARENTA without granting mailbox access.
+_Avoid_: Ingest email, Proxy address, Bot email
+
+**Pending Capture**:
+A server-persisted, unconfirmed expense proposal from an asynchronous source that does not alter cash balances or Safe-to-Spend until explicitly confirmed or attached by the Student Identity.
+_Avoid_: Pending transaction, Draft transaction, Auto-logged expense
+
+**Order Item**:
+An individual purchased product line (name, quantity, price, and item category) attached to a Pending Capture or confirmed Transaction to power itemized spending breakdowns without splitting the ledger entry.
+_Avoid_: Sub-transaction, Line expense, Cart item
