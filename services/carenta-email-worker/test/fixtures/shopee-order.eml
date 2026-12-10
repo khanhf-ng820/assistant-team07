@@ -1,0 +1,39 @@
+Delivered-To: student@gmail.com
+X-Forwarded-To: alias-abc123@ingest.carenta.vn
+X-Forwarded-For: student@gmail.com alias-abc123@ingest.carenta.vn
+From: "Shopee" <no-reply@shopee.vn>
+To: student@gmail.com
+Subject: =?UTF-8?Q?X=C3=A1c_nh=E1=BA=ADn_=C4=91=C6=A1n_h=C3=A0ng_Shopee_#261210ABC?=
+Date: Thu, 10 Dec 2026 14:30:00 +0700
+Message-ID: <shopee-261210ABC@mail.shopee.vn>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="shopee-boundary-001"
+
+--shopee-boundary-001
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Đơn hàng #261210ABC đã được xác nhận.
+Tổng thanh toán: 85.000₫
+
+--shopee-boundary-001
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+<html>
+  <body>
+    <p>Xin chào Nguyễn Văn A, đơn hàng <strong>#261210ABC</strong> đã được xác nhận.</p>
+    <table>
+      <thead>
+        <tr><th>Sản phẩm</th><th>Số lượng</th><th>Đơn giá</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Bút bi Thiên Long TL-027</td><td>2</td><td>15.000₫</td></tr>
+        <tr><td>Sổ tay A5 Campus</td><td>1</td><td>55.000₫</td></tr>
+      </tbody>
+    </table>
+    <p>Tổng thanh toán: 85.000₫</p>
+  </body>
+</html>
+
+--shopee-boundary-001--

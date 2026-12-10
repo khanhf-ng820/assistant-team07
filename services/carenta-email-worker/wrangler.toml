@@ -1,0 +1,16 @@
+name = "carenta-email-worker"
+main = "src/index.ts"
+compatibility_date = "2025-11-01"
+workers_dev = false
+
+[observability]
+enabled = true
+
+# Required secrets (configure via `wrangler secret put <NAME>`, never commit values):
+#   - WEBHOOK_URL: FastAPI ingest endpoint, e.g. https://api.carenta.vn/api/v1/ingest/email-webhook
+#   - WEBHOOK_SECRET: Shared secret sent in `X-Webhook-Secret` header
+#
+# Cloudflare Email Routing (Free Tier):
+#   1. Enable Email Routing on the ingest domain in Cloudflare Dashboard.
+#   2. Under Email Routing -> Routing rules -> Catch-all address:
+#      Action = "Send to a Worker", Destination = "carenta-email-worker", Status = Enabled.
