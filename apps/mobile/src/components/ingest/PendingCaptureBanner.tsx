@@ -39,8 +39,31 @@ export function PendingCaptureBanner({
   }, [apiClient, isApiSessionReady]);
 
   useEffect(() => {
-    void loadPending();
-  }, [loadPending, refreshTrigger]);
+    if (!isApiSessionReady) {
+      return;
+    }
+    let cancelled = false;
+    apiClient
+      .listPendingCaptures()
+      .then((result) => {
+        if (!cancelled) {
+          setSummary(result);
+          setError(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(formatApiError(err, 'Không thể tải đơn Shopee chờ duyệt.'));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiClient, isApiSessionReady, refreshTrigger]);
+
+  if (!isApiSessionReady) {
+    return null;
+  }
 
   if (error) {
     return (

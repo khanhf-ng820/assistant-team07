@@ -42,7 +42,7 @@ export default function AutoCaptureSettingsScreen() {
     isApiConfigured && (status === 'authenticated' || status === 'local_dev');
 
   const [aliasData, setAliasData] = useState<ForwardingAliasResponse | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(isApiSessionReady);
   const [busyAction, setBusyAction] = useState<'refresh' | 'regenerate' | 'clear' | 'sample' | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
   const [sampleCapture, setSampleCapture] = useState<PendingCaptureResponse | null>(null);
@@ -74,8 +74,32 @@ export default function AutoCaptureSettingsScreen() {
   );
 
   useEffect(() => {
-    void loadAlias('initial');
-  }, [loadAlias]);
+    if (!isApiSessionReady) {
+      return;
+    }
+    let cancelled = false;
+    apiClient
+      .getForwardingAlias()
+      .then((result) => {
+        if (!cancelled) {
+          setAliasData(result);
+          setErrorMessage(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setErrorMessage(formatApiError(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiClient, isApiSessionReady]);
 
   const handleCopyAlias = async () => {
     if (!aliasData) return;

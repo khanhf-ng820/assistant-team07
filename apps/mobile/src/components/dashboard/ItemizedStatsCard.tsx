@@ -33,16 +33,17 @@ export function ItemizedStatsCard({ refreshTrigger = 0 }: ItemizedStatsCardProps
 
   useEffect(() => {
     if (!isApiSessionReady || typeof apiClient?.getItemizedStats !== 'function') {
-      setStats(null);
-      setError(null);
-      setLoading(false);
       return;
     }
 
     const controller = new AbortController();
     let cancelled = false;
-    setLoading(true);
-    setError(null);
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        setLoading(true);
+        setError(null);
+      }
+    });
 
     apiClient
       .getItemizedStats(

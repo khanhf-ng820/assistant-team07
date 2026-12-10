@@ -55,3 +55,22 @@ jobs:
         env:
           CI: "1"
         run: npx expo install --check
+
+  carenta-email-worker:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/carenta-email-worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: services/carenta-email-worker/package-lock.json
+      - name: Install email worker dependencies
+        run: npm ci
+      - name: TypeScript typecheck
+        run: npm run typecheck
+      - name: Run Vitest unit tests
+        run: npm test
