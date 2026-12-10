@@ -19,7 +19,14 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from app.auth import AuthIdentity
 from app.errors import ApiHttpError
+from app.repository import (
+    DeletedIdempotencyKeyError,
+    IdempotencyConflictError,
+    InMemoryRepository,
+)
+from app.schemas import BudgetSummaryResponse, TransactionCreate, TransactionResponse
 from app.settings import DEFAULT_FORWARDING_DOMAIN
+from app.validation import MAX_AMOUNT_VND, FinancialInputError
 from app.shopee_parser import (
     LOCAL_TZ,
     DeterministicShopeeEmailParser,
@@ -53,6 +60,9 @@ __all__ = [
     "PaymentMethod",
     "PendingCaptureListResponse",
     "PendingCaptureResponse",
+    "PendingCaptureReviewAction",
+    "PendingCaptureReviewRequest",
+    "PendingCaptureReviewResponse",
     "PendingCaptureStatus",
     "build_email_ingest_router",
 ]
@@ -116,6 +126,7 @@ class OrderItemResponse(BaseModel):
     unit_price: int
     line_total: int
     item_category: ItemCategory
+    transaction_id: str | None = None
 
 
 class PendingCaptureResponse(BaseModel):
@@ -132,6 +143,7 @@ class PendingCaptureResponse(BaseModel):
     needs_review: bool
     review_reason: str | None = None
     status: PendingCaptureStatus
+    confirmed_transaction_id: str | None = None
     order_items: list[OrderItemResponse]
     created_at: str
 
@@ -140,6 +152,26 @@ class PendingCaptureListResponse(BaseModel):
     items: list[PendingCaptureResponse]
     total_count: int
     total_amount: int
+
+
+PendingCaptureReviewAction = Literal["CONFIRM", "IGNORE", "ATTACH"]
+
+
+class PendingCaptureReviewRequest(BaseModel):
+    action: PendingCaptureReviewAction
+    amount: int | None = Field(default=None, gt=0, le=MAX_AMOUNT_VND, strict=True)
+    category: str | None = Field(default=None, min_length=1, max_length=50)
+    date: dt.date | None = None
+    note: str | None = Field(default=None, max_length=255)
+    confirm_large_amount: bool = Field(default=False, strict=True)
+    item_categories: dict[str, ItemCategory] = Field(default_factory=dict)
+    target_transaction_id: str | None = None
+
+
+class PendingCaptureReviewResponse(BaseModel):
+    pending_capture: PendingCaptureResponse
+    transaction: TransactionResponse | None = None
+    budget_summary: BudgetSummaryResponse | None = None
 
 
 @dataclass
@@ -482,6 +514,125 @@ class InMemoryPendingCaptureStore:
                 total_amount=sum(item.total_paid for item in items),
             )
 
+    def review_capture(
+        self,
+        owner_id: str,
+        capture_id: str,
+        payload: PendingCaptureReviewRequest,
+        *,
+        repo: InMemoryRepository,
+        on_transaction_recorded: Callable[[str, TransactionResponse], None] | None = None,
+    ) -> PendingCaptureReviewResponse:
+        with self._lock:
+            owner_list = self._captures_by_owner.get(owner_id, [])
+            target_idx = next(
+                (idx for idx, item in enumerate(owner_list) if item.id == capture_id),
+                None,
+            )
+            if target_idx is None:
+                raise ApiHttpError(
+                    404,
+                    "PENDING_CAPTURE_NOT_FOUND",
+                    "Pending Capture not found.",
+                )
+
+            capture = owner_list[target_idx]
+            if capture.status != "pending":
+                raise ApiHttpError(
+                    409,
+                    "PENDING_CAPTURE_ALREADY_RESOLVED",
+                    f"Pending Capture is already {capture.status}.",
+                )
+
+            valid_item_ids = {item.id for item in capture.order_items}
+            for item_id in payload.item_categories:
+                if item_id not in valid_item_ids:
+                    raise ApiHttpError(
+                        422,
+                        "INVALID_ORDER_ITEM_ID",
+                        f"Order Item {item_id} does not belong to this Pending Capture.",
+                    )
+
+            if payload.action == "ATTACH":
+                raise ApiHttpError(
+                    501,
+                    "ATTACH_NOT_IMPLEMENTED",
+                    "Attaching to an existing transaction is not implemented yet.",
+                )
+
+            if payload.action == "IGNORE":
+                updated = capture.model_copy(update={"status": "ignored"})
+                owner_list[target_idx] = updated
+                return PendingCaptureReviewResponse(
+                    pending_capture=updated,
+                    transaction=None,
+                    budget_summary=repo.get_budget_summary(owner_id),
+                )
+
+            # action == "CONFIRM": create 1 confirmed Transaction atomically before marking confirmed.
+            resolved_amount = payload.amount if payload.amount is not None else capture.total_paid
+            resolved_category = (
+                payload.category.strip()
+                if payload.category is not None and payload.category.strip()
+                else "shopping"
+            )
+            resolved_date = payload.date or dt.date.fromisoformat(capture.order_date)
+            default_note = (
+                f"{capture.merchant} #{capture.external_order_id}"
+                if capture.external_order_id
+                else capture.merchant
+            )
+            resolved_note = (
+                payload.note.strip()
+                if payload.note is not None and payload.note.strip()
+                else default_note
+            )[:255]
+
+            tx_create = TransactionCreate(
+                amount=resolved_amount,
+                kind="expense",
+                category=resolved_category,
+                date=resolved_date,
+                note=resolved_note,
+                idempotency_key=f"pending-capture:{capture.id}",
+                confirm_large_amount=payload.confirm_large_amount,
+            )
+            try:
+                created_tx = repo.create_transaction(owner_id, tx_create)
+            except IdempotencyConflictError as exc:
+                raise ApiHttpError(409, "IDEMPOTENCY_CONFLICT", str(exc)) from exc
+            except DeletedIdempotencyKeyError as exc:
+                raise ApiHttpError(410, "IDEMPOTENCY_KEY_DELETED", str(exc)) from exc
+            except FinancialInputError as exc:
+                raise ApiHttpError(422, exc.code, exc.message) from exc
+
+            updated_items = [
+                item.model_copy(
+                    update={
+                        "item_category": payload.item_categories.get(item.id, item.item_category),
+                        "transaction_id": created_tx.id,
+                    }
+                )
+                for item in capture.order_items
+            ]
+            updated_capture = capture.model_copy(
+                update={
+                    "status": "confirmed",
+                    "confirmed_transaction_id": created_tx.id,
+                    "order_items": updated_items,
+                }
+            )
+            owner_list[target_idx] = updated_capture
+
+        if on_transaction_recorded is not None:
+            on_transaction_recorded(owner_id, created_tx)
+
+        return PendingCaptureReviewResponse(
+            pending_capture=updated_capture,
+            transaction=created_tx,
+            budget_summary=repo.get_budget_summary(owner_id),
+        )
+
 
 class EmailIngestService:
     """Coordinates Forwarding Alias lifecycle, PII-redacted Shopee ingestion, and Pending Captures."""
@@ -493,11 +644,15 @@ class EmailIngestService:
         webhook_secret: SecretStr | None,
         email_parser: EmailParserProtocol | None = None,
         pending_store: InMemoryPendingCaptureStore | None = None,
+        repo: InMemoryRepository | None = None,
+        on_transaction_recorded: Callable[[str, TransactionResponse], None] | None = None,
     ) -> None:
         self._store = store
         self._webhook_secret = webhook_secret
         self._email_parser: EmailParserProtocol = email_parser or DeterministicShopeeEmailParser()
         self._pending_store = pending_store or InMemoryPendingCaptureStore()
+        self._repo = repo or InMemoryRepository()
+        self._on_transaction_recorded = on_transaction_recorded
 
     def set_email_parser(self, parser: EmailParserProtocol) -> None:
         self._email_parser = parser
@@ -517,6 +672,17 @@ class EmailIngestService:
 
     def list_pending_captures(self, owner_id: str) -> PendingCaptureListResponse:
         return self._pending_store.list_pending(owner_id)
+
+    def review_pending_capture(
+        self, owner_id: str, capture_id: str, payload: PendingCaptureReviewRequest
+    ) -> PendingCaptureReviewResponse:
+        return self._pending_store.review_capture(
+            owner_id,
+            capture_id,
+            payload,
+            repo=self._repo,
+            on_transaction_recorded=self._on_transaction_recorded,
+        )
 
     async def _ingest_shopee_email(
         self,
@@ -705,6 +871,17 @@ def build_email_ingest_router(
         identity: AuthIdentity = Depends(get_current_identity),
     ) -> PendingCaptureListResponse:
         return service.list_pending_captures(identity.user_id)
+
+    @router.post(
+        "/ingest/pending-captures/{capture_id}/review",
+        response_model=PendingCaptureReviewResponse,
+    )
+    def review_pending_capture(
+        capture_id: str,
+        payload: PendingCaptureReviewRequest,
+        identity: AuthIdentity = Depends(get_current_identity),
+    ) -> PendingCaptureReviewResponse:
+        return service.review_pending_capture(identity.user_id, capture_id, payload)
 
     @router.post(
         "/ingest/test-order",

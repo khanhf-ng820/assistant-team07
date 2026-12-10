@@ -552,6 +552,8 @@ def create_app(
         store=InMemoryForwardingAliasStore(domain=resolved_email_settings.forwarding_domain),
         webhook_secret=resolved_email_settings.webhook_secret,
         email_parser=email_parser,
+        repo=active_repo,
+        on_transaction_recorded=active_orchestrator.on_transaction_recorded,
     )
 
     @asynccontextmanager

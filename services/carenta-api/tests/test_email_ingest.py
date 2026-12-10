@@ -629,4 +629,219 @@ def test_sample_test_order_endpoint_and_owner_isolation():
     assert list_b.json()["total_amount"] == 0
 
 
+def test_confirm_pending_capture_creates_one_transaction_links_items_and_updates_safe_to_spend():
+    repo = InMemoryRepository()
+    app = _build_app(repo=repo)
+    headers = {"Authorization": f"Bearer {_make_token('student-a')}"}
+
+    cfg = _request(
+        app,
+        "POST",
+        "/api/v1/budget/config",
+        json={"opening_balance": 1_000_000, "unpaid_commitments": 200_000, "savings_reserved": 100_000},
+        headers=headers,
+    )
+    assert cfg.status_code == 200
+    before_summary = _request(app, "GET", "/api/v1/budget/summary", headers=headers).json()
+    assert before_summary["safe_to_spend"] == 700_000
+
+    created = _request(app, "POST", "/api/v1/ingest/test-order", headers=headers)
+    assert created.status_code == 201
+    capture = created.json()
+    capture_id = capture["id"]
+
+    # Pending capture does not change Safe-to-Spend before confirmation.
+    still_before = _request(app, "GET", "/api/v1/budget/summary", headers=headers).json()
+    assert still_before["safe_to_spend"] == 700_000
+
+    review = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{capture_id}/review",
+        json={"action": "CONFIRM"},
+        headers=headers,
+    )
+    assert review.status_code == 200
+    body = review.json()
+    tx = body["transaction"]
+    assert tx is not None
+    assert tx["amount"] == 135_000
+    assert tx["kind"] == "expense"
+    assert tx["category"] == "shopping"
+    assert body["pending_capture"]["status"] == "confirmed"
+    assert body["pending_capture"]["confirmed_transaction_id"] == tx["id"]
+    assert len(body["pending_capture"]["order_items"]) == 2
+    assert all(item["transaction_id"] == tx["id"] for item in body["pending_capture"]["order_items"])
+    assert body["budget_summary"]["safe_to_spend"] == 565_000
+
+    # Exactly 1 confirmed transaction created, and pending inbox is now empty.
+    tx_list = _request(app, "GET", "/api/v1/transactions", headers=headers).json()
+    assert tx_list["total"] == 1
+    assert tx_list["items"][0]["id"] == tx["id"]
+    pending_list = _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers).json()
+    assert pending_list["total_count"] == 0
+    assert pending_list["total_amount"] == 0
+
+
+def test_confirm_pending_capture_applies_edits_and_validates_atomically():
+    repo = InMemoryRepository()
+    app = _build_app(repo=repo)
+    headers = {"Authorization": f"Bearer {_make_token('student-a')}"}
+
+    _request(
+        app,
+        "POST",
+        "/api/v1/budget/config",
+        json={"opening_balance": 20_000_000},
+        headers=headers,
+    )
+    capture = _request(app, "POST", "/api/v1/ingest/test-order", headers=headers).json()
+    capture_id = capture["id"]
+    item_a, item_b = capture["order_items"][0], capture["order_items"][1]
+
+    # Invalid item_category outside closed 7-key taxonomy -> 422, capture remains pending.
+    bad_cat = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{capture_id}/review",
+        json={"action": "CONFIRM", "item_categories": {item_a["id"]: "not_in_taxonomy"}},
+        headers=headers,
+    )
+    assert bad_cat.status_code == 422
+
+    # Unknown order_item_id -> 422, capture remains pending.
+    bad_item = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{capture_id}/review",
+        json={"action": "CONFIRM", "item_categories": {"nonexistent-item": "other"}},
+        headers=headers,
+    )
+    assert bad_item.status_code == 422
+    assert bad_item.json()["error"]["code"] == "INVALID_ORDER_ITEM_ID"
+
+    # MU01 large amount without confirm_large_amount -> 422, capture remains pending.
+    large_unconfirmed = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{capture_id}/review",
+        json={"action": "CONFIRM", "amount": 10_000_000},
+        headers=headers,
+    )
+    assert large_unconfirmed.status_code == 422
+    assert large_unconfirmed.json()["error"]["code"] == "LARGE_AMOUNT_CONFIRMATION_REQUIRED"
+    assert _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers).json()["total_count"] == 1
+
+    # Valid edited confirm succeeds and applies all field & item_category edits.
+    today_iso = dt.datetime.now(dt.timezone(dt.timedelta(hours=7))).date().isoformat()
+    edited = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{capture_id}/review",
+        json={
+            "action": "CONFIRM",
+            "amount": 142_000,
+            "category": "education",
+            "date": today_iso,
+            "note": "Sách giáo trình + phụ kiện",
+            "item_categories": {
+                item_a["id"]: "dorm_living",
+                item_b["id"]: "snacks_drinks",
+            },
+        },
+        headers=headers,
+    )
+    assert edited.status_code == 200
+    body = edited.json()
+    assert body["transaction"]["amount"] == 142_000
+    assert body["transaction"]["category"] == "education"
+    assert body["transaction"]["date"] == today_iso
+    assert body["transaction"]["note"] == "Sách giáo trình + phụ kiện"
+    cats_by_id = {it["id"]: it["item_category"] for it in body["pending_capture"]["order_items"]}
+    assert cats_by_id[item_a["id"]] == "dorm_living"
+    assert cats_by_id[item_b["id"]] == "snacks_drinks"
+    assert body["budget_summary"]["safe_to_spend"] == 20_000_000 - 142_000
+
+
+def test_ignore_pending_capture_removes_from_inbox_without_changing_safe_to_spend():
+    repo = InMemoryRepository()
+    app = _build_app(repo=repo)
+    headers = {"Authorization": f"Bearer {_make_token('student-a')}"}
+
+    _request(
+        app,
+        "POST",
+        "/api/v1/budget/config",
+        json={"opening_balance": 1_000_000, "unpaid_commitments": 100_000, "savings_reserved": 100_000},
+        headers=headers,
+    )
+    capture_id = _request(app, "POST", "/api/v1/ingest/test-order", headers=headers).json()["id"]
+
+    ignored = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{capture_id}/review",
+        json={"action": "IGNORE"},
+        headers=headers,
+    )
+    assert ignored.status_code == 200
+    body = ignored.json()
+    assert body["pending_capture"]["status"] == "ignored"
+    assert body["transaction"] is None
+    assert body["budget_summary"]["safe_to_spend"] == 800_000
+
+    assert _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers).json()["total_count"] == 0
+    assert _request(app, "GET", "/api/v1/transactions", headers=headers).json()["total"] == 0
+
+
+def test_re_review_already_resolved_pending_capture_returns_409():
+    app = _build_app()
+    headers = {"Authorization": f"Bearer {_make_token('student-a')}"}
+
+    cap1 = _request(app, "POST", "/api/v1/ingest/test-order", headers=headers).json()["id"]
+    assert (
+        _request(
+            app,
+            "POST",
+            f"/api/v1/ingest/pending-captures/{cap1}/review",
+            json={"action": "CONFIRM"},
+            headers=headers,
+        ).status_code
+        == 200
+    )
+    for action in ("CONFIRM", "IGNORE"):
+        retry = _request(
+            app,
+            "POST",
+            f"/api/v1/ingest/pending-captures/{cap1}/review",
+            json={"action": action},
+            headers=headers,
+        )
+        assert retry.status_code == 409
+        assert retry.json()["error"]["code"] == "PENDING_CAPTURE_ALREADY_RESOLVED"
+
+    cap2 = _request(app, "POST", "/api/v1/ingest/test-order", headers=headers).json()["id"]
+    assert (
+        _request(
+            app,
+            "POST",
+            f"/api/v1/ingest/pending-captures/{cap2}/review",
+            json={"action": "IGNORE"},
+            headers=headers,
+        ).status_code
+        == 200
+    )
+    retry_confirm = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{cap2}/review",
+        json={"action": "CONFIRM"},
+        headers=headers,
+    )
+    assert retry_confirm.status_code == 409
+    assert retry_confirm.json()["error"]["code"] == "PENDING_CAPTURE_ALREADY_RESOLVED"
+
+
+
+
 
