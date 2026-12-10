@@ -90,6 +90,19 @@ export function isOfflineFallbackError(value: unknown): value is ApiError {
   return isApiError(value) && (value.code === 'NETWORK_UNAVAILABLE' || value.code === 'TIMEOUT');
 }
 
+export function formatApiError(
+  err: unknown,
+  fallbackMessage = 'Không thể thực hiện thao tác. Vui lòng thử lại.'
+): string {
+  if (isApiError(err)) {
+    return err.userMessage;
+  }
+  if (err instanceof Error && err.message) {
+    return err.message;
+  }
+  return fallbackMessage;
+}
+
 export function createAbortedError(): ApiError {
   return new ApiError({
     code: 'ABORTED',

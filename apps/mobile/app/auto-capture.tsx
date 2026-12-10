@@ -15,23 +15,13 @@ import type {
   ForwardingAliasResponse,
   PendingCaptureResponse,
 } from '../src/api/contracts';
-import { isApiError } from '../src/api/errors';
+import { formatApiError } from '../src/api/errors';
 import { useAuth } from '../src/auth/AuthContext';
 import { Button } from '../src/components/Button';
 import { Card } from '../src/components/Card';
 import { PressableScale } from '../src/components/PressableScale';
 import { colors, radius, spacing, type } from '../src/theme';
 import { formatVND } from '../src/types/transaction';
-
-function formatError(err: unknown): string {
-  if (isApiError(err)) {
-    return err.userMessage;
-  }
-  if (err instanceof Error && err.message) {
-    return err.message;
-  }
-  return 'Không thể thực hiện thao tác. Vui lòng thử lại.';
-}
 
 async function copyAliasText(text: string): Promise<void> {
   if (
@@ -74,7 +64,7 @@ export default function AutoCaptureSettingsScreen() {
         const result = await apiClient.getForwardingAlias();
         setAliasData(result);
       } catch (err) {
-        setErrorMessage(formatError(err));
+        setErrorMessage(formatApiError(err));
       } finally {
         setLoading(false);
         setBusyAction(null);
@@ -93,7 +83,7 @@ export default function AutoCaptureSettingsScreen() {
       await copyAliasText(aliasData.alias_email);
       setCopied(true);
     } catch (err) {
-      setErrorMessage(formatError(err));
+      setErrorMessage(formatApiError(err));
     }
   };
 
@@ -105,7 +95,7 @@ export default function AutoCaptureSettingsScreen() {
       const updated = await apiClient.regenerateForwardingAlias();
       setAliasData(updated);
     } catch (err) {
-      setErrorMessage(formatError(err));
+      setErrorMessage(formatApiError(err));
     } finally {
       setBusyAction(null);
     }
@@ -118,7 +108,7 @@ export default function AutoCaptureSettingsScreen() {
       await apiClient.clearForwardingVerification();
       setAliasData((prev) => (prev ? { ...prev, verification: null } : prev));
     } catch (err) {
-      setErrorMessage(formatError(err));
+      setErrorMessage(formatApiError(err));
     } finally {
       setBusyAction(null);
     }
@@ -128,7 +118,7 @@ export default function AutoCaptureSettingsScreen() {
     try {
       await Linking.openURL(url);
     } catch (err) {
-      setErrorMessage(formatError(err));
+      setErrorMessage(formatApiError(err));
     }
   };
 
@@ -139,7 +129,7 @@ export default function AutoCaptureSettingsScreen() {
       const created = await apiClient.triggerSampleTestOrder();
       setSampleCapture(created);
     } catch (err) {
-      setErrorMessage(formatError(err));
+      setErrorMessage(formatApiError(err));
     } finally {
       setBusyAction(null);
     }

@@ -1,5 +1,5 @@
-import { useRouter } from 'expo-router';
-import React from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import React, { useCallback, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../src/auth/AuthContext';
@@ -54,6 +54,18 @@ function SessionStatusBar() {
 
 export default function StatsScreen() {
   const router = useRouter();
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const hasMountedRef = useRef(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!hasMountedRef.current) {
+        hasMountedRef.current = true;
+        return;
+      }
+      setRefreshTrigger((prev) => prev + 1);
+    }, [])
+  );
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -67,7 +79,10 @@ export default function StatsScreen() {
           userName="Minh"
           onWalletPress={() => router.push('/onboarding')}
         />
-        <PendingCaptureBanner onPress={() => router.push('/pending-review')} />
+        <PendingCaptureBanner
+          onPress={() => router.push('/pending-review')}
+          refreshTrigger={refreshTrigger}
+        />
         <HabitPrompt />
 
         {/* Proactive Overspending & Evening Check-in Banners */}
@@ -147,7 +162,7 @@ export default function StatsScreen() {
         <MonthlyBudgetSummaryCard />
 
         {/* Itemized Shopee Purchases Card ("Bạn đã mua gì?") */}
-        <ItemizedStatsCard />
+        <ItemizedStatsCard refreshTrigger={refreshTrigger} />
 
         {/* Baseline API Health Check & Auth Session Status */}
         <View style={styles.healthCheckContainer}>

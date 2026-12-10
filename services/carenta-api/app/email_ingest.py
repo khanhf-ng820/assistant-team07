@@ -11,7 +11,6 @@ import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from email.utils import parseaddr
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, status
@@ -42,6 +41,7 @@ from app.shopee_parser import (
     build_sample_shopee_email_payload,
     evaluate_math_cross_check,
     is_shopee_vietnam_order_email,
+    normalize_email_address,
     strip_html_and_redact_pii,
 )
 
@@ -279,10 +279,12 @@ class InboundEmailEventRecord:
     received_at: dt.datetime
 
 
-def normalize_email_address(raw: str) -> str:
-    """Extract and lowercase the bare email address from an RFC 5322 address header."""
-    _, addr = parseaddr((raw or "").strip())
-    return addr.strip().lower()
+@dataclass
+class _TopItemAccumulator:
+    name: str
+    quantity: int
+    total_amount: int
+    orders: set[str]
 
 
 def normalize_message_id(raw: str | None) -> str | None:
@@ -623,6 +625,7 @@ class InMemoryPendingCaptureStore:
         *,
         repo: InMemoryRepository,
         on_transaction_recorded: Callable[[str, TransactionResponse], None] | None = None,
+        on_items_attached: Callable[[str], None] | None = None,
     ) -> PendingCaptureReviewResponse:
         with self._lock:
             owner_list = self._captures_by_owner.get(owner_id, [])
@@ -695,75 +698,83 @@ class InMemoryPendingCaptureStore:
                     }
                 )
                 owner_list[target_idx] = updated_capture
-                return PendingCaptureReviewResponse(
+                attached_response = PendingCaptureReviewResponse(
                     pending_capture=updated_capture,
                     transaction=target_tx,
                     budget_summary=repo.get_budget_summary(owner_id),
                 )
+            else:
+                attached_response = None
 
-            if payload.action == "IGNORE":
-                updated = capture.model_copy(update={"status": "ignored"})
-                owner_list[target_idx] = updated
-                return PendingCaptureReviewResponse(
-                    pending_capture=updated,
-                    transaction=None,
-                    budget_summary=repo.get_budget_summary(owner_id),
+            if attached_response is None:
+                if payload.action == "IGNORE":
+                    updated = capture.model_copy(update={"status": "ignored"})
+                    owner_list[target_idx] = updated
+                    return PendingCaptureReviewResponse(
+                        pending_capture=updated,
+                        transaction=None,
+                        budget_summary=repo.get_budget_summary(owner_id),
+                    )
+
+                # action == "CONFIRM": create 1 confirmed Transaction atomically before marking confirmed.
+                resolved_amount = payload.amount if payload.amount is not None else capture.total_paid
+                resolved_category = (
+                    payload.category.strip()
+                    if payload.category is not None and payload.category.strip()
+                    else "shopping"
                 )
+                resolved_date = payload.date or dt.date.fromisoformat(capture.order_date)
+                default_note = (
+                    f"{capture.merchant} #{capture.external_order_id}"
+                    if capture.external_order_id
+                    else capture.merchant
+                )
+                resolved_note = (
+                    payload.note.strip()
+                    if payload.note is not None and payload.note.strip()
+                    else default_note
+                )[:255]
 
-            # action == "CONFIRM": create 1 confirmed Transaction atomically before marking confirmed.
-            resolved_amount = payload.amount if payload.amount is not None else capture.total_paid
-            resolved_category = (
-                payload.category.strip()
-                if payload.category is not None and payload.category.strip()
-                else "shopping"
-            )
-            resolved_date = payload.date or dt.date.fromisoformat(capture.order_date)
-            default_note = (
-                f"{capture.merchant} #{capture.external_order_id}"
-                if capture.external_order_id
-                else capture.merchant
-            )
-            resolved_note = (
-                payload.note.strip()
-                if payload.note is not None and payload.note.strip()
-                else default_note
-            )[:255]
+                tx_create = TransactionCreate(
+                    amount=resolved_amount,
+                    kind="expense",
+                    category=resolved_category,
+                    date=resolved_date,
+                    note=resolved_note,
+                    idempotency_key=f"pending-capture:{capture.id}",
+                    confirm_large_amount=payload.confirm_large_amount,
+                )
+                try:
+                    created_tx = repo.create_transaction(owner_id, tx_create)
+                except IdempotencyConflictError as exc:
+                    raise ApiHttpError(409, "IDEMPOTENCY_CONFLICT", str(exc)) from exc
+                except DeletedIdempotencyKeyError as exc:
+                    raise ApiHttpError(410, "IDEMPOTENCY_KEY_DELETED", str(exc)) from exc
+                except FinancialInputError as exc:
+                    raise ApiHttpError(422, exc.code, exc.message) from exc
 
-            tx_create = TransactionCreate(
-                amount=resolved_amount,
-                kind="expense",
-                category=resolved_category,
-                date=resolved_date,
-                note=resolved_note,
-                idempotency_key=f"pending-capture:{capture.id}",
-                confirm_large_amount=payload.confirm_large_amount,
-            )
-            try:
-                created_tx = repo.create_transaction(owner_id, tx_create)
-            except IdempotencyConflictError as exc:
-                raise ApiHttpError(409, "IDEMPOTENCY_CONFLICT", str(exc)) from exc
-            except DeletedIdempotencyKeyError as exc:
-                raise ApiHttpError(410, "IDEMPOTENCY_KEY_DELETED", str(exc)) from exc
-            except FinancialInputError as exc:
-                raise ApiHttpError(422, exc.code, exc.message) from exc
-
-            updated_items = [
-                item.model_copy(
+                updated_items = [
+                    item.model_copy(
+                        update={
+                            "item_category": payload.item_categories.get(item.id, item.item_category),
+                            "transaction_id": created_tx.id,
+                        }
+                    )
+                    for item in capture.order_items
+                ]
+                updated_capture = capture.model_copy(
                     update={
-                        "item_category": payload.item_categories.get(item.id, item.item_category),
-                        "transaction_id": created_tx.id,
+                        "status": "confirmed",
+                        "confirmed_transaction_id": created_tx.id,
+                        "order_items": updated_items,
                     }
                 )
-                for item in capture.order_items
-            ]
-            updated_capture = capture.model_copy(
-                update={
-                    "status": "confirmed",
-                    "confirmed_transaction_id": created_tx.id,
-                    "order_items": updated_items,
-                }
-            )
-            owner_list[target_idx] = updated_capture
+                owner_list[target_idx] = updated_capture
+
+        if attached_response is not None:
+            if on_items_attached is not None:
+                on_items_attached(owner_id)
+            return attached_response
 
         if on_transaction_recorded is not None:
             on_transaction_recorded(owner_id, created_tx)
@@ -808,7 +819,7 @@ class InMemoryPendingCaptureStore:
 
         cat_amounts: dict[ItemCategory, int] = {cat: 0 for cat in ITEM_TAXONOMY}
         cat_counts: dict[ItemCategory, int] = {cat: 0 for cat in ITEM_TAXONOMY}
-        top_agg: dict[tuple[str, ItemCategory], dict[str, int | str | set[str]]] = {}
+        top_agg: dict[tuple[str, ItemCategory], _TopItemAccumulator] = {}
         order_ids_included: set[str] = set()
         total_amount = 0
         total_items = 0
@@ -849,18 +860,16 @@ class InMemoryPendingCaptureStore:
                 agg_key = (item.name.strip().lower(), cat)
                 entry = top_agg.get(agg_key)
                 if entry is None:
-                    top_agg[agg_key] = {
-                        "name": item.name.strip(),
-                        "quantity": item.quantity,
-                        "total_amount": item.line_total,
-                        "orders": {capture.id},
-                    }
+                    top_agg[agg_key] = _TopItemAccumulator(
+                        name=item.name.strip(),
+                        quantity=item.quantity,
+                        total_amount=item.line_total,
+                        orders={capture.id},
+                    )
                 else:
-                    entry["quantity"] = int(entry["quantity"]) + item.quantity
-                    entry["total_amount"] = int(entry["total_amount"]) + item.line_total
-                    cast_orders = entry["orders"]
-                    if isinstance(cast_orders, set):
-                        cast_orders.add(capture.id)
+                    entry.quantity += item.quantity
+                    entry.total_amount += item.line_total
+                    entry.orders.add(capture.id)
 
         categories: list[ItemizedCategoryBreakdown] = []
         for cat in ITEM_TAXONOMY:
@@ -879,19 +888,19 @@ class InMemoryPendingCaptureStore:
         sorted_top = sorted(
             top_agg.items(),
             key=lambda pair: (
-                -int(pair[1]["total_amount"]),
-                -int(pair[1]["quantity"]),
-                str(pair[1]["name"]).lower(),
+                -pair[1].total_amount,
+                -pair[1].quantity,
+                pair[1].name.lower(),
             ),
         )[: max(1, top_limit)]
 
         top_items = [
             TopPurchasedItem(
-                name=str(entry["name"]),
+                name=entry.name,
                 item_category=key[1],
-                quantity=int(entry["quantity"]),
-                total_amount=int(entry["total_amount"]),
-                order_count=len(entry["orders"]) if isinstance(entry["orders"], set) else 1,
+                quantity=entry.quantity,
+                total_amount=entry.total_amount,
+                order_count=len(entry.orders),
             )
             for key, entry in sorted_top
         ]
@@ -920,6 +929,7 @@ class EmailIngestService:
         pending_store: InMemoryPendingCaptureStore | None = None,
         repo: InMemoryRepository | None = None,
         on_transaction_recorded: Callable[[str, TransactionResponse], None] | None = None,
+        on_items_attached: Callable[[str], None] | None = None,
     ) -> None:
         self._store = store
         self._webhook_secret = webhook_secret
@@ -927,6 +937,7 @@ class EmailIngestService:
         self._pending_store = pending_store or InMemoryPendingCaptureStore()
         self._repo = repo or InMemoryRepository()
         self._on_transaction_recorded = on_transaction_recorded
+        self._on_items_attached = on_items_attached
 
     def set_email_parser(self, parser: EmailParserProtocol) -> None:
         self._email_parser = parser
@@ -964,6 +975,7 @@ class EmailIngestService:
             payload,
             repo=self._repo,
             on_transaction_recorded=self._on_transaction_recorded,
+            on_items_attached=self._on_items_attached,
         )
 
     def get_itemized_stats(

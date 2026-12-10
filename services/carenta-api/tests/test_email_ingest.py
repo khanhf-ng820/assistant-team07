@@ -372,7 +372,7 @@ def test_non_shopee_short_circuits_before_parser_and_shopee_redacts_pii():
         json={
             "to": alias,
             "from": "Shopee <order@shopee.vn>",
-            "subject": "Xác nhận đơn hàng #261210ABC123",
+            "subject": "Xác nhận đơn #261210ABC123 cho Nguyễn Văn An - 0901 234 567",
             "html_body": shopee_html,
             "message_id": "<shopee-1@mail.shopee.vn>",
         },
@@ -382,6 +382,23 @@ def test_non_shopee_short_circuits_before_parser_and_shopee_redacts_pii():
     assert resp.json()["status"] == "pending_capture_created"
 
     assert len(seen_inputs) == 1
+    parser_subject = seen_inputs[0].subject
+    assert "Nguyễn Văn An" not in parser_subject
+    assert "0901 234 567" not in parser_subject
+    assert "[REDACTED_NAME]" in parser_subject
+    assert "[REDACTED_PHONE]" in parser_subject
+    assert "#261210ABC123" in parser_subject
+
+    from app.shopee_parser import strip_html_and_redact_pii
+
+    addr_redacted = strip_html_and_redact_pii(
+        subject="Địa chỉ: 227 Nguyễn Văn Cừ, Q5",
+        html_body=None,
+        text_body="Mã đơn hàng: 261210ABC123",
+    )
+    assert "227 Nguyễn Văn Cừ" not in addr_redacted.subject
+    assert "[REDACTED_ADDRESS]" in addr_redacted.subject
+
     parser_text = seen_inputs[0].redacted_text
     assert "<script>" not in parser_text
     assert "track()" not in parser_text

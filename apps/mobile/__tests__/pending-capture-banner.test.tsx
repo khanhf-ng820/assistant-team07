@@ -1,4 +1,4 @@
-import { render, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
 import type { PendingCaptureListResponse } from '../src/api/contracts';
 import { AuthProvider } from '../src/auth/AuthContext';
@@ -78,5 +78,36 @@ describe('PendingCaptureBanner (#147)', () => {
       expect(listPendingCaptures).toHaveBeenCalledTimes(1);
     });
     expect(queryByTestId('pending-capture-banner')).toBeNull();
+  });
+
+  it('surfaces a compact retryable error state when listPendingCaptures fails and recovers on retry', async () => {
+    const listPendingCaptures = jest
+      .fn<Promise<PendingCaptureListResponse>, []>()
+      .mockRejectedValueOnce(new Error('Mất kết nối tạm thời'))
+      .mockResolvedValueOnce({
+        items: [],
+        total_count: 1,
+        total_amount: 120000,
+      });
+    const runtime = createMockRuntime({ listPendingCaptures });
+
+    const { getByTestId, queryByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <PendingCaptureBanner />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('pending-capture-banner-error')).toBeTruthy();
+    });
+    expect(getByTestId('pending-capture-banner-error')).toHaveTextContent(/Mất kết nối tạm thời/);
+
+    fireEvent.press(getByTestId('pending-capture-banner-retry'));
+
+    await waitFor(() => {
+      expect(getByTestId('pending-capture-banner')).toBeTruthy();
+    });
+    expect(queryByTestId('pending-capture-banner-error')).toBeNull();
+    expect(listPendingCaptures).toHaveBeenCalledTimes(2);
   });
 });

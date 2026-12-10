@@ -523,4 +523,79 @@ def test_itemized_stats_includes_attached_pending_captures():
     assert stats.top_items[0].name == "Móc khóa phòng trọ"
 
 
+def test_attach_invalidates_assistant_snapshot_insight_cache():
+    clock = MutableClock(dt.datetime(2026, 12, 10, 10, 0, tzinfo=dt.timezone.utc))
+    provider = _ItemizedAwareInsightProvider()
+    app = _build_app(clock=clock, insight_provider=provider)
+    headers = {"Authorization": f"Bearer {_make_token('student-a')}"}
+
+    cfg = _request(
+        app,
+        "POST",
+        "/api/v1/budget/config",
+        headers=headers,
+        json={"opening_balance": 1_000_000, "unpaid_commitments": 0, "savings_reserved": 0},
+    )
+    assert cfg.status_code == 200
+
+    existing_tx = _request(
+        app,
+        "POST",
+        "/api/v1/transactions",
+        headers=headers,
+        json={
+            "amount": 160000,
+            "kind": "expense",
+            "category": "shopping",
+            "date": "2026-12-10",
+            "note": "Shopee manual",
+            "idempotency_key": "tx-existing-attach-cache",
+        },
+    )
+    assert existing_tx.status_code == 201
+    tx_id = existing_tx.json()["id"]
+
+    # Prime and cache the assistant insight before ATTACH (no itemized orders yet).
+    snap_before = _request(app, "GET", "/api/v1/assistant/snapshot", headers=headers)
+    assert snap_before.status_code == 200
+    assert snap_before.json()["budget_summary"]["safe_to_spend"] == 840000
+    assert len(provider.received_itemized_summaries) == 1
+    assert provider.received_itemized_summaries[0] is not None
+    assert provider.received_itemized_summaries[0].order_count == 0
+
+    alias = _request(
+        app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers
+    ).json()["alias_email"]
+    cap_id = _ingest_shopee_order(
+        app,
+        alias,
+        order_id="261210ATTACHCACHE",
+        date_str="2026-12-10",
+        total_paid=160000,
+        items_text="- Bánh tráng trộn x2 - 120.000đ\n- Vở ghi chép x1 - 40.000đ",
+        message_id="<msg-attach-cache@shopee.vn>",
+    )
+
+    attach_res = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{cap_id}/review",
+        headers=headers,
+        json={"action": "ATTACH", "target_transaction_id": tx_id},
+    )
+    assert attach_res.status_code == 200
+
+    # Next snapshot must rebuild the insight with the newly attached itemized summary
+    # while leaving Safe-to-Spend unchanged.
+    snap_after = _request(app, "GET", "/api/v1/assistant/snapshot", headers=headers)
+    assert snap_after.status_code == 200
+    assert snap_after.json()["budget_summary"]["safe_to_spend"] == 840000
+    assert len(provider.received_itemized_summaries) == 2
+    refreshed = provider.received_itemized_summaries[1]
+    assert refreshed is not None
+    assert refreshed.order_count == 1
+    assert refreshed.total_amount == 160000
+
+
+
 

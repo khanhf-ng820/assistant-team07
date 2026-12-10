@@ -18,7 +18,11 @@ const PERIOD_OPTIONS: readonly { readonly value: ItemizedPeriod; readonly label:
   { value: 'week', label: 'Tuần' },
 ];
 
-export function ItemizedStatsCard() {
+interface ItemizedStatsCardProps {
+  refreshTrigger?: number;
+}
+
+export function ItemizedStatsCard({ refreshTrigger = 0 }: ItemizedStatsCardProps) {
   const { apiClient, isApiConfigured, status } = useAuth();
   const isApiSessionReady =
     isApiConfigured && (status === 'authenticated' || status === 'local_dev');
@@ -65,7 +69,7 @@ export function ItemizedStatsCard() {
       cancelled = true;
       controller.abort();
     };
-  }, [apiClient, isApiSessionReady, period]);
+  }, [apiClient, isApiSessionReady, period, refreshTrigger]);
 
   return (
     <View style={styles.card} testID="itemized-stats-card">

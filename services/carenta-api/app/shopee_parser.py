@@ -7,6 +7,7 @@ import datetime as dt
 import html
 import json
 import re
+from email.utils import parseaddr
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
@@ -170,9 +171,8 @@ def normalize_payment_method(raw: str | None) -> PaymentMethod:
     return "unknown"
 
 
-def _extract_bare_email(raw: str) -> str:
-    from email.utils import parseaddr
-
+def normalize_email_address(raw: str) -> str:
+    """Extract and lowercase the bare email address from an RFC 5322 address header."""
     _, addr = parseaddr((raw or "").strip())
     return addr.strip().lower()
 
@@ -201,7 +201,7 @@ def is_shopee_vietnam_order_email(
     text_body: str | None,
 ) -> bool:
     """Pre-LLM filter: allow Shopee Vietnam order emails (auto-forwarded or manual Fwd:)."""
-    sender = _extract_bare_email(from_address)
+    sender = normalize_email_address(from_address)
     plain_body = text_body or ""
     if html_body:
         plain_body = f"{plain_body}\n{_html_to_plain_lines(html_body)}".strip()
@@ -219,25 +219,7 @@ def is_shopee_vietnam_order_email(
     return False
 
 
-def strip_html_and_redact_pii(
-    *,
-    subject: str,
-    html_body: str | None,
-    text_body: str | None,
-    date: str | None = None,
-) -> EmailParserInput:
-    """Strip HTML boilerplate and redact recipient name, phone, address, and personal emails in memory."""
-    parts: list[str] = []
-    if subject.strip():
-        parts.append(subject.strip())
-    if text_body and text_body.strip():
-        parts.append(text_body.strip())
-    if html_body and html_body.strip():
-        parts.append(_html_to_plain_lines(html_body))
-
-    text = "\n".join(parts)
-    captured_names: list[str] = []
-
+def _extract_names_and_redact(segment: str, captured_names: list[str]) -> str:
     def _redact_recipient(match: re.Match[str]) -> str:
         name = match.group(2).strip()
         if len(name) >= 2 and "[REDACTED" not in name:
@@ -250,19 +232,46 @@ def strip_html_and_redact_pii(
             captured_names.append(name)
         return f"{match.group(1)}[REDACTED_NAME]"
 
-    text = _RECIPIENT_LABEL_RE.sub(_redact_recipient, text)
-    text = _GREETING_NAME_RE.sub(_redact_greeting, text)
-    for name in captured_names:
-        text = re.sub(re.escape(name), "[REDACTED_NAME]", text, flags=re.IGNORECASE)
+    redacted = _RECIPIENT_LABEL_RE.sub(_redact_recipient, segment)
+    return _GREETING_NAME_RE.sub(_redact_greeting, redacted)
 
-    text = _PHONE_LABEL_RE.sub(r"\1[REDACTED_PHONE]", text)
-    text = _VN_PHONE_RE.sub("[REDACTED_PHONE]", text)
-    text = _ADDRESS_LABEL_RE.sub(r"\1[REDACTED_ADDRESS]", text)
-    text = _PERSONAL_EMAIL_RE.sub("[REDACTED_EMAIL]", text)
+
+def _apply_pii_redactions(segment: str, captured_names: list[str]) -> str:
+    redacted = segment
+    for name in captured_names:
+        redacted = re.sub(re.escape(name), "[REDACTED_NAME]", redacted, flags=re.IGNORECASE)
+    redacted = _PHONE_LABEL_RE.sub(r"\1[REDACTED_PHONE]", redacted)
+    redacted = _VN_PHONE_RE.sub("[REDACTED_PHONE]", redacted)
+    redacted = _ADDRESS_LABEL_RE.sub(r"\1[REDACTED_ADDRESS]", redacted)
+    redacted = _PERSONAL_EMAIL_RE.sub("[REDACTED_EMAIL]", redacted)
+    return redacted
+
+
+def strip_html_and_redact_pii(
+    *,
+    subject: str,
+    html_body: str | None,
+    text_body: str | None,
+    date: str | None = None,
+) -> EmailParserInput:
+    """Strip HTML boilerplate and redact recipient name, phone, address, and personal emails in memory."""
+    body_parts: list[str] = []
+    if text_body and text_body.strip():
+        body_parts.append(text_body.strip())
+    if html_body and html_body.strip():
+        body_parts.append(_html_to_plain_lines(html_body))
+
+    captured_names: list[str] = []
+    subject_stage = _extract_names_and_redact(subject.strip(), captured_names)
+    body_stage = _extract_names_and_redact("\n".join(body_parts), captured_names)
+
+    redacted_subject = _apply_pii_redactions(subject_stage, captured_names)
+    redacted_body = _apply_pii_redactions(body_stage, captured_names)
+    combined_parts = [part for part in (redacted_subject, redacted_body) if part]
 
     return EmailParserInput(
-        subject=subject.strip(),
-        redacted_text=text,
+        subject=redacted_subject,
+        redacted_text="\n".join(combined_parts),
         date=date,
     )
 

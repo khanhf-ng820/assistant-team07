@@ -10,11 +10,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
+  ITEM_CATEGORY_LABELS,
   ITEM_CATEGORY_OPTIONS,
   type ItemCategory,
   type PendingCaptureResponse,
 } from '../src/api/contracts';
-import { isApiError } from '../src/api/errors';
+import { formatApiError } from '../src/api/errors';
 import { useAuth } from '../src/auth/AuthContext';
 import { Button } from '../src/components/Button';
 import { Card } from '../src/components/Card';
@@ -22,16 +23,6 @@ import { PressableScale } from '../src/components/PressableScale';
 import { useOptionalLedger } from '../src/context/LedgerContext';
 import { colors, radius, spacing, type } from '../src/theme';
 import { CATEGORIES, type CategoryId, formatVND } from '../src/types/transaction';
-
-const ITEM_CATEGORY_LABELS: Record<ItemCategory, string> = {
-  study: 'Học tập',
-  snacks_drinks: 'Ăn vặt & Nước',
-  fashion: 'Thời trang',
-  tech_accessories: 'Công nghệ',
-  personal_care: 'Cá nhân',
-  dorm_living: 'Ký túc xá',
-  other: 'Khác',
-};
 
 const PAYMENT_METHOD_LABELS: Record<PendingCaptureResponse['payment_method'], string> = {
   shopeepay: 'ShopeePay',
@@ -67,15 +58,7 @@ function buildInitialDraft(capture: PendingCaptureResponse): CaptureDraft {
   };
 }
 
-function formatError(err: unknown): string {
-  if (isApiError(err)) {
-    return err.userMessage;
-  }
-  if (err instanceof Error && err.message) {
-    return err.message;
-  }
-  return 'Không thể xử lý đơn hàng. Vui lòng thử lại.';
-}
+const REVIEW_ERROR_FALLBACK = 'Không thể xử lý đơn hàng. Vui lòng thử lại.';
 
 export default function PendingReviewScreen() {
   const router = useRouter();
@@ -109,7 +92,7 @@ export default function PendingReviewScreen() {
         return next;
       });
     } catch (err) {
-      setScreenError(formatError(err));
+      setScreenError(formatApiError(err, REVIEW_ERROR_FALLBACK));
     } finally {
       setLoading(false);
     }
@@ -126,6 +109,29 @@ export default function PendingReviewScreen() {
         if (!current) return prev;
         return { ...prev, [captureId]: updater(current) };
       });
+    },
+    []
+  );
+
+  const runReviewAction = useCallback(
+    async (captureId: string, action: () => Promise<void>) => {
+      setBusyCaptureId(captureId);
+      setErrorByCapture((prev) => {
+        const copy = { ...prev };
+        delete copy[captureId];
+        return copy;
+      });
+      try {
+        await action();
+        setCaptures((prev) => prev.filter((item) => item.id !== captureId));
+      } catch (err) {
+        setErrorByCapture((prev) => ({
+          ...prev,
+          [captureId]: formatApiError(err, REVIEW_ERROR_FALLBACK),
+        }));
+      } finally {
+        setBusyCaptureId(null);
+      }
     },
     []
   );
@@ -148,14 +154,7 @@ export default function PendingReviewScreen() {
       return;
     }
 
-    setBusyCaptureId(capture.id);
-    setErrorByCapture((prev) => {
-      const copy = { ...prev };
-      delete copy[capture.id];
-      return copy;
-    });
-
-    try {
+    await runReviewAction(capture.id, async () => {
       const res = await apiClient.reviewPendingCapture(capture.id, {
         action: 'CONFIRM',
         amount: parsedAmount,
@@ -168,64 +167,26 @@ export default function PendingReviewScreen() {
         ledger?.addConfirmedExpense(res.transaction);
         ledger?.showSuccessToast(`Đã xác nhận ${formatVND(res.transaction.amount)}`);
       }
-      setCaptures((prev) => prev.filter((item) => item.id !== capture.id));
-    } catch (err) {
-      setErrorByCapture((prev) => ({
-        ...prev,
-        [capture.id]: formatError(err),
-      }));
-    } finally {
-      setBusyCaptureId(null);
-    }
+    });
   };
 
   const handleIgnore = async (capture: PendingCaptureResponse) => {
-    setBusyCaptureId(capture.id);
-    setErrorByCapture((prev) => {
-      const copy = { ...prev };
-      delete copy[capture.id];
-      return copy;
-    });
-
-    try {
+    await runReviewAction(capture.id, async () => {
       await apiClient.reviewPendingCapture(capture.id, { action: 'IGNORE' });
       ledger?.showSuccessToast('Đã bỏ qua đơn hàng');
-      setCaptures((prev) => prev.filter((item) => item.id !== capture.id));
-    } catch (err) {
-      setErrorByCapture((prev) => ({
-        ...prev,
-        [capture.id]: formatError(err),
-      }));
-    } finally {
-      setBusyCaptureId(null);
-    }
+    });
   };
 
   const handleAttach = async (capture: PendingCaptureResponse, targetTransactionId: string) => {
     const draft = drafts[capture.id] ?? buildInitialDraft(capture);
-    setBusyCaptureId(capture.id);
-    setErrorByCapture((prev) => {
-      const copy = { ...prev };
-      delete copy[capture.id];
-      return copy;
-    });
-
-    try {
+    await runReviewAction(capture.id, async () => {
       await apiClient.reviewPendingCapture(capture.id, {
         action: 'ATTACH',
         target_transaction_id: targetTransactionId,
         item_categories: draft.itemCategories,
       });
       ledger?.showSuccessToast('Đã gắn sản phẩm vào giao dịch có sẵn');
-      setCaptures((prev) => prev.filter((item) => item.id !== capture.id));
-    } catch (err) {
-      setErrorByCapture((prev) => ({
-        ...prev,
-        [capture.id]: formatError(err),
-      }));
-    } finally {
-      setBusyCaptureId(null);
-    }
+    });
   };
 
   const categoryList = Object.values(CATEGORIES);

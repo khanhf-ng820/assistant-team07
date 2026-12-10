@@ -1,6 +1,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Pressable, Text, View } from 'react-native';
 import StatsScreen from '../app/(tabs)/index';
+
+jest.mock('expo-router', () => ({
+  ...jest.requireActual('expo-router'),
+  useFocusEffect: () => {},
+}));
 import { ApiError } from '../src/api/errors';
 import { createFetchTransport } from '../src/api/transport';
 import { AuthProvider, useAuth } from '../src/auth/AuthContext';
