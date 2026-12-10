@@ -1404,6 +1404,43 @@ export const ITEM_CATEGORY_OPTIONS: readonly ItemCategory[] = [
   'other',
 ];
 
+export const ITEM_CATEGORY_LABELS: Record<ItemCategory, string> = {
+  study: 'Học tập',
+  snacks_drinks: 'Ăn vặt & Đồ uống',
+  fashion: 'Thời trang',
+  tech_accessories: 'Phụ kiện & Công nghệ',
+  personal_care: 'Chăm sóc cá nhân',
+  dorm_living: 'Đồ dùng phòng trọ',
+  other: 'Khác',
+};
+
+export interface ItemizedCategoryBreakdown {
+  category: ItemCategory;
+  label: string;
+  amount: number;
+  item_count: number;
+  percentage: number;
+}
+
+export interface TopPurchasedItem {
+  name: string;
+  item_category: ItemCategory;
+  quantity: number;
+  total_amount: number;
+  order_count: number;
+}
+
+export interface ItemizedStatsResponse {
+  period: ReportPeriod;
+  start_date: string;
+  end_date: string;
+  total_amount: number;
+  total_items: number;
+  order_count: number;
+  categories: ItemizedCategoryBreakdown[];
+  top_items: TopPurchasedItem[];
+}
+
 const VALID_PAYMENT_METHODS: readonly PaymentMethod[] = [
   'shopeepay',
   'cod',
@@ -1499,5 +1536,60 @@ export function parsePendingCaptureReviewResponse(body: unknown): PendingCapture
       obj.budget_summary === null || obj.budget_summary === undefined
         ? null
         : parseBudgetSummary(obj.budget_summary),
+  };
+}
+
+export function parseItemizedStatsResponse(body: unknown): ItemizedStatsResponse {
+  const obj = asRecord(body, 'ItemizedStatsResponse');
+  const period = asString(obj, 'period', 'ItemizedStatsResponse');
+  if (period !== 'week' && period !== 'month' && period !== 'year') {
+    unexpected('Expected valid ItemizedStatsResponse.period');
+  }
+  if (!Array.isArray(obj.categories)) {
+    unexpected('Expected array ItemizedStatsResponse.categories');
+  }
+  if (!Array.isArray(obj.top_items)) {
+    unexpected('Expected array ItemizedStatsResponse.top_items');
+  }
+
+  const categories: ItemizedCategoryBreakdown[] = obj.categories.map((raw) => {
+    const c = asRecord(raw, 'ItemizedCategoryBreakdown');
+    const cat = asString(c, 'category', 'ItemizedCategoryBreakdown');
+    if (!ITEM_CATEGORY_OPTIONS.includes(cat as ItemCategory)) {
+      unexpected('Expected valid ItemizedCategoryBreakdown.category');
+    }
+    return {
+      category: cat as ItemCategory,
+      label: asString(c, 'label', 'ItemizedCategoryBreakdown'),
+      amount: asSafeInteger(c, 'amount', 'ItemizedCategoryBreakdown'),
+      item_count: asSafeInteger(c, 'item_count', 'ItemizedCategoryBreakdown'),
+      percentage: asFiniteNumber(c, 'percentage', 'ItemizedCategoryBreakdown'),
+    };
+  });
+
+  const topItems: TopPurchasedItem[] = obj.top_items.map((raw) => {
+    const item = asRecord(raw, 'TopPurchasedItem');
+    const cat = asString(item, 'item_category', 'TopPurchasedItem');
+    if (!ITEM_CATEGORY_OPTIONS.includes(cat as ItemCategory)) {
+      unexpected('Expected valid TopPurchasedItem.item_category');
+    }
+    return {
+      name: asString(item, 'name', 'TopPurchasedItem'),
+      item_category: cat as ItemCategory,
+      quantity: asSafeInteger(item, 'quantity', 'TopPurchasedItem'),
+      total_amount: asSafeInteger(item, 'total_amount', 'TopPurchasedItem'),
+      order_count: asSafeInteger(item, 'order_count', 'TopPurchasedItem'),
+    };
+  });
+
+  return {
+    period,
+    start_date: asString(obj, 'start_date', 'ItemizedStatsResponse'),
+    end_date: asString(obj, 'end_date', 'ItemizedStatsResponse'),
+    total_amount: asSafeInteger(obj, 'total_amount', 'ItemizedStatsResponse'),
+    total_items: asSafeInteger(obj, 'total_items', 'ItemizedStatsResponse'),
+    order_count: asSafeInteger(obj, 'order_count', 'ItemizedStatsResponse'),
+    categories,
+    top_items: topItems,
   };
 }

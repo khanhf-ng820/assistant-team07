@@ -109,6 +109,7 @@ _BASE_FINANCIAL_ROUTES = [
     ("GET", "/ingest/pending-captures", None),
     ("POST", "/ingest/pending-captures/cap-1/review", {"action": "IGNORE"}),
     ("POST", "/ingest/test-order", None),
+    ("GET", "/ingest/itemized-stats", None),
 ]
 
 FINANCIAL_ROUTES = [

@@ -7,6 +7,7 @@ import { ApiHealthCheck } from '../../src/components/ApiHealthCheck';
 import { PressableScale } from '../../src/components/PressableScale';
 import { MonthCalendar } from '../../src/components/calendar/MonthCalendar';
 import { GreetingHeader } from '../../src/components/dashboard/GreetingHeader';
+import { ItemizedStatsCard } from '../../src/components/dashboard/ItemizedStatsCard';
 import { MonthlyBudgetSummaryCard } from '../../src/components/dashboard/MonthlyBudgetSummaryCard';
 import { PendingCaptureBanner } from '../../src/components/ingest/PendingCaptureBanner';
 import { HabitPrompt } from '../../src/habits/HabitPrompt';
@@ -144,6 +145,9 @@ export default function StatsScreen() {
 
         {/* Monthly Budget Summary Card */}
         <MonthlyBudgetSummaryCard />
+
+        {/* Itemized Shopee Purchases Card ("Bạn đã mua gì?") */}
+        <ItemizedStatsCard />
 
         {/* Baseline API Health Check & Auth Session Status */}
         <View style={styles.healthCheckContainer}>
