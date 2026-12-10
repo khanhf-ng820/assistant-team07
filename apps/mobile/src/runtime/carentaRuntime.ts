@@ -7,6 +7,8 @@ import {
   type BudgetSummaryResponse,
   type ClearVerificationResponse,
   type ForwardingAliasResponse,
+  type PendingCaptureListResponse,
+  type PendingCaptureResponse,
   type GoalAllocationRequest,
   type GoalCreate,
   type GoalResponse,
@@ -38,6 +40,8 @@ import {
   parseBudgetSummary,
   parseClearVerificationResponse,
   parseForwardingAliasResponse,
+  parsePendingCaptureListResponse,
+  parsePendingCaptureResponse,
   parseGoal,
   parseGoalList,
   parseHabitSuggestion,
@@ -197,6 +201,8 @@ export interface CarentaApiClient {
   getForwardingAlias: (options?: RequestOptions) => Promise<ForwardingAliasResponse>;
   regenerateForwardingAlias: (options?: RequestOptions) => Promise<ForwardingAliasResponse>;
   clearForwardingVerification: (options?: RequestOptions) => Promise<ClearVerificationResponse>;
+  listPendingCaptures: (options?: RequestOptions) => Promise<PendingCaptureListResponse>;
+  triggerSampleTestOrder: (options?: RequestOptions) => Promise<PendingCaptureResponse>;
 }
 
 export type RuntimeAuthMode =
@@ -1211,6 +1217,15 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
     clearForwardingVerification: (reqOptions) =>
       requestJson('/api/v1/ingest/forwarding-alias/verification', parseClearVerificationResponse, {
         method: 'DELETE',
+        signal: reqOptions?.signal,
+      }),
+    listPendingCaptures: (reqOptions) =>
+      requestJson('/api/v1/ingest/pending-captures', parsePendingCaptureListResponse, {
+        signal: reqOptions?.signal,
+      }),
+    triggerSampleTestOrder: (reqOptions) =>
+      requestJson('/api/v1/ingest/test-order', parsePendingCaptureResponse, {
+        method: 'POST',
         signal: reqOptions?.signal,
       }),
   };

@@ -1320,3 +1320,145 @@ export function parseClearVerificationResponse(body: unknown): ClearVerification
     alias_email: asString(obj, 'alias_email', 'ClearVerificationResponse'),
   };
 }
+
+export type ItemCategory =
+  | 'study'
+  | 'snacks_drinks'
+  | 'fashion'
+  | 'tech_accessories'
+  | 'personal_care'
+  | 'dorm_living'
+  | 'other';
+
+export type PaymentMethod =
+  | 'shopeepay'
+  | 'cod'
+  | 'card'
+  | 'bank_transfer'
+  | 'spaylater'
+  | 'unknown';
+
+export type PendingCaptureStatus = 'pending' | 'confirmed' | 'attached' | 'ignored';
+
+export interface OrderItemResponse {
+  id: string;
+  name: string;
+  quantity: number;
+  unit_price: number;
+  line_total: number;
+  item_category: ItemCategory;
+}
+
+export interface PendingCaptureResponse {
+  id: string;
+  source: 'shopee_email' | 'sample_test';
+  platform: string;
+  external_order_id: string | null;
+  merchant: string;
+  order_date: string;
+  total_paid: number;
+  shipping_fee: number;
+  discount_total: number;
+  payment_method: PaymentMethod;
+  needs_review: boolean;
+  review_reason: string | null;
+  status: PendingCaptureStatus;
+  order_items: OrderItemResponse[];
+  created_at: string;
+}
+
+export interface PendingCaptureListResponse {
+  items: PendingCaptureResponse[];
+  total_count: number;
+  total_amount: number;
+}
+
+const VALID_ITEM_CATEGORIES: readonly ItemCategory[] = [
+  'study',
+  'snacks_drinks',
+  'fashion',
+  'tech_accessories',
+  'personal_care',
+  'dorm_living',
+  'other',
+];
+
+const VALID_PAYMENT_METHODS: readonly PaymentMethod[] = [
+  'shopeepay',
+  'cod',
+  'card',
+  'bank_transfer',
+  'spaylater',
+  'unknown',
+];
+
+const VALID_PENDING_STATUSES: readonly PendingCaptureStatus[] = [
+  'pending',
+  'confirmed',
+  'attached',
+  'ignored',
+];
+
+export function parseOrderItemResponse(body: unknown): OrderItemResponse {
+  const obj = asRecord(body, 'OrderItemResponse');
+  const category = asString(obj, 'item_category', 'OrderItemResponse');
+  if (!VALID_ITEM_CATEGORIES.includes(category as ItemCategory)) {
+    unexpected('Expected valid OrderItemResponse.item_category');
+  }
+  return {
+    id: asString(obj, 'id', 'OrderItemResponse'),
+    name: asString(obj, 'name', 'OrderItemResponse'),
+    quantity: asSafeInteger(obj, 'quantity', 'OrderItemResponse'),
+    unit_price: asSafeInteger(obj, 'unit_price', 'OrderItemResponse'),
+    line_total: asSafeInteger(obj, 'line_total', 'OrderItemResponse'),
+    item_category: category as ItemCategory,
+  };
+}
+
+export function parsePendingCaptureResponse(body: unknown): PendingCaptureResponse {
+  const obj = asRecord(body, 'PendingCaptureResponse');
+  const source = asString(obj, 'source', 'PendingCaptureResponse');
+  if (source !== 'shopee_email' && source !== 'sample_test') {
+    unexpected('Expected valid PendingCaptureResponse.source');
+  }
+  const paymentMethod = asString(obj, 'payment_method', 'PendingCaptureResponse');
+  if (!VALID_PAYMENT_METHODS.includes(paymentMethod as PaymentMethod)) {
+    unexpected('Expected valid PendingCaptureResponse.payment_method');
+  }
+  const status = asString(obj, 'status', 'PendingCaptureResponse');
+  if (!VALID_PENDING_STATUSES.includes(status as PendingCaptureStatus)) {
+    unexpected('Expected valid PendingCaptureResponse.status');
+  }
+  if (!Array.isArray(obj.order_items)) {
+    unexpected('Expected array PendingCaptureResponse.order_items');
+  }
+  return {
+    id: asString(obj, 'id', 'PendingCaptureResponse'),
+    source,
+    platform: asString(obj, 'platform', 'PendingCaptureResponse'),
+    external_order_id: asNullableString(obj, 'external_order_id', 'PendingCaptureResponse') ?? null,
+    merchant: asString(obj, 'merchant', 'PendingCaptureResponse'),
+    order_date: asString(obj, 'order_date', 'PendingCaptureResponse'),
+    total_paid: asSafeInteger(obj, 'total_paid', 'PendingCaptureResponse'),
+    shipping_fee: asSafeInteger(obj, 'shipping_fee', 'PendingCaptureResponse'),
+    discount_total: asSafeInteger(obj, 'discount_total', 'PendingCaptureResponse'),
+    payment_method: paymentMethod as PaymentMethod,
+    needs_review: asBoolean(obj, 'needs_review', 'PendingCaptureResponse'),
+    review_reason: asNullableString(obj, 'review_reason', 'PendingCaptureResponse') ?? null,
+    status: status as PendingCaptureStatus,
+    order_items: obj.order_items.map(parseOrderItemResponse),
+    created_at: asString(obj, 'created_at', 'PendingCaptureResponse'),
+  };
+}
+
+export function parsePendingCaptureListResponse(body: unknown): PendingCaptureListResponse {
+  const obj = asRecord(body, 'PendingCaptureListResponse');
+  if (!Array.isArray(obj.items)) {
+    unexpected('Expected array PendingCaptureListResponse.items');
+  }
+  return {
+    items: obj.items.map(parsePendingCaptureResponse),
+    total_count: asSafeInteger(obj, 'total_count', 'PendingCaptureListResponse'),
+    total_amount: asSafeInteger(obj, 'total_amount', 'PendingCaptureListResponse'),
+  };
+}

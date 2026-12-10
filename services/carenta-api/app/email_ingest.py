@@ -1,4 +1,4 @@
-"""Opaque Forwarding Alias management and Gmail verification email webhook (#145)."""
+"""Opaque Forwarding Alias management, Gmail verification, and Shopee email ingestion (#145, #147)."""
 
 from __future__ import annotations
 
@@ -8,17 +8,54 @@ import html
 import re
 import secrets
 import threading
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from email.utils import parseaddr
-from typing import Protocol
+from typing import Literal
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header, status
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from app.auth import AuthIdentity
 from app.errors import ApiHttpError
 from app.settings import DEFAULT_FORWARDING_DOMAIN
+from app.shopee_parser import (
+    LOCAL_TZ,
+    DeterministicShopeeEmailParser,
+    EmailParserInput,
+    EmailParserProtocol,
+    ItemCategory,
+    ParsedOrderItem,
+    ParsedShopeeEmail,
+    PaymentMethod,
+    build_sample_shopee_email_payload,
+    evaluate_math_cross_check,
+    is_shopee_vietnam_order_email,
+    strip_html_and_redact_pii,
+)
+
+__all__ = [
+    "ClearVerificationResponse",
+    "EmailIngestService",
+    "EmailParserInput",
+    "EmailParserProtocol",
+    "EmailWebhookPayload",
+    "EmailWebhookResponse",
+    "ForwardingAliasResponse",
+    "GmailVerificationState",
+    "InMemoryForwardingAliasStore",
+    "InMemoryPendingCaptureStore",
+    "ItemCategory",
+    "OrderItemResponse",
+    "ParsedOrderItem",
+    "ParsedShopeeEmail",
+    "PaymentMethod",
+    "PendingCaptureListResponse",
+    "PendingCaptureResponse",
+    "PendingCaptureStatus",
+    "build_email_ingest_router",
+]
 
 GMAIL_FORWARDING_SENDER = "forwarding-noreply@google.com"
 
@@ -33,6 +70,8 @@ _GMAIL_CODE_RE = re.compile(
 )
 _GMAIL_STANDALONE_CODE_RE = re.compile(r"\b(\d{8,10})\b")
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+PendingCaptureStatus = Literal["pending", "confirmed", "attached", "ignored"]
 
 
 class GmailVerificationState(BaseModel):
@@ -67,12 +106,40 @@ class EmailWebhookPayload(BaseModel):
 class EmailWebhookResponse(BaseModel):
     status: str
     reason: str | None = None
+    pending_capture_id: str | None = None
 
 
-class EmailParserProtocol(Protocol):
-    """Optional downstream parser seam (used in #147); never invoked for ignored or verification mail."""
+class OrderItemResponse(BaseModel):
+    id: str
+    name: str
+    quantity: int
+    unit_price: int
+    line_total: int
+    item_category: ItemCategory
 
-    async def parse(self, payload: EmailWebhookPayload, owner_id: str) -> None: ...
+
+class PendingCaptureResponse(BaseModel):
+    id: str
+    source: Literal["shopee_email", "sample_test"]
+    platform: str
+    external_order_id: str | None = None
+    merchant: str
+    order_date: str
+    total_paid: int
+    shipping_fee: int
+    discount_total: int
+    payment_method: PaymentMethod
+    needs_review: bool
+    review_reason: str | None = None
+    status: PendingCaptureStatus
+    order_items: list[OrderItemResponse]
+    created_at: str
+
+
+class PendingCaptureListResponse(BaseModel):
+    items: list[PendingCaptureResponse]
+    total_count: int
+    total_amount: int
 
 
 @dataclass
@@ -110,10 +177,29 @@ class _AliasRecord:
         )
 
 
+@dataclass(frozen=True)
+class InboundEmailEventRecord:
+    """Audit/dedup record; intentionally contains NO raw HTML or text email body."""
+
+    id: str
+    owner_id: str | None
+    alias_email: str
+    message_id: str | None
+    external_order_id: str | None
+    status: str
+    reason: str | None
+    received_at: dt.datetime
+
+
 def normalize_email_address(raw: str) -> str:
     """Extract and lowercase the bare email address from an RFC 5322 address header."""
     _, addr = parseaddr((raw or "").strip())
     return addr.strip().lower()
+
+
+def normalize_message_id(raw: str | None) -> str | None:
+    cleaned = (raw or "").strip().strip("<>").strip().lower()
+    return cleaned or None
 
 
 def extract_gmail_verification(
@@ -277,8 +363,128 @@ class InMemoryForwardingAliasStore:
             return True
 
 
+class InMemoryPendingCaptureStore:
+    """Thread-safe owner-scoped store for Pending Captures, Order Items, and audit events."""
+
+    def __init__(self, *, now_fn: Callable[[], dt.datetime] | None = None) -> None:
+        self._now_fn = now_fn or (lambda: dt.datetime.now(dt.timezone.utc))
+        self._lock = threading.Lock()
+        self._events: list[InboundEmailEventRecord] = []
+        self._seen_message_ids: set[tuple[str, str]] = set()
+        self._captures_by_owner: dict[str, list[PendingCaptureResponse]] = {}
+        self._seen_order_ids: dict[tuple[str, str, str], str] = {}
+
+    def has_message_id(self, owner_id: str, message_id: str | None) -> bool:
+        if not owner_id or not message_id:
+            return False
+        with self._lock:
+            return (owner_id, message_id) in self._seen_message_ids
+
+    def record_event(
+        self,
+        *,
+        owner_id: str | None,
+        alias_email: str,
+        message_id: str | None,
+        external_order_id: str | None,
+        status: str,
+        reason: str | None,
+    ) -> InboundEmailEventRecord:
+        with self._lock:
+            event = InboundEmailEventRecord(
+                id=str(uuid.uuid4()),
+                owner_id=owner_id,
+                alias_email=alias_email,
+                message_id=message_id,
+                external_order_id=external_order_id,
+                status=status,
+                reason=reason,
+                received_at=self._now_fn(),
+            )
+            self._events.append(event)
+            if owner_id and message_id:
+                self._seen_message_ids.add((owner_id, message_id))
+            return event
+
+    def list_events(self) -> list[InboundEmailEventRecord]:
+        with self._lock:
+            return list(self._events)
+
+    def create_pending_capture(
+        self,
+        *,
+        owner_id: str,
+        source: Literal["shopee_email", "sample_test"],
+        platform: str,
+        parsed: ParsedShopeeEmail,
+        needs_review: bool,
+        review_reason: str | None,
+    ) -> tuple[PendingCaptureResponse | None, str | None]:
+        """Persist Pending Capture + Order Items; return (capture, existing_id_if_deduplicated)."""
+        with self._lock:
+            order_key = (
+                (owner_id, platform, parsed.external_order_id.strip().upper())
+                if parsed.external_order_id and parsed.external_order_id.strip()
+                else None
+            )
+            if order_key is not None and order_key in self._seen_order_ids:
+                return None, self._seen_order_ids[order_key]
+
+            now = self._now_fn()
+            capture_id = str(uuid.uuid4())
+            order_date = (parsed.order_date or now.astimezone(LOCAL_TZ).date()).isoformat()
+            order_items = [
+                OrderItemResponse(
+                    id=str(uuid.uuid4()),
+                    name=item.name,
+                    quantity=item.quantity,
+                    unit_price=item.unit_price,
+                    line_total=item.line_total,
+                    item_category=item.item_category,
+                )
+                for item in parsed.items
+            ]
+            capture = PendingCaptureResponse(
+                id=capture_id,
+                source=source,
+                platform=platform,
+                external_order_id=parsed.external_order_id.strip().upper()
+                if parsed.external_order_id and parsed.external_order_id.strip()
+                else None,
+                merchant=parsed.merchant,
+                order_date=order_date,
+                total_paid=parsed.total_paid,
+                shipping_fee=parsed.shipping_fee,
+                discount_total=parsed.discount_total,
+                payment_method=parsed.payment_method,
+                needs_review=needs_review,
+                review_reason=review_reason,
+                status="pending",
+                order_items=order_items,
+                created_at=now.isoformat(),
+            )
+            owner_list = self._captures_by_owner.setdefault(owner_id, [])
+            owner_list.insert(0, capture)
+            if order_key is not None:
+                self._seen_order_ids[order_key] = capture_id
+            return capture, None
+
+    def list_pending(self, owner_id: str) -> PendingCaptureListResponse:
+        with self._lock:
+            items = [
+                item
+                for item in self._captures_by_owner.get(owner_id, [])
+                if item.status == "pending"
+            ]
+            return PendingCaptureListResponse(
+                items=items,
+                total_count=len(items),
+                total_amount=sum(item.total_paid for item in items),
+            )
+
+
 class EmailIngestService:
-    """Coordinates Forwarding Alias lifecycle and inbound webhook routing."""
+    """Coordinates Forwarding Alias lifecycle, PII-redacted Shopee ingestion, and Pending Captures."""
 
     def __init__(
         self,
@@ -286,10 +492,19 @@ class EmailIngestService:
         store: InMemoryForwardingAliasStore,
         webhook_secret: SecretStr | None,
         email_parser: EmailParserProtocol | None = None,
+        pending_store: InMemoryPendingCaptureStore | None = None,
     ) -> None:
         self._store = store
         self._webhook_secret = webhook_secret
-        self._email_parser = email_parser
+        self._email_parser: EmailParserProtocol = email_parser or DeterministicShopeeEmailParser()
+        self._pending_store = pending_store or InMemoryPendingCaptureStore()
+
+    def set_email_parser(self, parser: EmailParserProtocol) -> None:
+        self._email_parser = parser
+
+    @property
+    def pending_store(self) -> InMemoryPendingCaptureStore:
+        return self._pending_store
 
     def get_forwarding_alias(self, owner_id: str) -> ForwardingAliasResponse:
         return self._store.get_or_create_alias(owner_id)
@@ -300,6 +515,93 @@ class EmailIngestService:
     def clear_verification(self, owner_id: str) -> ClearVerificationResponse:
         return self._store.clear_verification(owner_id)
 
+    def list_pending_captures(self, owner_id: str) -> PendingCaptureListResponse:
+        return self._pending_store.list_pending(owner_id)
+
+    async def _ingest_shopee_email(
+        self,
+        *,
+        owner_id: str,
+        alias_email: str,
+        subject: str,
+        date: str | None,
+        message_id: str | None,
+        html_body: str | None,
+        text_body: str | None,
+        source: Literal["shopee_email", "sample_test"],
+    ) -> tuple[PendingCaptureResponse | None, EmailWebhookResponse]:
+        # Strip HTML & redact PII in memory; raw bodies are not passed to parser or persisted.
+        redacted_input = strip_html_and_redact_pii(
+            subject=subject,
+            html_body=html_body,
+            text_body=text_body,
+            date=date,
+        )
+        parsed = await self._email_parser.parse(redacted_input)
+        needs_review, review_reason = evaluate_math_cross_check(parsed)
+
+        created, existing_id = self._pending_store.create_pending_capture(
+            owner_id=owner_id,
+            source=source,
+            platform="shopee_vn",
+            parsed=parsed,
+            needs_review=needs_review,
+            review_reason=review_reason,
+        )
+        if created is None:
+            self._pending_store.record_event(
+                owner_id=owner_id,
+                alias_email=alias_email,
+                message_id=message_id,
+                external_order_id=parsed.external_order_id,
+                status="deduplicated",
+                reason="duplicate_external_order_id",
+            )
+            return None, EmailWebhookResponse(
+                status="deduplicated",
+                reason="duplicate_external_order_id",
+                pending_capture_id=existing_id,
+            )
+
+        self._pending_store.record_event(
+            owner_id=owner_id,
+            alias_email=alias_email,
+            message_id=message_id,
+            external_order_id=created.external_order_id,
+            status="pending_capture_created",
+            reason=review_reason,
+        )
+        return created, EmailWebhookResponse(
+            status="pending_capture_created",
+            reason=review_reason,
+            pending_capture_id=created.id,
+        )
+
+    async def create_sample_test_order(self, owner_id: str) -> PendingCaptureResponse:
+        alias = self._store.get_or_create_alias(owner_id)
+        unique_suffix = secrets.token_hex(6)
+        sample = build_sample_shopee_email_payload(
+            alias_email=alias.alias_email,
+            unique_suffix=unique_suffix,
+        )
+        created, _ = await self._ingest_shopee_email(
+            owner_id=owner_id,
+            alias_email=alias.alias_email,
+            subject=sample["subject"],
+            date=None,
+            message_id=normalize_message_id(sample["message_id"]),
+            html_body=sample["html_body"],
+            text_body=None,
+            source="sample_test",
+        )
+        if created is None:
+            raise ApiHttpError(
+                500,
+                "SAMPLE_TEST_ORDER_FAILED",
+                "Could not create sample test Pending Capture.",
+            )
+        return created
+
     async def handle_webhook(
         self,
         payload: EmailWebhookPayload,
@@ -307,9 +609,25 @@ class EmailIngestService:
     ) -> EmailWebhookResponse:
         verify_email_webhook_secret(self._webhook_secret, provided_secret)
 
+        alias_email = normalize_email_address(payload.to)
+        message_id = normalize_message_id(payload.message_id)
         owner_id = self._store.resolve_active_owner(payload.to)
         if owner_id is None:
+            self._pending_store.record_event(
+                owner_id=None,
+                alias_email=alias_email,
+                message_id=message_id,
+                external_order_id=None,
+                status="ignored",
+                reason="unknown_alias",
+            )
             return EmailWebhookResponse(status="ignored", reason="unknown_alias")
+
+        if self._pending_store.has_message_id(owner_id, message_id):
+            return EmailWebhookResponse(
+                status="deduplicated",
+                reason="duplicate_message_id",
+            )
 
         sender = normalize_email_address(payload.from_address)
         if sender == GMAIL_FORWARDING_SENDER:
@@ -319,10 +637,43 @@ class EmailIngestService:
                 payload.text_body,
             )
             self._store.store_verification(payload.to, code=code, link=link)
+            self._pending_store.record_event(
+                owner_id=owner_id,
+                alias_email=alias_email,
+                message_id=message_id,
+                external_order_id=None,
+                status="verification_stored",
+                reason="gmail_verification",
+            )
             return EmailWebhookResponse(status="verification_stored", reason="gmail_verification")
 
-        # Non-verification / non-Shopee short-circuit before any LLM parser (#145).
-        return EmailWebhookResponse(status="ignored", reason="non_shopee_non_verification")
+        if not is_shopee_vietnam_order_email(
+            from_address=payload.from_address,
+            subject=payload.subject,
+            html_body=payload.html_body,
+            text_body=payload.text_body,
+        ):
+            self._pending_store.record_event(
+                owner_id=owner_id,
+                alias_email=alias_email,
+                message_id=message_id,
+                external_order_id=None,
+                status="ignored",
+                reason="non_shopee_non_verification",
+            )
+            return EmailWebhookResponse(status="ignored", reason="non_shopee_non_verification")
+
+        _, response = await self._ingest_shopee_email(
+            owner_id=owner_id,
+            alias_email=alias_email,
+            subject=payload.subject,
+            date=payload.date,
+            message_id=message_id,
+            html_body=payload.html_body,
+            text_body=payload.text_body,
+            source="shopee_email",
+        )
+        return response
 
 
 def build_email_ingest_router(
@@ -349,7 +700,27 @@ def build_email_ingest_router(
     ) -> ClearVerificationResponse:
         return service.clear_verification(identity.user_id)
 
-    @router.post("/ingest/email-webhook", response_model=EmailWebhookResponse)
+    @router.get("/ingest/pending-captures", response_model=PendingCaptureListResponse)
+    def list_pending_captures(
+        identity: AuthIdentity = Depends(get_current_identity),
+    ) -> PendingCaptureListResponse:
+        return service.list_pending_captures(identity.user_id)
+
+    @router.post(
+        "/ingest/test-order",
+        response_model=PendingCaptureResponse,
+        status_code=status.HTTP_201_CREATED,
+    )
+    async def create_sample_test_order(
+        identity: AuthIdentity = Depends(get_current_identity),
+    ) -> PendingCaptureResponse:
+        return await service.create_sample_test_order(identity.user_id)
+
+    @router.post(
+        "/ingest/email-webhook",
+        response_model=EmailWebhookResponse,
+        response_model_exclude_none=True,
+    )
     async def receive_email_webhook(
         payload: EmailWebhookPayload,
         x_webhook_secret: str | None = Header(default=None, alias="X-Webhook-Secret"),

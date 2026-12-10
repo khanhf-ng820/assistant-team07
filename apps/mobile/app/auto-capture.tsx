@@ -11,13 +11,17 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import type { ForwardingAliasResponse } from '../src/api/contracts';
+import type {
+  ForwardingAliasResponse,
+  PendingCaptureResponse,
+} from '../src/api/contracts';
 import { isApiError } from '../src/api/errors';
 import { useAuth } from '../src/auth/AuthContext';
 import { Button } from '../src/components/Button';
 import { Card } from '../src/components/Card';
 import { PressableScale } from '../src/components/PressableScale';
 import { colors, radius, spacing, type } from '../src/theme';
+import { formatVND } from '../src/types/transaction';
 
 function formatError(err: unknown): string {
   if (isApiError(err)) {
@@ -49,8 +53,9 @@ export default function AutoCaptureSettingsScreen() {
 
   const [aliasData, setAliasData] = useState<ForwardingAliasResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
-  const [busyAction, setBusyAction] = useState<'refresh' | 'regenerate' | 'clear' | null>(null);
+  const [busyAction, setBusyAction] = useState<'refresh' | 'regenerate' | 'clear' | 'sample' | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
+  const [sampleCapture, setSampleCapture] = useState<PendingCaptureResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const loadAlias = useCallback(
@@ -124,6 +129,19 @@ export default function AutoCaptureSettingsScreen() {
       await Linking.openURL(url);
     } catch (err) {
       setErrorMessage(formatError(err));
+    }
+  };
+
+  const handleSendSampleTestOrder = async () => {
+    setBusyAction('sample');
+    setErrorMessage(null);
+    try {
+      const created = await apiClient.triggerSampleTestOrder();
+      setSampleCapture(created);
+    } catch (err) {
+      setErrorMessage(formatError(err));
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -291,6 +309,27 @@ export default function AutoCaptureSettingsScreen() {
             </View>
           </View>
         </Card>
+
+        <Card style={styles.card}>
+          <Text style={styles.sectionTitle}>Kiểm tra nhanh luồng nhận đơn</Text>
+          <Text style={styles.sectionSubtitle}>
+            Tạo một đơn hàng Shopee mẫu để kiểm tra trích xuất món hàng và banner chờ duyệt trên tab Thống kê.
+          </Text>
+          <Button
+            title="Gửi đơn mẫu test"
+            variant="outline"
+            loading={busyAction === 'sample'}
+            disabled={!isApiSessionReady}
+            onPress={() => void handleSendSampleTestOrder()}
+            testID="send-sample-test-order-button"
+          />
+          {sampleCapture ? (
+            <Text style={styles.sampleResultText} testID="sample-test-order-result">
+              Đã tạo đơn mẫu {sampleCapture.merchant} ({formatVND(sampleCapture.total_paid)}) với{' '}
+              {sampleCapture.order_items.length} sản phẩm chờ duyệt.
+            </Text>
+          ) : null}
+        </Card>
       </ScrollView>
     </SafeAreaView>
   );
@@ -449,5 +488,10 @@ const styles = StyleSheet.create({
   stepDesc: {
     ...type.caption,
     color: colors.muted,
+  },
+  sampleResultText: {
+    ...type.caption,
+    color: colors.primary,
+    fontWeight: '600',
   },
 });

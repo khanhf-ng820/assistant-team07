@@ -8,6 +8,7 @@ import { PressableScale } from '../../src/components/PressableScale';
 import { MonthCalendar } from '../../src/components/calendar/MonthCalendar';
 import { GreetingHeader } from '../../src/components/dashboard/GreetingHeader';
 import { MonthlyBudgetSummaryCard } from '../../src/components/dashboard/MonthlyBudgetSummaryCard';
+import { PendingCaptureBanner } from '../../src/components/ingest/PendingCaptureBanner';
 import { HabitPrompt } from '../../src/habits/HabitPrompt';
 import { ProactiveAlertBannerList } from '../../src/components/notifications/ProactiveAlertBannerList';
 import { colors, type } from '../../src/theme';
@@ -65,6 +66,7 @@ export default function StatsScreen() {
           userName="Minh"
           onWalletPress={() => router.push('/onboarding')}
         />
+        <PendingCaptureBanner onPress={() => router.push('/auto-capture')} />
         <HabitPrompt />
 
         {/* Proactive Overspending & Evening Check-in Banners */}
