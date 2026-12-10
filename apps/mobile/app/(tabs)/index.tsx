@@ -66,7 +66,7 @@ export default function StatsScreen() {
           userName="Minh"
           onWalletPress={() => router.push('/onboarding')}
         />
-        <PendingCaptureBanner onPress={() => router.push('/auto-capture')} />
+        <PendingCaptureBanner onPress={() => router.push('/pending-review')} />
         <HabitPrompt />
 
         {/* Proactive Overspending & Evening Check-in Banners */}

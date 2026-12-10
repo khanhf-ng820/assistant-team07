@@ -1347,6 +1347,7 @@ export interface OrderItemResponse {
   unit_price: number;
   line_total: number;
   item_category: ItemCategory;
+  transaction_id?: string | null;
 }
 
 export interface PendingCaptureResponse {
@@ -1363,6 +1364,7 @@ export interface PendingCaptureResponse {
   needs_review: boolean;
   review_reason: string | null;
   status: PendingCaptureStatus;
+  confirmed_transaction_id?: string | null;
   order_items: OrderItemResponse[];
   created_at: string;
 }
@@ -1373,7 +1375,26 @@ export interface PendingCaptureListResponse {
   total_amount: number;
 }
 
-const VALID_ITEM_CATEGORIES: readonly ItemCategory[] = [
+export type PendingCaptureReviewAction = 'CONFIRM' | 'IGNORE' | 'ATTACH';
+
+export interface PendingCaptureReviewRequest {
+  action: PendingCaptureReviewAction;
+  amount?: number;
+  category?: string;
+  date?: string;
+  note?: string;
+  confirm_large_amount?: boolean;
+  item_categories?: Record<string, ItemCategory>;
+  target_transaction_id?: string | null;
+}
+
+export interface PendingCaptureReviewResponse {
+  pending_capture: PendingCaptureResponse;
+  transaction: TransactionResponse | null;
+  budget_summary: BudgetSummaryResponse | null;
+}
+
+export const ITEM_CATEGORY_OPTIONS: readonly ItemCategory[] = [
   'study',
   'snacks_drinks',
   'fashion',
@@ -1402,7 +1423,7 @@ const VALID_PENDING_STATUSES: readonly PendingCaptureStatus[] = [
 export function parseOrderItemResponse(body: unknown): OrderItemResponse {
   const obj = asRecord(body, 'OrderItemResponse');
   const category = asString(obj, 'item_category', 'OrderItemResponse');
-  if (!VALID_ITEM_CATEGORIES.includes(category as ItemCategory)) {
+  if (!ITEM_CATEGORY_OPTIONS.includes(category as ItemCategory)) {
     unexpected('Expected valid OrderItemResponse.item_category');
   }
   return {
@@ -1412,6 +1433,7 @@ export function parseOrderItemResponse(body: unknown): OrderItemResponse {
     unit_price: asSafeInteger(obj, 'unit_price', 'OrderItemResponse'),
     line_total: asSafeInteger(obj, 'line_total', 'OrderItemResponse'),
     item_category: category as ItemCategory,
+    transaction_id: asNullableString(obj, 'transaction_id', 'OrderItemResponse') ?? null,
   };
 }
 
@@ -1446,6 +1468,8 @@ export function parsePendingCaptureResponse(body: unknown): PendingCaptureRespon
     needs_review: asBoolean(obj, 'needs_review', 'PendingCaptureResponse'),
     review_reason: asNullableString(obj, 'review_reason', 'PendingCaptureResponse') ?? null,
     status: status as PendingCaptureStatus,
+    confirmed_transaction_id:
+      asNullableString(obj, 'confirmed_transaction_id', 'PendingCaptureResponse') ?? null,
     order_items: obj.order_items.map(parseOrderItemResponse),
     created_at: asString(obj, 'created_at', 'PendingCaptureResponse'),
   };
@@ -1460,5 +1484,20 @@ export function parsePendingCaptureListResponse(body: unknown): PendingCaptureLi
     items: obj.items.map(parsePendingCaptureResponse),
     total_count: asSafeInteger(obj, 'total_count', 'PendingCaptureListResponse'),
     total_amount: asSafeInteger(obj, 'total_amount', 'PendingCaptureListResponse'),
+  };
+}
+
+export function parsePendingCaptureReviewResponse(body: unknown): PendingCaptureReviewResponse {
+  const obj = asRecord(body, 'PendingCaptureReviewResponse');
+  return {
+    pending_capture: parsePendingCaptureResponse(obj.pending_capture),
+    transaction:
+      obj.transaction === null || obj.transaction === undefined
+        ? null
+        : parseTransaction(obj.transaction),
+    budget_summary:
+      obj.budget_summary === null || obj.budget_summary === undefined
+        ? null
+        : parseBudgetSummary(obj.budget_summary),
   };
 }

@@ -1,0 +1,256 @@
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import React from 'react';
+import PendingReviewScreen from '../app/pending-review';
+import type {
+  PendingCaptureListResponse,
+  PendingCaptureResponse,
+  PendingCaptureReviewResponse,
+} from '../src/api/contracts';
+import { AuthProvider } from '../src/auth/AuthContext';
+import type { CarentaApiClient, CarentaRuntime } from '../src/runtime/carentaRuntime';
+
+const mockBack = jest.fn();
+const mockPush = jest.fn();
+
+jest.mock('expo-router', () => ({
+  useRouter: () => ({
+    back: mockBack,
+    push: mockPush,
+    replace: jest.fn(),
+  }),
+}));
+
+function createMockRuntime(overrides: Partial<CarentaApiClient>): CarentaRuntime {
+  const apiClient = overrides as unknown as CarentaApiClient;
+  const snapshot = {
+    status: 'authenticated' as const,
+    student: {
+      id: 'student-a',
+      email: 'student-a@hcmus.edu.vn',
+      role: 'authenticated',
+    },
+    error: null,
+    isApiConfigured: true,
+    canRetryRestore: false,
+  };
+  return {
+    getSnapshot: () => snapshot,
+    subscribe: () => () => {},
+    restore: async () => {},
+    signIn: async () => {},
+    signOut: async () => {},
+    apiClient,
+  };
+}
+
+const SAMPLE_COD_CAPTURE: PendingCaptureResponse = {
+  id: 'cap-cod-1',
+  source: 'shopee_email',
+  platform: 'shopee_vn',
+  external_order_id: '261210ABC123',
+  merchant: 'Shopee',
+  order_date: '2026-12-10',
+  total_paid: 185000,
+  shipping_fee: 15000,
+  discount_total: 20000,
+  payment_method: 'cod',
+  needs_review: true,
+  review_reason: 'math_mismatch',
+  status: 'pending',
+  confirmed_transaction_id: null,
+  order_items: [
+    {
+      id: 'item-1',
+      name: 'Bút gel Deli',
+      quantity: 2,
+      unit_price: 45000,
+      line_total: 90000,
+      item_category: 'study',
+      transaction_id: null,
+    },
+    {
+      id: 'item-2',
+      name: 'Cáp sạc USB-C',
+      quantity: 1,
+      unit_price: 100000,
+      line_total: 100000,
+      item_category: 'tech_accessories',
+      transaction_id: null,
+    },
+  ],
+  created_at: '2026-12-10T08:00:00+07:00',
+};
+
+const SAMPLE_SHOPEEPAY_CAPTURE: PendingCaptureResponse = {
+  id: 'cap-sp-2',
+  source: 'sample_test',
+  platform: 'shopee_vn',
+  external_order_id: '261210XYZ999',
+  merchant: 'Shopee',
+  order_date: '2026-12-10',
+  total_paid: 135000,
+  shipping_fee: 0,
+  discount_total: 10000,
+  payment_method: 'shopeepay',
+  needs_review: false,
+  review_reason: null,
+  status: 'pending',
+  confirmed_transaction_id: null,
+  order_items: [
+    {
+      id: 'item-3',
+      name: 'Trà sữa đóng chai',
+      quantity: 3,
+      unit_price: 45000,
+      line_total: 135000,
+      item_category: 'snacks_drinks',
+      transaction_id: null,
+    },
+  ],
+  created_at: '2026-12-10T09:00:00+07:00',
+};
+
+describe('PendingReviewScreen (#148)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('displays Order Items, shipping fee, discounts, total paid, COD badge, and needs_review warning badge', async () => {
+    const listPendingCaptures = jest.fn(
+      async (): Promise<PendingCaptureListResponse> => ({
+        items: [SAMPLE_COD_CAPTURE],
+        total_count: 1,
+        total_amount: 185000,
+      })
+    );
+    const runtime = createMockRuntime({ listPendingCaptures });
+
+    const { getByTestId, getByText } = await render(
+      <AuthProvider runtime={runtime}>
+        <PendingReviewScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('pending-capture-card-cap-cod-1')).toBeTruthy();
+    });
+
+    expect(getByTestId('cod-badge-cap-cod-1')).toBeTruthy();
+    expect(getByTestId('needs-review-badge-cap-cod-1')).toBeTruthy();
+    expect(getByText('Bút gel Deli')).toBeTruthy();
+    expect(getByText('Cáp sạc USB-C')).toBeTruthy();
+    expect(getByTestId('shipping-fee-cap-cod-1')).toHaveTextContent(/15\.000/);
+    expect(getByTestId('discount-total-cap-cod-1')).toHaveTextContent(/20\.000/);
+    expect(getByTestId('total-paid-cap-cod-1')).toHaveTextContent(/185\.000/);
+  });
+
+  it('allows editing amount, category, date, note, and item_category before confirming', async () => {
+    const listPendingCaptures = jest.fn(
+      async (): Promise<PendingCaptureListResponse> => ({
+        items: [SAMPLE_COD_CAPTURE],
+        total_count: 1,
+        total_amount: 185000,
+      })
+    );
+    const reviewPendingCapture = jest.fn(
+      async (): Promise<PendingCaptureReviewResponse> => ({
+        pending_capture: {
+          ...SAMPLE_COD_CAPTURE,
+          status: 'confirmed',
+          confirmed_transaction_id: 'tx-100',
+        },
+        transaction: {
+          id: 'tx-100',
+          amount: 190000,
+          kind: 'expense',
+          category: 'education',
+          date: '2026-12-09',
+          note: 'Đơn văn phòng phẩm',
+          idempotency_key: 'pending-capture:cap-cod-1',
+          created_at: '2026-12-10T10:00:00Z',
+        },
+        budget_summary: null,
+      })
+    );
+    const runtime = createMockRuntime({ listPendingCaptures, reviewPendingCapture });
+
+    const { getByTestId, queryByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <PendingReviewScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('pending-capture-card-cap-cod-1')).toBeTruthy();
+    });
+
+    await fireEvent.changeText(getByTestId('amount-input-cap-cod-1'), '190000');
+    await fireEvent.press(getByTestId('category-chip-cap-cod-1-education'));
+    await fireEvent.changeText(getByTestId('date-input-cap-cod-1'), '2026-12-09');
+    await fireEvent.changeText(getByTestId('note-input-cap-cod-1'), 'Đơn văn phòng phẩm');
+    await fireEvent.press(getByTestId('item-category-item-1-dorm_living'));
+    await fireEvent.press(getByTestId('confirm-button-cap-cod-1'));
+
+    await waitFor(() => {
+      expect(reviewPendingCapture).toHaveBeenCalledWith('cap-cod-1', {
+        action: 'CONFIRM',
+        amount: 190000,
+        category: 'education',
+        date: '2026-12-09',
+        note: 'Đơn văn phòng phẩm',
+        item_categories: {
+          'item-1': 'dorm_living',
+          'item-2': 'tech_accessories',
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(queryByTestId('pending-capture-card-cap-cod-1')).toBeNull();
+    });
+  });
+
+  it('ignores a pending capture and removes it from the list', async () => {
+    const listPendingCaptures = jest.fn(
+      async (): Promise<PendingCaptureListResponse> => ({
+        items: [SAMPLE_SHOPEEPAY_CAPTURE],
+        total_count: 1,
+        total_amount: 135000,
+      })
+    );
+    const reviewPendingCapture = jest.fn(
+      async (): Promise<PendingCaptureReviewResponse> => ({
+        pending_capture: {
+          ...SAMPLE_SHOPEEPAY_CAPTURE,
+          status: 'ignored',
+        },
+        transaction: null,
+        budget_summary: null,
+      })
+    );
+    const runtime = createMockRuntime({ listPendingCaptures, reviewPendingCapture });
+
+    const { getByTestId, queryByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <PendingReviewScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('pending-capture-card-cap-sp-2')).toBeTruthy();
+    });
+
+    await fireEvent.press(getByTestId('ignore-button-cap-sp-2'));
+
+    await waitFor(() => {
+      expect(reviewPendingCapture).toHaveBeenCalledWith('cap-sp-2', {
+        action: 'IGNORE',
+      });
+    });
+
+    await waitFor(() => {
+      expect(queryByTestId('pending-capture-card-cap-sp-2')).toBeNull();
+      expect(getByTestId('pending-review-empty')).toBeTruthy();
+    });
+  });
+});
