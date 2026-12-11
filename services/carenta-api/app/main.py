@@ -186,7 +186,7 @@ def create_router(
         try:
             goal = repo.set_active_goal(user_id, payload, today=today)
         except ActiveGoalExistsError as exc:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
         active_orchestrator.on_ledger_mutated(user_id)
         return goal
 
@@ -221,7 +221,7 @@ def create_router(
         try:
             created = repo.create_transaction(identity.user_id, payload)
         except IdempotencyConflictError as exc:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
         except DeletedIdempotencyKeyError as exc:
             raise ApiHttpError(
                 status.HTTP_410_GONE, "IDEMPOTENCY_KEY_DELETED", str(exc)

@@ -888,7 +888,7 @@ def test_duplicate_detection_matches_same_amount_within_24h_for_same_student_onl
     # 1) an old expense (2 days ago, outside ±24h)
     # 2) an income with same amount today (not an expense)
     # 3) a different-amount expense today
-    for idx, payload in enumerate(
+    for _idx, payload in enumerate(
         [
             {
                 "amount": 135_000,

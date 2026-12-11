@@ -70,6 +70,8 @@ jobs:
           cache-dependency-path: services/carenta-email-worker/package-lock.json
       - name: Install email worker dependencies
         run: npm ci
+      - name: Verify worker script binaries are installed
+        run: npx --no-install wrangler --version
       - name: TypeScript typecheck
         run: npm run typecheck
       - name: Run Vitest unit tests
