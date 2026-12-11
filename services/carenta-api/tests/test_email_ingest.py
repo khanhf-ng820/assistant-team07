@@ -857,7 +857,7 @@ def test_re_review_already_resolved_pending_capture_returns_409():
     assert retry_confirm.json()["error"]["code"] == "PENDING_CAPTURE_ALREADY_RESOLVED"
 
 
-def test_duplicate_detection_matches_same_amount_within_24h_for_same_student_only():
+def test_duplicate_detection_matches_same_amount_within_calendar_day_for_same_student_only():
     repo = InMemoryRepository()
     app = _build_app(repo=repo)
     headers_a = {"Authorization": f"Bearer {_make_token('student-a')}"}
@@ -885,7 +885,7 @@ def test_duplicate_detection_matches_same_amount_within_24h_for_same_student_onl
     assert b_tx.status_code == 201
 
     # Student A has:
-    # 1) an old expense (2 days ago, outside ±24h)
+    # 1) an old expense (2 days ago, outside ±1 calendar day)
     # 2) an income with same amount today (not an expense)
     # 3) a different-amount expense today
     for _idx, payload in enumerate(
@@ -926,7 +926,7 @@ def test_duplicate_detection_matches_same_amount_within_24h_for_same_student_onl
     assert cap["matched_transaction_id"] is None
     assert cap["duplicate_candidate"] is None
 
-    # Now Student A logs an expense of 135_000 yesterday (within ±24h).
+    # Now Student A logs an expense of 135_000 yesterday (within ±1 calendar day).
     match_tx_resp = _request(
         app,
         "POST",
@@ -944,7 +944,7 @@ def test_duplicate_detection_matches_same_amount_within_24h_for_same_student_onl
     assert match_tx_resp.status_code == 201
     match_tx = match_tx_resp.json()
 
-    # Fetch pending captures -> dynamically detects the ±24h duplicate candidate.
+    # Fetch pending captures -> dynamically detects the ±1 calendar day duplicate candidate.
     listed = _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers_a)
     assert listed.status_code == 200
     fetched = listed.json()["items"][0]
@@ -1454,6 +1454,30 @@ def test_shopee_newsletter_with_footer_domain_only_is_ignored():
     assert inbox["total_count"] == 0
 
 
+async def _post_concurrent_duplicate_while_in_flight(
+    client: httpx.AsyncClient,
+    *,
+    payload: dict[str, str],
+    wh_headers: dict[str, str],
+    entered: asyncio.Event,
+    release: asyncio.Event,
+) -> tuple[httpx.Response, httpx.Response]:
+    t1 = asyncio.create_task(
+        client.post("/api/v1/ingest/email-webhook", json=payload, headers=wh_headers)
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2.0)
+        r2 = await client.post("/api/v1/ingest/email-webhook", json=payload, headers=wh_headers)
+        release.set()
+        r1 = await t1
+        return r1, r2
+    finally:
+        release.set()
+        if not t1.done():
+            t1.cancel()
+            await asyncio.gather(t1, return_exceptions=True)
+
+
 def test_concurrent_same_message_id_without_order_id_creates_single_capture_and_releases_on_error():
     from app.shopee_parser import EmailParserInput, ParsedShopeeEmail
 
@@ -1508,16 +1532,13 @@ def test_concurrent_same_message_id_without_order_id_creates_single_capture_and_
             should_fail = False
 
             # 2. Concurrent deliveries of the same message_id -> only 1 creates a capture.
-            t1 = asyncio.create_task(
-                client.post("/api/v1/ingest/email-webhook", json=payload, headers=wh_headers)
+            r1, r2 = await _post_concurrent_duplicate_while_in_flight(
+                client,
+                payload=payload,
+                wh_headers=wh_headers,
+                entered=entered,
+                release=release,
             )
-            await entered.wait()
-            t2 = asyncio.create_task(
-                client.post("/api/v1/ingest/email-webhook", json=payload, headers=wh_headers)
-            )
-            await asyncio.sleep(0.05)
-            release.set()
-            r1, r2 = await asyncio.gather(t1, t2)
 
             assert parse_calls == 1
             assert r1.status_code == 200
@@ -1538,7 +1559,332 @@ def test_concurrent_same_message_id_without_order_id_creates_single_capture_and_
     asyncio.run(_run())
 
 
-def test_attach_enforces_same_amount_and_24h_date_window():
+def test_gmail_verification_empty_preserves_existing_and_revoked_alias_ignored():
+    app = _build_app()
+    headers = {"Authorization": f"Bearer {_make_token('student-gmail-edge')}"}
+    alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()["alias_email"]
+    wh_headers = {"X-Webhook-Secret": TEST_WEBHOOK_SECRET}
+
+    # First valid verification stores code & href-only link.
+    r1 = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json={
+            "to": alias,
+            "from": "forwarding-noreply@google.com",
+            "subject": "Gmail Forwarding Confirmation",
+            "message_id": "<gmail-href-1@google.com>",
+            "html_body": (
+                '<p>Code: #88776655</p>'
+                '<a href="https://mail-settings.google.com/mail/vf-abc123">Confirm</a>'
+            ),
+        },
+        headers=wh_headers,
+    )
+    assert r1.status_code == 200
+    assert r1.json()["status"] == "verification_stored"
+
+    alias_state = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()
+    assert alias_state["verification"]["code"] == "88776655"
+    assert alias_state["verification"]["link"] == "https://mail-settings.google.com/mail/vf-abc123"
+    first_received_at = alias_state["verification"]["received_at"]
+
+    # Empty Gmail verification does not overwrite existing code/link or timestamp.
+    r2 = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json={
+            "to": alias,
+            "from": "forwarding-noreply@google.com",
+            "subject": "Gmail notice without code or link",
+            "message_id": "<gmail-empty-1@google.com>",
+            "text_body": "Please review your forwarding settings.",
+        },
+        headers=wh_headers,
+    )
+    assert r2.status_code == 200
+    assert r2.json() == {"status": "ignored", "reason": "gmail_verification_empty"}
+    after_empty = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()
+    assert after_empty["verification"]["code"] == "88776655"
+    assert after_empty["verification"]["received_at"] == first_received_at
+
+    # Revoked alias during store_verification returns ignored instead of verification_stored.
+    from pydantic import SecretStr
+    from app.email_ingest import (
+        EmailIngestService,
+        EmailWebhookPayload,
+        InMemoryForwardingAliasStore,
+        extract_gmail_verification,
+    )
+
+    # Embedded Google URL inside a non-Google href host must not be accepted.
+    _code_evil, link_evil = extract_gmail_verification(
+        "Confirm",
+        '<a href="https://evil.example/?next=https://mail-settings.google.com/mail/vf-123">Click</a>',
+        None,
+    )
+    assert link_evil is None
+
+    class _RevokingStore(InMemoryForwardingAliasStore):
+        def resolve_active_owner(self, recipient_email: str) -> str | None:
+            return "student-revoked"
+
+        def store_verification(self, recipient_email: str, *, code: str | None, link: str | None) -> bool:
+            return False
+
+    svc2 = EmailIngestService(store=_RevokingStore(), webhook_secret=SecretStr("sec"))
+    res = asyncio.run(
+        svc2.handle_webhook(
+            EmailWebhookPayload(
+                to="revoked@ingest.carenta.vn",
+                **{"from": "forwarding-noreply@google.com"},
+                subject="Code #12345678",
+                message_id="<gmail-revoked@google.com>",
+                text_body="Confirmation code: 12345678",
+            ),
+            "sec",
+        )
+    )
+    assert res.status == "ignored"
+    assert res.reason == "alias_revoked"
+
+
+def test_claimed_transaction_excluded_from_suggestions_and_rejected_on_second_attach():
+    app = _build_app()
+    headers = {"Authorization": f"Bearer {_make_token('student-claim')}"}
+    alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()["alias_email"]
+    wh_headers = {"X-Webhook-Secret": TEST_WEBHOOK_SECRET}
+
+    tx = _request(
+        app,
+        "POST",
+        "/api/v1/transactions",
+        json={
+            "amount": 90_000,
+            "kind": "expense",
+            "category": "shopping",
+            "date": "2026-12-10",
+            "note": "Manual Shopee order",
+            "idempotency_key": "claim-tx-1",
+        },
+        headers=headers,
+    ).json()
+
+    for idx in (1, 2):
+        r = _request(
+            app,
+            "POST",
+            "/api/v1/ingest/email-webhook",
+            json={
+                "to": alias,
+                "from": "Shopee <order@shopee.vn>",
+                "subject": f"Xác nhận đơn hàng #261210CLM{idx}",
+                "date": "2026-12-10",
+                "message_id": f"<claim-{idx}@shopee.vn>",
+                "text_body": f"Mã đơn hàng: 261210CLM{idx}\n- Sổ tay x1 - 90.000đ\nTổng thanh toán: 90.000đ",
+            },
+            headers=wh_headers,
+        )
+        assert r.status_code == 200
+
+    inbox1 = _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers).json()
+    assert inbox1["total_count"] == 2
+    cap1_id = inbox1["items"][0]["id"]
+    cap2_id = inbox1["items"][1]["id"]
+    assert inbox1["items"][0]["matched_transaction_id"] == tx["id"]
+    assert inbox1["items"][1]["matched_transaction_id"] == tx["id"]
+
+    # Attach cap1 to tx -> succeeds.
+    att1 = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{cap1_id}/review",
+        json={"action": "ATTACH", "target_transaction_id": tx["id"]},
+        headers=headers,
+    )
+    assert att1.status_code == 200
+
+    # Remaining pending capture no longer suggests the already-claimed tx.
+    inbox2 = _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers).json()
+    assert inbox2["total_count"] == 1
+    assert inbox2["items"][0]["matched_transaction_id"] is None
+    assert inbox2["items"][0]["duplicate_candidate"] is None
+
+    # Attempting to attach cap2 to the same tx -> 409 TARGET_TRANSACTION_ALREADY_CLAIMED.
+    att2 = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{cap2_id}/review",
+        json={"action": "ATTACH", "target_transaction_id": tx["id"]},
+        headers=headers,
+    )
+    assert att2.status_code == 409
+    assert att2.json()["error"]["code"] == "TARGET_TRANSACTION_ALREADY_CLAIMED"
+
+
+def test_confirm_out_of_range_default_amount_returns_422_and_allows_valid_override():
+    from app.shopee_parser import EmailParserInput, ParsedShopeeEmail
+
+    class OverLimitParser:
+        async def parse(self, parser_input: EmailParserInput) -> ParsedShopeeEmail:
+            return ParsedShopeeEmail(
+                external_order_id="261210HUGE1",
+                total_paid=2_000_000_000_000,
+                items=[],
+            )
+
+    app = create_app(
+        auth_config=AuthConfig(
+            supabase_url="https://proj.supabase.co",
+            jwt_secret=TEST_SECRET,
+            local_dev_auth=False,
+        ),
+        repository=InMemoryRepository(),
+        email_webhook_secret=TEST_WEBHOOK_SECRET,
+        email_parser=OverLimitParser(),
+    )
+    headers = {"Authorization": f"Bearer {_make_token('student-overlimit')}"}
+    alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()["alias_email"]
+
+    wh = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json={
+            "to": alias,
+            "from": "Shopee <order@shopee.vn>",
+            "subject": "Xác nhận đơn hàng #261210HUGE1",
+            "date": "2026-12-10",
+            "message_id": "<overlimit-1@shopee.vn>",
+            "text_body": "Mã đơn hàng: 261210HUGE1\nTổng thanh toán: 2000000000000đ",
+        },
+        headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+    )
+    assert wh.status_code == 200
+    cap_id = wh.json()["pending_capture_id"]
+
+    bad_confirm = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{cap_id}/review",
+        json={"action": "CONFIRM", "confirm_large_amount": True},
+        headers=headers,
+    )
+    assert bad_confirm.status_code == 422
+    assert bad_confirm.json()["error"]["code"] == "INVALID_TRANSACTION_AMOUNT"
+
+    ok_confirm = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{cap_id}/review",
+        json={"action": "CONFIRM", "amount": 150_000},
+        headers=headers,
+    )
+    assert ok_confirm.status_code == 200
+    assert ok_confirm.json()["transaction"]["amount"] == 150_000
+
+
+def test_shopee_parser_edge_cases_and_redaction():
+    from app.shopee_parser import (
+        DeterministicShopeeEmailParser,
+        is_shopee_vietnam_order_email,
+        strip_html_and_redact_pii,
+    )
+
+    # 1. #FLASHSALE hashtag alone is not an order marker.
+    assert not is_shopee_vietnam_order_email(
+        from_address="no-reply@shopee.vn",
+        subject="Siêu sale #FLASHSALE hôm nay!",
+        html_body=None,
+        text_body="Mua ngay #FLASHSALE giảm 50%",
+    )
+
+    # 2. Text-body fallback when HTML lacks order data, plus HTML paragraph preservation,
+    # standalone address label, folded forwarded header, and nested unclosed ignored tags.
+    html_separate_blocks = (
+        "<style><script>ignored()</style>"
+        "<p>Message-ID: &lt;abc@shopee.vn&gt;</p>"
+        "<p>Đến:\n  Nguyễn Văn A &lt;a@example.com&gt;</p>"
+        "<p>Địa chỉ nhận hàng:</p>"
+        "<p>123 Đường Lê Lợi<br>Phường Bến Nghé</p>"
+        "<p>Bút bi Thiên Long x2 - 20.000đ</p>"
+        "<p>Tổng thanh toán: 20.000đ</p>"
+    )
+    redacted = strip_html_and_redact_pii(
+        subject="Fwd: Xác nhận đơn hàng #261210EDGE1",
+        html_body=html_separate_blocks,
+        text_body=None,
+        date="2026-12-10T20:00:00Z",
+    )
+    assert "ignored()" not in redacted.redacted_text
+    assert "Message-ID: <abc@shopee.vn>" in redacted.redacted_text
+    assert "Nguyễn Văn A" not in redacted.redacted_text
+    assert "a@example.com" not in redacted.redacted_text
+    assert "123 Đường Lê Lợi" not in redacted.redacted_text
+    assert "Phường Bến Nghé" not in redacted.redacted_text
+    assert "Bút bi Thiên Long x2 - 20.000đ" in redacted.redacted_text
+
+    # 3. Text-body fallback when HTML is promotional boilerplate without order markers.
+    selected_text = strip_html_and_redact_pii(
+        subject="Xác nhận đơn hàng",
+        html_body="<p>Shopee Banner</p>",
+        text_body="Mã đơn hàng: 261210TXT01\n- Cà phê x1 - 35.000đ\nTổng thanh toán: 35.000đ",
+        date="2026-12-10",
+    )
+    assert "261210TXT01" in selected_text.redacted_text
+
+    # 4. Zero-quantity item does not raise ZeroDivisionError & UTC timestamp converts to LOCAL_TZ (+7).
+    parser = DeterministicShopeeEmailParser()
+    zero_qty_input = strip_html_and_redact_pii(
+        subject="Xác nhận đơn hàng #261210ZERO1",
+        html_body=None,
+        text_body="Mã đơn hàng: 261210ZERO1\n- Quà tặng x0 - 10.000đ\nTổng thanh toán: 10.000đ",
+        date="2026-12-10T20:00:00Z",
+    )
+    parsed = asyncio.run(parser.parse(zero_qty_input))
+    assert parsed.extraction_partial is True
+    assert parsed.items == []
+    assert str(parsed.order_date) == "2026-12-11"
+
+
+def test_orchestrator_insight_cache_skips_stale_write_after_invalidation():
+    import datetime as dt
+    from app.orchestrator import AssistantOrchestrator
+    from app.email_ingest import ItemizedStatsResponse
+    from app.scheduler import AssistantStateStore, BackgroundJobScheduler
+
+    repo = InMemoryRepository()
+    state_store = AssistantStateStore()
+    user_id = "student-insight-gen"
+    orch = AssistantOrchestrator(
+        repo=repo,
+        state_store=state_store,
+        scheduler=BackgroundJobScheduler(repo=repo, state_store=state_store),
+        clock=lambda: dt.datetime(2026, 12, 10, 10, 0, tzinfo=dt.timezone(dt.timedelta(hours=7))),
+    )
+
+    def _invalidating_provider(uid: str, today: dt.date) -> ItemizedStatsResponse:
+        # Simulate an ATTACH completing while insight is being built.
+        orch.invalidate_insights(uid)
+        return ItemizedStatsResponse(
+            period="month",
+            start_date=today.isoformat(),
+            end_date=today.isoformat(),
+            total_amount=0,
+            total_items=0,
+            order_count=0,
+            categories=[],
+            top_items=[],
+        )
+
+    orch.set_itemized_summary_provider(_invalidating_provider)
+    orch.get_snapshot(user_id)
+    assert user_id not in orch._insight_cache
+
+
+def test_attach_enforces_same_amount_and_calendar_day_date_window():
     app = _build_app()
     headers = {"Authorization": f"Bearer {_make_token('student-attach-match')}"}
     alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()["alias_email"]
@@ -1604,7 +1950,7 @@ def test_attach_enforces_same_amount_and_24h_date_window():
             "kind": "expense",
             "category": "shopping",
             "date": "2026-12-11",
-            "note": "Matching within 24h",
+            "note": "Matching within ±1 calendar day",
             "idempotency_key": "att-match",
         },
         headers=headers,
@@ -1622,7 +1968,7 @@ def test_attach_enforces_same_amount_and_24h_date_window():
     assert res_amt.json()["error"]["code"] == "TARGET_TRANSACTION_MISMATCH"
     assert _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers).json()["total_count"] == 1
 
-    # Out of ±24h window -> 422 and stays pending
+    # Out of ±1 calendar day window -> 422 and stays pending
     res_date = _request(
         app,
         "POST",
@@ -1632,9 +1978,10 @@ def test_attach_enforces_same_amount_and_24h_date_window():
     )
     assert res_date.status_code == 422
     assert res_date.json()["error"]["code"] == "TARGET_TRANSACTION_MISMATCH"
+    assert "±1 calendar day" in res_date.json()["error"]["message"]
     assert _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers).json()["total_count"] == 1
 
-    # Matching ±24h same-amount expense -> 200 attached
+    # Matching ±1 calendar day same-amount expense -> 200 attached
     res_ok = _request(
         app,
         "POST",
@@ -2044,16 +2391,15 @@ def test_overlapping_duplicate_message_id_returns_retryable_503_when_first_parse
             }
             wh_headers = {"X-Webhook-Secret": TEST_WEBHOOK_SECRET}
 
-            t1 = asyncio.create_task(
-                client.post("/api/v1/ingest/email-webhook", json=payload, headers=wh_headers)
+            r1, r2 = await _post_concurrent_duplicate_while_in_flight(
+                client,
+                payload=payload,
+                wh_headers=wh_headers,
+                entered=entered,
+                release=release,
             )
-            await entered.wait()
-            r2 = await client.post("/api/v1/ingest/email-webhook", json=payload, headers=wh_headers)
             assert r2.status_code == 503
             assert r2.json()["error"]["code"] == "MESSAGE_IN_FLIGHT"
-
-            release.set()
-            r1 = await t1
             assert r1.status_code == 500
 
             # Worker retries after 503 -> succeeds and creates the single capture.
@@ -2067,21 +2413,4 @@ def test_overlapping_duplicate_message_id_returns_retryable_503_when_first_parse
             assert inbox["total_count"] == 1
 
     asyncio.run(_run())
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 

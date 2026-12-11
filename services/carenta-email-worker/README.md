@@ -38,8 +38,9 @@ Cloudflare Email Routing and Workers Free Tier (100,000 requests/day, 10ms CPU/i
    npx wrangler secret put WEBHOOK_URL
    npx wrangler secret put WEBHOOK_SECRET
    ```
-3. Configure the matching secret on FastAPI (`services/carenta-api/.env` or your API hosting environment) and restart the FastAPI service **before** enabling Cloudflare Email Routing:
+3. Configure the matching secret and forwarding domain on FastAPI (`services/carenta-api/.env` or your API hosting environment) and restart the FastAPI service **before** enabling Cloudflare Email Routing:
    - Set `CARENTA_EMAIL_WEBHOOK_SECRET` to the **exact same value** as Cloudflare's `WEBHOOK_SECRET`.
+   - Set `CARENTA_FORWARDING_DOMAIN` to the domain configured in your Cloudflare Email Routing Catch-all rule (for example, `ingest.carenta.vn`), so generated forwarding aliases use the domain handled by this Worker.
    - Without `CARENTA_EMAIL_WEBHOOK_SECRET` configured on FastAPI, every inbound webhook is rejected fail-closed with `503 EMAIL_WEBHOOK_SECRET_UNCONFIGURED`.
 4. Deploy the worker:
    ```sh

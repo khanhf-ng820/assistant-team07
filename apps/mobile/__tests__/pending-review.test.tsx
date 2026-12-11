@@ -450,4 +450,77 @@ describe('PendingReviewScreen (#148)', () => {
       );
     });
   });
+
+  it('enforces the exact 5,000,000 VND threshold boundary (requires two presses at 5,000,000 and one press at 4,999,999)', async () => {
+    const exactThresholdCapture: PendingCaptureResponse = {
+      ...SAMPLE_SHOPEEPAY_CAPTURE,
+      id: 'cap-threshold-exact',
+      total_paid: 5000000,
+      order_items: [],
+    };
+    const belowThresholdCapture: PendingCaptureResponse = {
+      ...SAMPLE_SHOPEEPAY_CAPTURE,
+      id: 'cap-threshold-below',
+      total_paid: 4999999,
+      order_items: [],
+    };
+    const reviewPendingCapture = jest.fn<
+      Promise<PendingCaptureReviewResponse>,
+      Parameters<CarentaApiClient['reviewPendingCapture']>
+    >(async (captureId) => ({
+      pending_capture: {
+        ...(captureId === 'cap-threshold-exact' ? exactThresholdCapture : belowThresholdCapture),
+        status: 'confirmed',
+      },
+      transaction: null,
+      budget_summary: null,
+    }));
+
+    const runtime = createMockRuntime({
+      listPendingCaptures: async (): Promise<PendingCaptureListResponse> => ({
+        items: [exactThresholdCapture, belowThresholdCapture],
+        total_count: 2,
+        total_amount: 9999999,
+      }),
+      reviewPendingCapture,
+    });
+
+    const { getByTestId, queryByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <PendingReviewScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(getByTestId('confirm-button-cap-threshold-exact')).toBeTruthy());
+
+    // 4,999,999 VND submits immediately on first press without confirm_large_amount.
+    await fireEvent.press(getByTestId('confirm-button-cap-threshold-below'));
+    await waitFor(() => {
+      expect(reviewPendingCapture).toHaveBeenCalledTimes(1);
+    });
+    const belowCallPayload = reviewPendingCapture.mock.calls[0][1];
+    expect(belowCallPayload.action).toBe('CONFIRM');
+    expect(belowCallPayload.amount).toBe(4999999);
+    expect(belowCallPayload.confirm_large_amount).toBeUndefined();
+    expect(queryByTestId('large-amount-confirm-banner-cap-threshold-below')).toBeNull();
+
+    // 5,000,000 VND requires two presses and sends confirm_large_amount: true.
+    await fireEvent.press(getByTestId('confirm-button-cap-threshold-exact'));
+    expect(reviewPendingCapture).toHaveBeenCalledTimes(1);
+    expect(getByTestId('large-amount-confirm-banner-cap-threshold-exact')).toBeTruthy();
+
+    await fireEvent.press(getByTestId('confirm-button-cap-threshold-exact'));
+    await waitFor(() => {
+      expect(reviewPendingCapture).toHaveBeenCalledTimes(2);
+    });
+    expect(reviewPendingCapture).toHaveBeenNthCalledWith(
+      2,
+      'cap-threshold-exact',
+      expect.objectContaining({
+        action: 'CONFIRM',
+        amount: 5000000,
+        confirm_large_amount: true,
+      })
+    );
+  });
 });

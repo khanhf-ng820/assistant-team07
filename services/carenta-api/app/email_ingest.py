@@ -11,6 +11,7 @@ import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, status
@@ -31,6 +32,7 @@ from app.validation import MAX_AMOUNT_VND, FinancialInputError
 from app.shopee_parser import (
     ITEM_TAXONOMY,
     LOCAL_TZ,
+    MAX_HTML_BODY_CHARS,
     DeterministicShopeeEmailParser,
     EmailParserInput,
     EmailParserProtocol,
@@ -292,22 +294,49 @@ def normalize_message_id(raw: str | None) -> str | None:
     return cleaned or None
 
 
+class _AnchorHrefExtractor(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.hrefs: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() != "a":
+            return
+        for attr_name, attr_val in attrs:
+            if attr_name.lower() == "href" and attr_val:
+                self.hrefs.append(html.unescape(attr_val.strip()))
+
+
 def extract_gmail_verification(
     subject: str,
     html_body: str | None,
     text_body: str | None,
 ) -> tuple[str | None, str | None]:
     """Extract Gmail forwarding confirmation (code, link) from body/subject without retaining raw text."""
+    href_link: str | None = None
+    bounded_html = html_body[:MAX_HTML_BODY_CHARS] if html_body else None
+    if bounded_html:
+        extractor = _AnchorHrefExtractor()
+        extractor.feed(bounded_html)
+        extractor.close()
+        for href in extractor.hrefs:
+            href_match = _GMAIL_LINK_RE.fullmatch(href)
+            if href_match:
+                href_link = href_match.group(0).rstrip(".,);")
+                break
+
     pieces: list[str] = [subject or ""]
     if text_body:
         pieces.append(text_body)
-    if html_body:
-        stripped = _HTML_TAG_RE.sub(" ", html.unescape(html_body))
+    if bounded_html:
+        stripped = _HTML_TAG_RE.sub(" ", html.unescape(bounded_html))
         pieces.append(stripped)
     combined = "\n".join(pieces)
 
-    link_match = _GMAIL_LINK_RE.search(combined)
-    link = link_match.group(0).rstrip(".,);") if link_match else None
+    link = href_link
+    if link is None:
+        link_match = _GMAIL_LINK_RE.search(combined)
+        link = link_match.group(0).rstrip(".,);") if link_match else None
 
     code: str | None = None
     code_match = _GMAIL_CODE_RE.search(combined)
@@ -462,8 +491,12 @@ def _duplicate_date_window(order_date: dt.date) -> tuple[dt.date, dt.date]:
 def _matches_duplicate_transaction(
     capture: PendingCaptureResponse,
     tx: TransactionResponse,
+    *,
+    claimed_transaction_ids: set[str] | None = None,
 ) -> bool:
-    """Return True if tx is an expense matching capture's total_paid within ±24h of order_date."""
+    """Return True if tx is an unclaimed expense matching capture's total_paid within ±1 calendar day."""
+    if claimed_transaction_ids and tx.id in claimed_transaction_ids:
+        return False
     if tx.kind != "expense" or tx.amount != capture.total_paid:
         return False
     order_date = dt.date.fromisoformat(capture.order_date)
@@ -475,8 +508,10 @@ def _find_duplicate_candidate(
     owner_id: str,
     capture: PendingCaptureResponse,
     repo: InMemoryRepository,
+    *,
+    claimed_transaction_ids: set[str] | None = None,
 ) -> DuplicateCandidateSummary | None:
-    """Find an owner-scoped confirmed expense with the exact same VND amount within ±24h."""
+    """Find an owner-scoped unclaimed confirmed expense with the exact same VND amount within ±1 calendar day."""
     order_date = dt.date.fromisoformat(capture.order_date)
     window_start, window_end = _duplicate_date_window(order_date)
     candidates = [
@@ -487,7 +522,9 @@ def _find_duplicate_candidate(
             end_date=window_end,
             kind="expense",
         )
-        if _matches_duplicate_transaction(capture, tx)
+        if _matches_duplicate_transaction(
+            capture, tx, claimed_transaction_ids=claimed_transaction_ids
+        )
     ]
     if not candidates:
         return None
@@ -505,8 +542,15 @@ def _with_duplicate_candidate(
     owner_id: str,
     capture: PendingCaptureResponse,
     repo: InMemoryRepository,
+    *,
+    claimed_transaction_ids: set[str] | None = None,
 ) -> PendingCaptureResponse:
-    candidate = _find_duplicate_candidate(owner_id, capture, repo)
+    candidate = _find_duplicate_candidate(
+        owner_id,
+        capture,
+        repo,
+        claimed_transaction_ids=claimed_transaction_ids,
+    )
     return capture.model_copy(
         update={
             "matched_transaction_id": candidate.id if candidate is not None else None,
@@ -652,6 +696,17 @@ class InMemoryPendingCaptureStore:
                 self._inflight_message_ids.discard(key)
             return capture, None
 
+    def _claimed_transaction_ids_unlocked(self, owner_id: str) -> set[str]:
+        return {
+            item.confirmed_transaction_id
+            for item in self._captures_by_owner.get(owner_id, [])
+            if item.status in ("attached", "confirmed") and item.confirmed_transaction_id
+        }
+
+    def list_claimed_transaction_ids(self, owner_id: str) -> set[str]:
+        with self._lock:
+            return self._claimed_transaction_ids_unlocked(owner_id)
+
     def list_pending(self, owner_id: str) -> PendingCaptureListResponse:
         with self._lock:
             items = [
@@ -726,11 +781,20 @@ class InMemoryPendingCaptureStore:
                         "INVALID_TARGET_TRANSACTION",
                         "Order Items can only be attached to an expense transaction.",
                     )
-                if not _matches_duplicate_transaction(capture, target_tx):
+                claimed_tx_ids = self._claimed_transaction_ids_unlocked(owner_id)
+                if target_tx.id in claimed_tx_ids:
+                    raise ApiHttpError(
+                        409,
+                        "TARGET_TRANSACTION_ALREADY_CLAIMED",
+                        "Target transaction is already linked to another captured order.",
+                    )
+                if not _matches_duplicate_transaction(
+                    capture, target_tx, claimed_transaction_ids=claimed_tx_ids
+                ):
                     raise ApiHttpError(
                         422,
                         "TARGET_TRANSACTION_MISMATCH",
-                        "Target transaction must match capture amount within ±24 hours.",
+                        "Target transaction must match capture amount within ±1 calendar day.",
                     )
 
                 updated_items = [
@@ -788,6 +852,13 @@ class InMemoryPendingCaptureStore:
                     if payload.note is not None and payload.note.strip()
                     else default_note
                 )[:255]
+
+                if resolved_amount <= 0 or resolved_amount > MAX_AMOUNT_VND:
+                    raise ApiHttpError(
+                        422,
+                        "INVALID_TRANSACTION_AMOUNT",
+                        f"Transaction amount must be between 1 and {MAX_AMOUNT_VND:,} VND.",
+                    )
 
                 tx_create = TransactionCreate(
                     amount=resolved_amount,
@@ -1009,8 +1080,15 @@ class EmailIngestService:
 
     def list_pending_captures(self, owner_id: str) -> PendingCaptureListResponse:
         pending = self._pending_store.list_pending(owner_id)
+        claimed_tx_ids = self._pending_store.list_claimed_transaction_ids(owner_id)
         enriched = [
-            _with_duplicate_candidate(owner_id, item, self._repo) for item in pending.items
+            _with_duplicate_candidate(
+                owner_id,
+                item,
+                self._repo,
+                claimed_transaction_ids=claimed_tx_ids,
+            )
+            for item in pending.items
         ]
         return PendingCaptureListResponse(
             items=enriched,
@@ -1096,7 +1174,13 @@ class EmailIngestService:
                 pending_capture_id=existing_id,
             )
 
-        enriched = _with_duplicate_candidate(owner_id, created, self._repo)
+        claimed_tx_ids = self._pending_store.list_claimed_transaction_ids(owner_id)
+        enriched = _with_duplicate_candidate(
+            owner_id,
+            created,
+            self._repo,
+            claimed_transaction_ids=claimed_tx_ids,
+        )
         self._pending_store.record_event(
             owner_id=owner_id,
             alias_email=alias_email,
@@ -1170,6 +1254,17 @@ class EmailIngestService:
                 "Inbound email is currently being processed; retry shortly.",
             )
 
+        def _ignore(reason: str) -> EmailWebhookResponse:
+            self._pending_store.record_event(
+                owner_id=owner_id,
+                alias_email=alias_email,
+                message_id=message_id,
+                external_order_id=None,
+                status="ignored",
+                reason=reason,
+            )
+            return EmailWebhookResponse(status="ignored", reason=reason)
+
         try:
             sender = normalize_email_address(payload.from_address)
             if sender == GMAIL_FORWARDING_SENDER:
@@ -1178,7 +1273,11 @@ class EmailIngestService:
                     payload.html_body,
                     payload.text_body,
                 )
-                self._store.store_verification(payload.to, code=code, link=link)
+                if code is None and link is None:
+                    return _ignore("gmail_verification_empty")
+                stored = self._store.store_verification(payload.to, code=code, link=link)
+                if not stored:
+                    return _ignore("alias_revoked")
                 self._pending_store.record_event(
                     owner_id=owner_id,
                     alias_email=alias_email,
@@ -1195,15 +1294,7 @@ class EmailIngestService:
                 html_body=payload.html_body,
                 text_body=payload.text_body,
             ):
-                self._pending_store.record_event(
-                    owner_id=owner_id,
-                    alias_email=alias_email,
-                    message_id=message_id,
-                    external_order_id=None,
-                    status="ignored",
-                    reason="non_shopee_non_verification",
-                )
-                return EmailWebhookResponse(status="ignored", reason="non_shopee_non_verification")
+                return _ignore("non_shopee_non_verification")
 
             _, response = await self._ingest_shopee_email(
                 owner_id=owner_id,

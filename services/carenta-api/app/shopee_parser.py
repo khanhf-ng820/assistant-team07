@@ -7,7 +7,7 @@ import datetime as dt
 import html
 import json
 import re
-from email.utils import getaddresses, parseaddr
+from email.utils import getaddresses, parseaddr, parsedate_to_datetime
 from html.parser import HTMLParser
 from typing import Any, Literal, Protocol
 
@@ -63,7 +63,7 @@ _FWD_SUBJECT_RE = re.compile(r"^\s*(?:fwd?|chuyển tiếp)\s*:", re.IGNORECASE)
 _SHOPEE_ORDER_MARKER_RE = re.compile(
     r"(?:mã\s*đơn\s*hàng|xác\s*nhận\s*đơn(?:\s*hàng)?|chi\s*tiết\s*đơn\s*hàng"
     r"|thông\s*tin\s*đơn\s*hàng|tổng\s*(?:thanh\s*toán|tiền\s*thanh\s*toán)"
-    r"|order\s*(?:id|sn|confirmation)|#[A-Z0-9]{8,24}\b)",
+    r"|order\s*(?:id|sn|confirmation)|(?:đơn(?:\s*hàng)?|order)\s*#[A-Z0-9]{8,24}\b)",
     re.IGNORECASE,
 )
 
@@ -75,7 +75,7 @@ _GREETING_NAME_RE = re.compile(
     r"(?im)^(\s*(?:xin\s+chào|chào|kính\s+gửi|gửi|hi|hello)\s+)([^\n\r,!:]+)"
 )
 _FORWARDED_HEADER_RE = re.compile(
-    r"(?im)^(\s*(?:from|to|cc|bcc|reply-to|người\s*gửi|đến|tới)\s*[:：]\s*)([^\n\r]+)"
+    r"(?im)^(\s*(?:from|to|cc|bcc|reply-to|người\s*gửi|đến|tới)\s*[:：]\s*)([^\n\r]*)"
 )
 _ALLOWED_SHOPEE_DISPLAY_NAMES = frozenset(
     {"shopee", "shopee vietnam", "shopee vn", "shopee việt nam"}
@@ -91,7 +91,7 @@ _VN_PHONE_RE = re.compile(
     r"(?<!\d)(?:\+?84|0)[\s.\-]?(?:3|5|7|8|9)(?:[\s.\-]?\d){8}(?!\d)"
 )
 _ADDRESS_LABEL_RE = re.compile(
-    r"(?im)^(\s*(?:địa\s*chỉ\s*(?:nhận\s*hàng|giao\s*hàng)?|giao\s*đến|delivery\s*address|shipping\s*address)\s*[:：]\s*)([^\n\r]+)"
+    r"(?im)^(\s*(?:địa\s*chỉ\s*(?:nhận\s*hàng|giao\s*hàng)?|giao\s*đến|delivery\s*address|shipping\s*address)\s*[:：]\s*)([^\n\r]*)"
 )
 _ADDRESS_BOUNDARY_RE = re.compile(
     r"(?i)^\s*(?:"
@@ -214,32 +214,35 @@ class _PlainTextHTMLParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=False)
         self._skip_stack: list[str] = []
+        self._skip_counts: dict[str, int] = {}
         self._chunks: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         lowered = tag.lower()
         if lowered in _IGNORED_HTML_TAGS:
             self._skip_stack.append(lowered)
+            self._skip_counts[lowered] = self._skip_counts.get(lowered, 0) + 1
             return
         if not self._skip_stack and lowered in _BLOCK_BREAK_TAGS:
-            self._chunks.append("\n")
+            self._chunks.append("\n" if lowered == "br" else "\n\n")
 
     def handle_endtag(self, tag: str) -> None:
         lowered = tag.lower()
         if lowered in _IGNORED_HTML_TAGS:
-            if lowered in self._skip_stack:
+            if self._skip_counts.get(lowered, 0) > 0:
                 while self._skip_stack:
                     popped = self._skip_stack.pop()
+                    self._skip_counts[popped] = max(0, self._skip_counts.get(popped, 0) - 1)
                     if popped == lowered:
                         break
             return
         if not self._skip_stack and lowered in _BLOCK_BREAK_TAGS:
-            self._chunks.append("\n")
+            self._chunks.append("\n" if lowered == "br" else "\n\n")
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         lowered = tag.lower()
         if not self._skip_stack and lowered in _BLOCK_BREAK_TAGS:
-            self._chunks.append("\n")
+            self._chunks.append("\n" if lowered == "br" else "\n\n")
 
     def handle_data(self, data: str) -> None:
         if not self._skip_stack:
@@ -263,8 +266,16 @@ def _html_to_plain_lines(raw_html: str) -> str:
     parser.feed(bounded)
     parser.close()
     cleaned = html.unescape(parser.get_text())
-    lines = [re.sub(r"[ \t]+", " ", line).strip() for line in cleaned.splitlines()]
-    return "\n".join(line for line in lines if line)
+    lines: list[str] = []
+    for raw_line in cleaned.splitlines():
+        normalized = re.sub(r"[ \t]+", " ", raw_line).strip()
+        if normalized:
+            lines.append(normalized)
+        elif lines and lines[-1] != "":
+            lines.append("")
+    while lines and lines[-1] == "":
+        lines.pop()
+    return "\n".join(lines)
 
 
 def _select_preferred_body(
@@ -272,14 +283,16 @@ def _select_preferred_body(
     html_body: str | None,
     text_body: str | None,
 ) -> str:
-    """Prefer html_body (Shopee's primary template) and fall back to text_body."""
-    if html_body and html_body.strip():
-        html_plain = _html_to_plain_lines(html_body)
-        if html_plain:
-            return html_plain
-    if text_body and text_body.strip():
-        return text_body.strip()
-    return ""
+    """Prefer html_body when it contains order data (or text_body lacks it); fall back to text_body."""
+    html_plain = _html_to_plain_lines(html_body) if html_body and html_body.strip() else ""
+    text_plain = text_body.strip() if text_body and text_body.strip() else ""
+    if html_plain and text_plain:
+        html_has_order = bool(_SHOPEE_ORDER_MARKER_RE.search(html_plain))
+        text_has_order = bool(_SHOPEE_ORDER_MARKER_RE.search(text_plain))
+        if not html_has_order and text_has_order:
+            return text_plain
+        return html_plain
+    return html_plain or text_plain
 
 
 def is_shopee_vietnam_order_email(
@@ -360,11 +373,14 @@ def _extract_names_and_redact(segment: str, captured_names: list[str]) -> str:
             nonlocal active_prefix, field_values
             if active_prefix is None:
                 return
-            formatted = _format_redacted_addresses(field_values)
-            if formatted is not None:
-                out.append(f"{active_prefix}{formatted}")
+            if not field_values:
+                out.append(active_prefix.rstrip())
             else:
-                out.append(f"{active_prefix}{' '.join(field_values)}")
+                formatted = _format_redacted_addresses(field_values)
+                if formatted is not None:
+                    out.append(f"{active_prefix}{formatted}")
+                else:
+                    out.append(f"{active_prefix}{' '.join(field_values)}")
             active_prefix = None
             field_values = []
 
@@ -373,7 +389,8 @@ def _extract_names_and_redact(segment: str, captured_names: list[str]) -> str:
             if header_match:
                 _flush_header()
                 active_prefix = header_match.group(1)
-                field_values = [header_match.group(2)]
+                initial_val = header_match.group(2).strip()
+                field_values = [initial_val] if initial_val else []
                 continue
 
             if active_prefix is not None:
@@ -385,19 +402,24 @@ def _extract_names_and_redact(segment: str, captured_names: list[str]) -> str:
                     or (not has_angle_email and _ADDRESS_BOUNDARY_RE.match(line))
                     or _ITEM_LINE_RE.match(line)
                 )
-                prev_tail = field_values[-1].rstrip()
-                is_continuation = not is_boundary and (
-                    prev_tail.endswith((",", ";"))
-                    or line[:1] in (" ", "\t")
-                    or has_angle_email
-                )
-                if is_continuation:
-                    last_segment = prev_tail.rsplit(",", 1)[-1].rsplit(";", 1)[-1]
-                    if "@" not in last_segment and not prev_tail.endswith((",", ";")):
-                        field_values[-1] = f"{prev_tail} {stripped}"
-                    else:
+                if not field_values:
+                    if not is_boundary:
                         field_values.append(stripped)
-                    continue
+                        continue
+                else:
+                    prev_tail = field_values[-1].rstrip()
+                    is_continuation = not is_boundary and (
+                        prev_tail.endswith((",", ";"))
+                        or line[:1] in (" ", "\t")
+                        or has_angle_email
+                    )
+                    if is_continuation:
+                        last_segment = prev_tail.rsplit(",", 1)[-1].rsplit(";", 1)[-1]
+                        if "@" not in last_segment and not prev_tail.endswith((",", ";")):
+                            field_values[-1] = f"{prev_tail} {stripped}"
+                        else:
+                            field_values.append(stripped)
+                        continue
                 _flush_header()
 
             out.append(line)
@@ -439,17 +461,27 @@ def _redact_multiline_addresses(segment: str) -> str:
     lines = segment.splitlines()
     out: list[str] = []
     in_address_block = False
+    awaiting_address_value = False
     for line in lines:
-        if _ADDRESS_LABEL_RE.match(line):
+        label_match = _ADDRESS_LABEL_RE.match(line)
+        if label_match:
             out.append(_ADDRESS_LABEL_RE.sub(r"\1[REDACTED_ADDRESS]", line))
             in_address_block = True
+            awaiting_address_value = not bool(label_match.group(2).strip())
             continue
         if in_address_block:
-            if not line.strip() or _ADDRESS_BOUNDARY_RE.match(line) or _is_unambiguous_item_boundary(line):
+            if not line.strip():
+                if awaiting_address_value:
+                    continue
                 in_address_block = False
+                out.append(line)
+            elif _ADDRESS_BOUNDARY_RE.match(line) or _is_unambiguous_item_boundary(line):
+                in_address_block = False
+                awaiting_address_value = False
                 out.append(line)
             else:
                 # Continuation line of a multiline delivery address (e.g. <br>-split street/ward).
+                awaiting_address_value = False
                 continue
         else:
             out.append(line)
@@ -535,6 +567,34 @@ def _classify_item_category(name: str) -> ItemCategory:
     return "other"
 
 
+def _parse_order_date(raw_date: str | None) -> dt.date:
+    fallback = dt.datetime.now(LOCAL_TZ).date()
+    cleaned = (raw_date or "").strip()
+    if not cleaned:
+        return fallback
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", cleaned):
+        try:
+            return dt.date.fromisoformat(cleaned)
+        except ValueError:
+            return fallback
+    parsed_dt: dt.datetime | None = None
+    try:
+        parsed_dt = dt.datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            parsed_dt = parsedate_to_datetime(cleaned)
+        except (TypeError, ValueError):
+            parsed_dt = None
+    if parsed_dt is not None:
+        if parsed_dt.tzinfo is not None:
+            return parsed_dt.astimezone(LOCAL_TZ).date()
+        return parsed_dt.date()
+    try:
+        return dt.date.fromisoformat(cleaned[:10])
+    except ValueError:
+        return fallback
+
+
 class DeterministicShopeeEmailParser:
     """Deterministic parser for CI, Local Dev Mode, and fallback when Gemini is unconfigured."""
 
@@ -571,6 +631,7 @@ class DeterministicShopeeEmailParser:
         else:
             payment_method = "unknown"
 
+        extraction_partial = False
         items: list[ParsedOrderItem] = []
         for line in text.splitlines():
             if any(
@@ -583,6 +644,9 @@ class DeterministicShopeeEmailParser:
                 continue
             name = item_match.group(1).strip()
             qty = int(item_match.group(2)) if item_match.group(2) else 1
+            if qty <= 0:
+                extraction_partial = True
+                continue
             line_total = _parse_vnd_int(item_match.group(3))
             if not name or line_total <= 0:
                 continue
@@ -597,12 +661,7 @@ class DeterministicShopeeEmailParser:
                 )
             )
 
-        order_date = dt.datetime.now(LOCAL_TZ).date()
-        if parser_input.date:
-            try:
-                order_date = dt.date.fromisoformat(parser_input.date[:10])
-            except ValueError:
-                pass
+        order_date = _parse_order_date(parser_input.date)
 
         return ParsedShopeeEmail(
             external_order_id=external_order_id,
@@ -613,7 +672,7 @@ class DeterministicShopeeEmailParser:
             discount_total=discount_total,
             payment_method=payment_method,
             items=items,
-            extraction_partial=False,
+            extraction_partial=extraction_partial,
         )
 
 

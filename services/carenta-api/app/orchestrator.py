@@ -120,6 +120,7 @@ class AssistantOrchestrator:
         self._fallback = DeterministicInsightProvider()
         self._cache_lock = threading.Lock()
         self._insight_cache: dict[str, tuple[int, dt.date, AssistantInsight]] = {}
+        self._insight_generation: dict[str, int] = {}
 
     def set_itemized_summary_provider(
         self,
@@ -129,6 +130,7 @@ class AssistantOrchestrator:
 
     def invalidate_insights(self, user_id: str) -> None:
         with self._cache_lock:
+            self._insight_generation[user_id] = self._insight_generation.get(user_id, 0) + 1
             self._insight_cache.pop(user_id, None)
 
     def on_transaction_recorded(self, user_id: str, tx: TransactionResponse) -> None:
@@ -304,6 +306,7 @@ class AssistantOrchestrator:
         local_today: dt.date,
     ) -> AssistantInsight:
         with self._cache_lock:
+            generation = self._insight_generation.get(user_id, 0)
             cached = self._insight_cache.get(user_id)
             if cached is not None and cached[0] == ledger_revision and cached[1] == local_today:
                 return cached[2]
@@ -362,5 +365,6 @@ class AssistantOrchestrator:
             generated_at=local_now,
         )
         with self._cache_lock:
-            self._insight_cache[user_id] = (ledger_revision, local_today, insight)
+            if self._insight_generation.get(user_id, 0) == generation:
+                self._insight_cache[user_id] = (ledger_revision, local_today, insight)
         return insight
