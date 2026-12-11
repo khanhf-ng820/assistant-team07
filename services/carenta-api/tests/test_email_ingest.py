@@ -1467,9 +1467,12 @@ async def _post_concurrent_duplicate_while_in_flight(
     )
     try:
         await asyncio.wait_for(entered.wait(), timeout=2.0)
-        r2 = await client.post("/api/v1/ingest/email-webhook", json=payload, headers=wh_headers)
+        r2 = await asyncio.wait_for(
+            client.post("/api/v1/ingest/email-webhook", json=payload, headers=wh_headers),
+            timeout=2.0,
+        )
         release.set()
-        r1 = await t1
+        r1 = await asyncio.wait_for(t1, timeout=2.0)
         return r1, r2
     finally:
         release.set()
@@ -2169,6 +2172,68 @@ def test_multiline_address_with_postal_code_continuation_is_redacted_while_prese
     assert "150.000đ" in redacted
     assert "Cà phê sữa đá" in redacted
     assert "45.000đ" in redacted
+
+
+def test_html_address_continuation_in_sibling_paragraph_is_redacted_while_item_survives():
+    from app.shopee_parser import EmailParserInput, ParsedShopeeEmail
+
+    seen_inputs: list[EmailParserInput] = []
+
+    class SpyParser:
+        async def parse(self, parser_input: EmailParserInput) -> ParsedShopeeEmail:
+            seen_inputs.append(parser_input)
+            return ParsedShopeeEmail(
+                external_order_id="261210ADDR5",
+                total_paid=15_000,
+                items=[],
+            )
+
+    app = create_app(
+        auth_config=AuthConfig(
+            supabase_url="https://proj.supabase.co",
+            jwt_secret=TEST_SECRET,
+            local_dev_auth=False,
+        ),
+        repository=InMemoryRepository(),
+        email_webhook_secret=TEST_WEBHOOK_SECRET,
+        email_parser=SpyParser(),
+    )
+    headers = {"Authorization": f"Bearer {_make_token('student-addr-sibling')}"}
+    alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()["alias_email"]
+
+    resp = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json={
+            "to": alias,
+            "from": "Shopee <order@shopee.vn>",
+            "subject": "Xác nhận đơn hàng #261210ADDR5",
+            "message_id": "<addr-sibling@shopee.vn>",
+            "html_body": (
+                "<html><body>"
+                "<p>Địa chỉ giao hàng: 123 Nguyễn Huệ</p>"
+                "<p>- Phường Bến Nghé - 70000</p>"
+                "<p>Quận 1, TP. Hồ Chí Minh</p>"
+                "<p>- Bút bi - 15000</p>"
+                "<p>Mã đơn hàng: 261210ADDR5</p>"
+                "<p>Tổng thanh toán: 15.000đ</p>"
+                "</body></html>"
+            ),
+        },
+        headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+    )
+    assert resp.status_code == 200
+    assert len(seen_inputs) == 1
+    redacted = seen_inputs[0].redacted_text
+    assert "123 Nguyễn Huệ" not in redacted
+    assert "Phường Bến Nghé" not in redacted
+    assert "70000" not in redacted
+    assert "Quận 1" not in redacted
+    assert "Hồ Chí Minh" not in redacted
+    assert "- Bút bi - 15000" in redacted
+    assert "261210ADDR5" in redacted
+    assert "15.000đ" in redacted
 
 
 def test_forwarded_multi_recipient_header_redacts_all_personal_display_names():

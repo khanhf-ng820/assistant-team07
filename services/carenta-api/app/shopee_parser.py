@@ -457,27 +457,54 @@ def _is_unambiguous_item_boundary(line: str) -> bool:
     return has_quantity or has_grouped_price
 
 
+_BARE_POSTAL_CODE_RE = re.compile(r"^\s*\d{5,6}\s*$")
+
+
+def _is_address_terminator(line: str) -> bool:
+    return bool(_ADDRESS_BOUNDARY_RE.match(line) or _is_unambiguous_item_boundary(line))
+
+
 def _redact_multiline_addresses(segment: str) -> str:
     lines = segment.splitlines()
     out: list[str] = []
     in_address_block = False
     awaiting_address_value = False
+    after_address_blank = False
     for line in lines:
         label_match = _ADDRESS_LABEL_RE.match(line)
         if label_match:
             out.append(_ADDRESS_LABEL_RE.sub(r"\1[REDACTED_ADDRESS]", line))
             in_address_block = True
             awaiting_address_value = not bool(label_match.group(2).strip())
+            after_address_blank = False
+            continue
+        if after_address_blank:
+            if not line.strip():
+                after_address_blank = False
+                out.append("")
+                out.append(line)
+                continue
+            if not _is_address_terminator(line) and (
+                _ADDRESS_CONTINUATION_HINT_RE.search(line) or _BARE_POSTAL_CODE_RE.match(line)
+            ):
+                in_address_block = True
+                after_address_blank = False
+                continue
+            after_address_blank = False
+            out.append("")
+            out.append(line)
             continue
         if in_address_block:
             if not line.strip():
                 if awaiting_address_value:
                     continue
                 in_address_block = False
-                out.append(line)
-            elif _ADDRESS_BOUNDARY_RE.match(line) or _is_unambiguous_item_boundary(line):
+                after_address_blank = True
+                continue
+            elif _is_address_terminator(line):
                 in_address_block = False
                 awaiting_address_value = False
+                after_address_blank = False
                 out.append(line)
             else:
                 # Continuation line of a multiline delivery address (e.g. <br>-split street/ward).
