@@ -1,8 +1,9 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useLedger } from '../../context/LedgerContext';
 import { colors, type } from '../../theme';
 import { formatVND } from '../../types/transaction';
+import { PressableScale } from '../PressableScale';
 
 interface GreetingHeaderProps {
   userName?: string;
@@ -27,7 +28,7 @@ export function GreetingHeader({
           <Text style={styles.greetingSubtitle}>Từng bước nhỏ. Thêm tự do.</Text>
         </View>
 
-        <Pressable
+        <PressableScale
           accessibilityRole="button"
           accessibilityLabel={
             onWalletPress ? 'Ví tài chính' : 'Ví tài chính — Sắp ra mắt'
@@ -44,14 +45,14 @@ export function GreetingHeader({
           testID="wallet-button"
         >
           <Text style={styles.walletIcon}>👛</Text>
-        </Pressable>
+        </PressableScale>
       </View>
 
       {/* Recorded Balance Card (labeled 'Tổng số dư ghi nhận' per carenta-implementation-plan §4 line 119) */}
       <View style={styles.balanceCard}>
         <View style={styles.cardHeaderRow}>
           <Text style={styles.balanceLabel}>Tổng số dư ghi nhận</Text>
-          <Pressable
+          <PressableScale
             accessibilityRole="button"
             accessibilityLabel={isBalanceVisible ? 'Ẩn số dư' : 'Hiện số dư'}
             onPress={toggleBalanceVisibility}
@@ -60,7 +61,7 @@ export function GreetingHeader({
             testID="toggle-balance-visibility"
           >
             <Text style={styles.eyeIcon}>{isBalanceVisible ? '👁️' : '🙈'}</Text>
-          </Pressable>
+          </PressableScale>
         </View>
 
         <Text

@@ -1,6 +1,7 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { colors, type } from '../../theme';
+import { PressableScale } from '../PressableScale';
 
 interface VirtualNumpadProps {
   onDigitPress: (digit: string) => void;
@@ -27,45 +28,48 @@ export function VirtualNumpad({
           {row.map((key) => {
             if (key === 'delete') {
               return (
-                <Pressable
+                <PressableScale
                   key="key-delete"
                   accessibilityRole="button"
                   accessibilityLabel="Xóa số cuối"
                   onPress={onDeletePress}
+                  activeScale={0.93}
                   style={({ pressed }) => [styles.keyButton, pressed && styles.keyPressed]}
                   testID="numpad-key-delete"
                 >
                   <Text style={styles.deleteIcon}>⌫</Text>
-                </Pressable>
+                </PressableScale>
               );
             }
 
             if (key === '000') {
               return (
-                <Pressable
+                <PressableScale
                   key="key-000"
                   accessibilityRole="button"
                   accessibilityLabel="Ba số không"
                   onPress={onTripleZeroPress}
+                  activeScale={0.93}
                   style={({ pressed }) => [styles.keyButton, pressed && styles.keyPressed]}
                   testID="numpad-key-000"
                 >
                   <Text style={styles.keyText}>000</Text>
-                </Pressable>
+                </PressableScale>
               );
             }
 
             return (
-              <Pressable
+              <PressableScale
                 key={`key-${key}`}
                 accessibilityRole="button"
                 accessibilityLabel={`Phím số ${key}`}
                 onPress={() => onDigitPress(key)}
+                activeScale={0.93}
                 style={({ pressed }) => [styles.keyButton, pressed && styles.keyPressed]}
                 testID={`numpad-key-${key}`}
               >
                 <Text style={styles.keyText}>{key}</Text>
-              </Pressable>
+              </PressableScale>
             );
           })}
         </View>

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react-native
 import { launchImageLibraryAsync } from 'expo-image-picker';
 import { Image } from 'react-native';
 import ReceiptCaptureScreen from '../app/capture/ocr';
-import { parseReceiptOcrDraft } from '../src/api/contracts';
+import { parseReceiptOcrDraft, type TransactionCreate } from '../src/api/contracts';
 import { ApiError } from '../src/api/errors';
 import { AiConfirmationModal } from '../src/components/ai-confirmation/AiConfirmationModal';
 import { LedgerProvider } from '../src/context/LedgerContext';
@@ -96,7 +96,11 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockCameraGranted = false;
   mockExtractReceipt.mockResolvedValue(parseReceiptOcrDraft(output));
-  mockCreateTransaction.mockResolvedValue({ id: 'confirmed-receipt' });
+  mockCreateTransaction.mockImplementation(async (payload: TransactionCreate) => ({
+    ...payload,
+    id: 'confirmed-receipt',
+    created_at: '2026-11-26T05:00:00.000Z',
+  }));
   jest.mocked(launchImageLibraryAsync).mockResolvedValue({
     canceled: false, assets: [{ uri: 'file:///cache/transfer.png', width: 100, height: 100 }],
   });

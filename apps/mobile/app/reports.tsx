@@ -1,28 +1,76 @@
 import { useRouter } from 'expo-router';
-import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import type { ReportPeriod } from '../src/api/contracts';
+import type { ReportPeriod, SpendingReportResponse } from '../src/api/contracts';
+import { useOptionalAuth } from '../src/auth/AuthContext';
+import { PressableScale } from '../src/components/PressableScale';
 import { AiCoachingCard } from '../src/components/reports/AiCoachingCard';
 import { SpendingChartsCard } from '../src/components/reports/SpendingChartsCard';
 import { useLedger } from '../src/context/LedgerContext';
 import { buildLocalSpendingReport } from '../src/reports/spendingReport';
+import { todayInVietnam } from '../src/savings/goal';
 import { colors, type } from '../src/theme';
 
 export default function ReportsScreen() {
   const router = useRouter();
-  const { transactions, selectedDate } = useLedger();
+  const auth = useOptionalAuth();
+  const { transactions } = useLedger();
   const [period, setPeriod] = useState<ReportPeriod>('week');
+  const [serverEntry, setServerEntry] = useState<{
+    key: string;
+    report: SpendingReportResponse;
+  } | null>(null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
 
-  const report = useMemo(
-    () => buildLocalSpendingReport(transactions, period, selectedDate),
-    [transactions, period, selectedDate]
+  const referenceToday = todayInVietnam();
+  const txFingerprint = useMemo(
+    () => transactions.map((t) => `${t.id}:${t.amount}:${t.date}:${t.categoryId}`).join('|'),
+    [transactions]
   );
+  const requestKey = `${period}:${referenceToday}:${txFingerprint}`;
+
+  const localReport = useMemo(
+    () => buildLocalSpendingReport(transactions, period, referenceToday),
+    [transactions, period, referenceToday]
+  );
+
+  const isApiSessionReady = Boolean(
+    auth?.isApiConfigured && (auth.status === 'authenticated' || auth.status === 'local_dev')
+  );
+
+  useEffect(() => {
+    if (!isApiSessionReady || !auth) {
+      return;
+    }
+
+    let cancelled = false;
+    void auth.apiClient
+      .getSpendingReport({ period, today: referenceToday }, { allowOfflineFallback: false })
+      .then((res) => {
+        if (!cancelled) {
+          setServerEntry({ key: requestKey, report: res.data });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setFailedKey(requestKey);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [auth, isApiSessionReady, period, referenceToday, requestKey]);
+
+  const serverReport = serverEntry?.key === requestKey ? serverEntry.report : null;
+  const loadingAi = isApiSessionReady && serverReport === null && failedKey !== requestKey;
+  const activeReport = serverReport ?? localReport;
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       <View style={styles.topBar}>
-        <Pressable
+        <PressableScale
           accessibilityRole="button"
           accessibilityLabel="Quay lại"
           onPress={() => router.back()}
@@ -30,7 +78,7 @@ export default function ReportsScreen() {
           testID="reports-back-button"
         >
           <Text style={styles.backText}>‹ Quay lại</Text>
-        </Pressable>
+        </PressableScale>
         <Text style={styles.screenTitle}>Thống kê & Trợ lý AI</Text>
         <View style={styles.spacer} />
       </View>
@@ -40,8 +88,12 @@ export default function ReportsScreen() {
         showsVerticalScrollIndicator={false}
         testID="reports-screen-scroll"
       >
-        <SpendingChartsCard period={period} onChangePeriod={setPeriod} report={report} />
-        <AiCoachingCard nudges={report.coaching_nudges} />
+        <SpendingChartsCard period={period} onChangePeriod={setPeriod} report={activeReport} />
+        <AiCoachingCard
+          nudges={activeReport.coaching_nudges}
+          engine={activeReport.engine}
+          loading={loadingAi}
+        />
       </ScrollView>
     </SafeAreaView>
   );

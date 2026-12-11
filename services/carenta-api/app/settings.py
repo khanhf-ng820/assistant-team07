@@ -157,6 +157,12 @@ def load_gemini_settings(environ: Mapping[str, str] | None = None) -> GeminiSett
     )
 
 
+def load_report_coach_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    """Return True only when GEMINI_REPORT_COACH_ENABLED explicitly opts into LLM report coaching."""
+    env = os.environ if environ is None else environ
+    return env.get("GEMINI_REPORT_COACH_ENABLED", "").strip().lower() in _TRUTHY
+
+
 DEFAULT_VIETMAP_BASE_URL = "https://maps.vietmap.vn/api"
 DEFAULT_VIETMAP_TIMEOUT_MS = 8_000
 

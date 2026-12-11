@@ -1523,4 +1523,321 @@ describe('CarentaRuntime parseVoiceCapture (#115)', () => {
       retryable: true,
     });
   });
+
+  it('propagates X-Ledger-Revision and invalidates offline ledger cache after deleteTransaction', async () => {
+    let deleted = false;
+    let offline = false;
+
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/transactions/tx-1') && init?.method === 'DELETE') {
+        deleted = true;
+        return new Response(null, { status: 204 }) as unknown as Response;
+      }
+      if (offline) {
+        throw new Error('Network down');
+      }
+      if (url.includes('/api/v1/transactions')) {
+        return jsonResponse(
+          deleted
+            ? { items: [], total: 0, total_income: 0, total_expense: 0 }
+            : {
+                items: [
+                  {
+                    id: 'tx-1',
+                    amount: 25000,
+                    kind: 'expense',
+                    category: 'food',
+                    date: '2026-12-06',
+                    note: 'Cà phê',
+                    idempotency_key: 'tx-1-key',
+                    created_at: '2026-12-06T03:00:00Z',
+                  },
+                ],
+                total: 1,
+                total_income: 0,
+                total_expense: 25000,
+              },
+          200,
+          { 'X-Ledger-Revision': deleted ? '2' : '1' }
+        );
+      }
+      return jsonResponse(
+        {
+          cash: deleted ? 525000 : 500000,
+          total_income: 0,
+          total_expense: deleted ? 0 : 25000,
+          unpaid_commitments: 0,
+          savings_allocated: 0,
+          savings_reserved: 0,
+          protected: 0,
+          safe_to_spend: deleted ? 525000 : 500000,
+          funding_shortfall: 0,
+          days_remaining: 20,
+          daily_budget: 25000,
+          spent_today: 0,
+          remaining_today: 25000,
+          is_overspent_today: false,
+          overspent_amount_today: 0,
+          subsequent_daily_budget: 0,
+          is_period_exhausted: false,
+          engine: 'deterministic_zero_llm_math',
+        },
+        200,
+        { 'X-Ledger-Revision': deleted ? '2' : '1' }
+      );
+    });
+
+    const runtime = createCarentaRuntime({
+      apiBaseUrl: 'http://192.168.1.10:8000',
+      authMode: { kind: 'local_dev' },
+      httpTransport: createFetchTransport({ fetchImpl: fetchMock as unknown as typeof fetch }),
+    });
+
+    const initialList = await runtime.apiClient.listTransactions();
+    expect(initialList.ledgerRevision).toBe(1);
+    expect(initialList.data.items).toHaveLength(1);
+
+    const initialSummary = await runtime.apiClient.getBudgetSummary();
+    expect(initialSummary.ledgerRevision).toBe(1);
+
+    await runtime.apiClient.deleteTransaction('tx-1');
+
+    // Subsequent offline read must NOT return the pre-delete cached transaction list or budget summary
+    offline = true;
+    await expect(
+      runtime.apiClient.listTransactions(undefined, { allowOfflineFallback: true })
+    ).rejects.toMatchObject({ code: 'NETWORK_UNAVAILABLE' });
+    await expect(
+      runtime.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: true })
+    ).rejects.toMatchObject({ code: 'NETWORK_UNAVAILABLE' });
+
+    // Restoring network returns fresh revision 2 for both list and summary
+    offline = false;
+    const postDeleteList = await runtime.apiClient.listTransactions();
+    const postDeleteSummary = await runtime.apiClient.getBudgetSummary();
+    expect(postDeleteList.ledgerRevision).toBe(2);
+    expect(postDeleteList.data.items).toHaveLength(0);
+    expect(postDeleteSummary.ledgerRevision).toBe(2);
+    expect(postDeleteSummary.data.total_expense).toBe(0);
+  });
+
+  it('prevents an in-flight read started before deleteTransaction from repopulating offlineCache', async () => {
+    let offline = false;
+    let deleted = false;
+    let resolveInflightList!: () => void;
+    let listRequestCount = 0;
+
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/transactions/tx-race') && init?.method === 'DELETE') {
+        deleted = true;
+        return new Response(null, { status: 204 }) as unknown as Response;
+      }
+      if (offline) {
+        throw new Error('Network down');
+      }
+      if (url.includes('/api/v1/transactions')) {
+        listRequestCount += 1;
+        if (listRequestCount === 1) {
+          await new Promise<void>((resolve) => {
+            resolveInflightList = resolve;
+          });
+        }
+        return jsonResponse(
+          {
+            items: [
+              {
+                id: 'tx-race',
+                amount: 30000,
+                kind: 'expense',
+                category: 'food',
+                date: '2026-12-06',
+                note: 'Bún riêu',
+                idempotency_key: 'tx-race-key',
+                created_at: '2026-12-06T03:00:00Z',
+              },
+            ],
+            total: 1,
+            total_income: 0,
+            total_expense: 30000,
+          },
+          200,
+          { 'X-Ledger-Revision': deleted ? '2' : '1' }
+        );
+      }
+      return jsonResponse({}, 200);
+    });
+
+    const runtime = createCarentaRuntime({
+      apiBaseUrl: 'http://192.168.1.10:8000',
+      authMode: { kind: 'local_dev' },
+      httpTransport: createFetchTransport({ fetchImpl: fetchMock as unknown as typeof fetch }),
+    });
+
+    // Start in-flight list read before delete completes
+    const inflightReadPromise = runtime.apiClient.listTransactions();
+    await new Promise((r) => setTimeout(r, 0));
+
+    await runtime.apiClient.deleteTransaction('tx-race');
+    resolveInflightList();
+    await inflightReadPromise;
+
+    // Offline read MUST fail instead of returning the stale pre-delete in-flight payload
+    offline = true;
+    await expect(
+      runtime.apiClient.listTransactions(undefined, { allowOfflineFallback: true })
+    ).rejects.toMatchObject({ code: 'NETWORK_UNAVAILABLE' });
+  });
+
+  it('invalidates cached transactions and budget summary when deleteTransaction returns 404', async () => {
+    let offline = false;
+
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/transactions/tx-gone') && init?.method === 'DELETE') {
+        return jsonResponse({ code: 'NOT_FOUND', message: 'Not found' }, 404);
+      }
+      if (offline) {
+        throw new Error('Network down');
+      }
+      if (url.includes('/api/v1/transactions')) {
+        return jsonResponse(
+          {
+            items: [
+              {
+                id: 'tx-gone',
+                amount: 25000,
+                kind: 'expense',
+                category: 'food',
+                date: '2026-12-06',
+                note: 'Cà phê',
+                idempotency_key: 'tx-gone-key',
+                created_at: '2026-12-06T03:00:00Z',
+              },
+            ],
+            total: 1,
+            total_income: 0,
+            total_expense: 25000,
+          },
+          200,
+          { 'X-Ledger-Revision': '1' }
+        );
+      }
+      return jsonResponse(
+        {
+          cash: 500000,
+          total_income: 0,
+          total_expense: 25000,
+          unpaid_commitments: 0,
+          savings_allocated: 0,
+          savings_reserved: 0,
+          protected: 0,
+          safe_to_spend: 500000,
+          funding_shortfall: 0,
+          days_remaining: 20,
+          daily_budget: 25000,
+          spent_today: 0,
+          remaining_today: 25000,
+          is_overspent_today: false,
+          overspent_amount_today: 0,
+          subsequent_daily_budget: 0,
+          is_period_exhausted: false,
+          engine: 'deterministic_zero_llm_math',
+        },
+        200,
+        { 'X-Ledger-Revision': '1' }
+      );
+    });
+
+    const runtime = createCarentaRuntime({
+      apiBaseUrl: 'http://192.168.1.10:8000',
+      authMode: { kind: 'local_dev' },
+      httpTransport: createFetchTransport({ fetchImpl: fetchMock as unknown as typeof fetch }),
+    });
+
+    await runtime.apiClient.listTransactions();
+    await runtime.apiClient.getBudgetSummary();
+
+    await expect(runtime.apiClient.deleteTransaction('tx-gone')).rejects.toMatchObject({
+      status: 404,
+    });
+
+    offline = true;
+    await expect(
+      runtime.apiClient.listTransactions(undefined, { allowOfflineFallback: true })
+    ).rejects.toMatchObject({ code: 'NETWORK_UNAVAILABLE' });
+    await expect(
+      runtime.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: true })
+    ).rejects.toMatchObject({ code: 'NETWORK_UNAVAILABLE' });
+  });
+
+  it('rejects non-204 DELETE responses without invalidating cache and preserves X-Ledger-Revision on 404 goal errors', async () => {
+    let offline = false;
+
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/transactions/tx-proxy-200') && init?.method === 'DELETE') {
+        return new Response('<html>proxy ok</html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      }
+      if (url.startsWith('http://192.168.1.10:8000/api/v1/goal')) {
+        return jsonResponse(
+          { error: { code: 'NOT_FOUND', message: 'No active goal found', request_id: 'req-g1' } },
+          404,
+          { 'X-Ledger-Revision': '4' }
+        );
+      }
+      if (offline) {
+        throw new Error('Network down');
+      }
+      return jsonResponse(
+        {
+          items: [
+            {
+              id: 'tx-proxy-200',
+              amount: 15000,
+              kind: 'expense',
+              category: 'food',
+              date: '2026-12-06',
+              note: 'Bánh mì',
+              idempotency_key: 'tx-proxy-200-key',
+              created_at: '2026-12-06T03:00:00Z',
+            },
+          ],
+          total: 1,
+          total_income: 0,
+          total_expense: 15000,
+        },
+        200,
+        { 'X-Ledger-Revision': '4' }
+      );
+    });
+
+    const runtime = createCarentaRuntime({
+      apiBaseUrl: 'http://192.168.1.10:8000',
+      authMode: { kind: 'local_dev' },
+      httpTransport: createFetchTransport({ fetchImpl: fetchMock as unknown as typeof fetch }),
+    });
+
+    await runtime.apiClient.listTransactions();
+
+    await expect(runtime.apiClient.deleteTransaction('tx-proxy-200')).rejects.toMatchObject({
+      code: 'UNEXPECTED_RESPONSE',
+      status: 200,
+    });
+
+    // Non-204 unexpected response must NOT clear valid offline cache
+    offline = true;
+    const cached = await runtime.apiClient.listTransactions(undefined, { allowOfflineFallback: true });
+    expect(cached.fromCache).toBe(true);
+    expect(cached.data.items).toHaveLength(1);
+
+    await expect(runtime.apiClient.getActiveGoal()).rejects.toMatchObject({
+      status: 404,
+      ledgerRevision: 4,
+    });
+  });
 });

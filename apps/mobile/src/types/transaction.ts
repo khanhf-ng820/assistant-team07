@@ -21,6 +21,7 @@ export interface Category {
 export interface Transaction {
   id: string;
   amount: number;
+  kind?: 'expense' | 'income';
   categoryId: CategoryId;
   note: string;
   date: string; // ISO format: 'YYYY-MM-DD'

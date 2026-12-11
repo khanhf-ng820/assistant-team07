@@ -1,8 +1,9 @@
 import { Tabs, type BottomTabBarProps } from 'expo-router/js-tabs';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { CaptureChooser } from '../../src/components/CaptureChooser';
+import { PressableScale } from '../../src/components/PressableScale';
 import { useOptionalCapture } from '../../src/context/CaptureContext';
 import { colors, radius, shadows, spacing, typography } from '../../src/theme';
 
@@ -37,12 +38,13 @@ function TemplateTabBar({ state, descriptors, emitter, navigateToTab, insets }: 
     const label = descriptors[route.key]?.options?.title ?? route.name;
 
     return (
-      <Pressable
+      <PressableScale
         key={route.key}
         accessibilityRole="tab"
         accessibilityLabel={label}
         accessibilityState={{ selected: isSelected }}
         style={styles.tab}
+        activeScale={0.94}
         onPress={() => {
           const event = emitter.emit({
             type: 'tabPress',
@@ -58,7 +60,7 @@ function TemplateTabBar({ state, descriptors, emitter, navigateToTab, insets }: 
           {route.name === 'savings' ? '🐷' : '📊'}
         </Text>
         <Text style={[styles.tabText, { color }]}>{label}</Text>
-      </Pressable>
+      </PressableScale>
     );
   };
 
@@ -81,11 +83,12 @@ function TemplateTabBar({ state, descriptors, emitter, navigateToTab, insets }: 
 
         {/* Slot 2: Floating 56x56 + Button raised 12px */}
         <View style={styles.plusSlot}>
-          <Pressable
+          <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Thêm giao dịch"
             accessibilityState={{ disabled: isCaptureBusy }}
             disabled={isCaptureBusy}
+            activeScale={0.92}
             style={({ pressed }) => [
               styles.plus,
               shadows.floating,
@@ -95,7 +98,7 @@ function TemplateTabBar({ state, descriptors, emitter, navigateToTab, insets }: 
             onPress={handleOpenChooser}
           >
             <Text style={styles.plusText}>+</Text>
-          </Pressable>
+          </PressableScale>
         </View>
 
         {/* Slot 3: Tiết kiệm */}

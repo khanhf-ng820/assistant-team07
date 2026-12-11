@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { AppState } from 'react-native';
+import { useOptionalAuth } from '../auth/AuthContext';
 import {
   CapturePermissionKind,
   checkCapturePermission,
@@ -16,7 +17,9 @@ import {
   PermissionCheckResult,
   requestCapturePermission,
 } from '../capture/permissions';
+import { hasPendingVoiceBatch, resolveVoiceAccountKey } from '../voice/pendingVoiceBatchStore';
 import { useLedger } from './LedgerContext';
+import { useOptionalVoiceCapture } from './VoiceCaptureContext';
 
 export type CaptureMethod = 'ocr' | 'voice' | 'manual';
 
@@ -60,6 +63,8 @@ export function CaptureProvider({
   onVoiceGranted,
 }: CaptureProviderProps) {
   const { isManualEntryOpen, openManualEntry, closeManualEntry } = useLedger();
+  const auth = useOptionalAuth();
+  const voiceCapture = useOptionalVoiceCapture();
 
   const [captureFlow, setCaptureFlow] = useState<CaptureFlowState>('idle');
   const [activeMethod, setActiveMethod] = useState<CaptureMethod | null>(null);
@@ -197,10 +202,33 @@ export function CaptureProvider({
         return;
       }
 
+      if (
+        method === 'voice' &&
+        (onVoiceGranted || voiceCapture) &&
+        hasPendingVoiceBatch(resolveVoiceAccountKey(auth))
+      ) {
+        resetToIdle();
+        if (onVoiceGranted) {
+          onVoiceGranted();
+        } else {
+          voiceCapture?.openVoiceCapture();
+        }
+        return;
+      }
+
       const kind: CapturePermissionKind = method === 'ocr' ? 'camera' : 'microphone';
       await executePermissionRequest(method, kind);
     },
-    [captureFlow, executePermissionRequest, isManualEntryOpen, openManualEntry]
+    [
+      auth,
+      captureFlow,
+      executePermissionRequest,
+      isManualEntryOpen,
+      onVoiceGranted,
+      openManualEntry,
+      resetToIdle,
+      voiceCapture,
+    ]
   );
 
   const retryPermission = useCallback(async () => {

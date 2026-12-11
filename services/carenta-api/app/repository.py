@@ -65,6 +65,11 @@ class IdempotencyConflictError(Exception):
     pass
 
 
+class DeletedIdempotencyKeyError(Exception):
+    """Raised when an idempotency key belongs to an already-deleted transaction."""
+    pass
+
+
 class ActiveGoalExistsError(Exception):
     """Raised when creating a goal while one is already active."""
     pass
@@ -126,6 +131,7 @@ class _OwnerLedger:
     habit_confirmations: dict[str, str] = field(default_factory=dict)
     habit_handled_on: dt.date | None = None
     revision: int = 0
+    deleted_idempotency_keys: dict[str, dict] = field(default_factory=dict)
     media: dict[str, MediaRecord] = field(default_factory=dict)
 
 
@@ -226,11 +232,16 @@ class InMemoryRepository:
 
     @staticmethod
     def _existing_for_key(ledger: _OwnerLedger, data: TransactionCreate) -> Optional[dict]:
-        """Return the transaction already stored for this idempotency key, if any."""
+        """Return the active transaction stored for this idempotency key, or raise if deleted/conflicting."""
         existing_id = ledger.idempotency_map.get(data.idempotency_key)
-        if existing_id is None:
+        is_deleted = False
+        if existing_id is not None:
+            record = ledger.transactions.get(existing_id)
+        else:
+            record = ledger.deleted_idempotency_keys.get(data.idempotency_key)
+            is_deleted = record is not None
+        if record is None:
             return None
-        record = ledger.transactions[existing_id]
         # Plan §9: A retry with mismatched payload must return a conflict
         if (
             record["amount"] != data.amount
@@ -241,6 +252,10 @@ class InMemoryRepository:
         ):
             raise IdempotencyConflictError(
                 "Idempotency key conflict: payload does not match the original transaction"
+            )
+        if is_deleted:
+            raise DeletedIdempotencyKeyError(
+                "Transaction for this idempotency key was already deleted"
             )
         return record
 
@@ -380,11 +395,25 @@ class InMemoryRepository:
         end_date: Optional[dt.date] = None,
         kind: Optional[str] = None,
     ) -> list[TransactionResponse]:
+        items, _ = self.list_transactions_with_revision(
+            user_id, start_date=start_date, end_date=end_date, kind=kind
+        )
+        return items
+
+    def list_transactions_with_revision(
+        self,
+        user_id: str,
+        start_date: Optional[dt.date] = None,
+        end_date: Optional[dt.date] = None,
+        kind: Optional[str] = None,
+    ) -> tuple[list[TransactionResponse], int]:
+        """Return filtered transactions and the ledger revision from one locked snapshot."""
         owner_id = _require_owner_id(user_id)
         with self._lock:
             ledger = self._ledgers.get(owner_id)
             if ledger is None:
-                return []
+                return [], 0
+            revision = ledger.revision
             items = [dict(item) for item in ledger.transactions.values()]
 
         if start_date:
@@ -396,7 +425,7 @@ class InMemoryRepository:
 
         # Sort descending by date, then created_at
         items.sort(key=lambda x: (x["date"], x["created_at"]), reverse=True)
-        return [TransactionResponse(**item) for item in items]
+        return [TransactionResponse(**item) for item in items], revision
 
     def get_transaction(self, user_id: str, tx_id: str) -> Optional[TransactionResponse]:
         owner_id = _require_owner_id(user_id)
@@ -409,6 +438,27 @@ class InMemoryRepository:
         if snapshot:
             return TransactionResponse(**snapshot)
         return None
+
+    def delete_transaction(self, user_id: str, tx_id: str) -> bool:
+        owner_id = _require_owner_id(user_id)
+        with self._lock:
+            ledger = self._ledgers.get(owner_id)
+            if ledger is None or tx_id not in ledger.transactions:
+                return False
+            record = ledger.transactions.pop(tx_id)
+            idem_key = record.get("idempotency_key")
+            if isinstance(idem_key, str) and ledger.idempotency_map.get(idem_key) == tx_id:
+                ledger.idempotency_map.pop(idem_key, None)
+                ledger.deleted_idempotency_keys[idem_key] = dict(record)
+            stale_habit_ids = [
+                hid
+                for hid, mapped_tx_id in ledger.habit_confirmations.items()
+                if mapped_tx_id == tx_id
+            ]
+            for hid in stale_habit_ids:
+                ledger.habit_confirmations.pop(hid, None)
+            ledger.revision += 1
+        return True
 
     # --- Recurring expenses ---
 
@@ -444,22 +494,27 @@ class InMemoryRepository:
                 return None
             existing_id = ledger.habit_confirmations.get(suggestion_id)
             if existing_id is not None:
-                return TransactionResponse(**ledger.transactions[existing_id])
+                if existing_id in ledger.transactions:
+                    return TransactionResponse(**ledger.transactions[existing_id])
+                ledger.habit_confirmations.pop(suggestion_id, None)
 
             current_date = today or get_current_date()
             match = self._habit_locked(ledger, owner_id, current_date)
             if not match or match[0].id != suggestion_id:
                 return None
             suggestion, _ = match
-            snapshot, _ = self._create_transaction_locked(ledger, TransactionCreate(
-                amount=suggestion.amount,
-                kind="expense",
-                category=suggestion.category,
-                date=suggestion.date,
-                note=suggestion.note,
-                idempotency_key=f"habit-{suggestion.id}",
-                confirm_large_amount=True,
-            ), current_date)
+            try:
+                snapshot, _ = self._create_transaction_locked(ledger, TransactionCreate(
+                    amount=suggestion.amount,
+                    kind="expense",
+                    category=suggestion.category,
+                    date=suggestion.date,
+                    note=suggestion.note,
+                    idempotency_key=f"habit-{suggestion.id}",
+                    confirm_large_amount=True,
+                ), current_date)
+            except DeletedIdempotencyKeyError:
+                return None
             ledger.habit_confirmations[suggestion_id] = snapshot["id"]
             ledger.habit_handled_on = current_date
             return TransactionResponse(**snapshot)
@@ -565,14 +620,23 @@ class InMemoryRepository:
         return self._format_goal(snapshot, current_date)
 
     def get_active_goal(self, user_id: str, today: Optional[dt.date] = None) -> Optional[GoalResponse]:
+        goal, _ = self.get_active_goal_with_revision(user_id, today=today)
+        return goal
+
+    def get_active_goal_with_revision(
+        self, user_id: str, today: Optional[dt.date] = None
+    ) -> tuple[Optional[GoalResponse], int]:
         owner_id = _require_owner_id(user_id)
         current_date = today or get_current_date()
         with self._lock:
-            _, record = self._active_goal_record(owner_id)
+            ledger, record = self._active_goal_record(owner_id)
+            if ledger is None:
+                return None, 0
+            revision = ledger.revision
             if record is None:
-                return None
+                return None, revision
             snapshot = dict(record)
-        return self._format_goal(snapshot, current_date)
+        return self._format_goal(snapshot, current_date), revision
 
     def list_goals(self, user_id: str, today: Optional[dt.date] = None) -> list[GoalResponse]:
         owner_id = _require_owner_id(user_id)

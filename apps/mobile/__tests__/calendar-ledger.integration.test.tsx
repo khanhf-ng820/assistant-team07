@@ -5,6 +5,15 @@ import TabsLayout from '../app/(tabs)/_layout';
 import SavingsScreen from '../app/(tabs)/savings';
 import RootLayout from '../app/_layout';
 import CalendarDetailScreen from '../app/calendar-detail';
+import * as goalModule from '../src/savings/goal';
+
+beforeEach(() => {
+  jest.spyOn(goalModule, 'todayInVietnam').mockReturnValue('2024-07-10');
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
 
 const routes = {
   _layout: RootLayout,

@@ -159,7 +159,9 @@ export interface CoachingNudgeItem {
   id: string;
   title: string;
   message: string;
+  advice: string;
   severity: 'info' | 'warning' | 'positive';
+  badge_label?: string | null;
   category?: string | null;
   suggested_daily_cut: number;
 }
@@ -298,6 +300,18 @@ export interface VoiceCaptureRequest {
   duration_ms?: number | null;
 }
 
+export interface VoiceCaptureDraftItem {
+  amount: number | null;
+  currency: 'VND' | null;
+  category: VoiceCaptureCategory | null;
+  merchant: string | null;
+  description: string | null;
+  occurred_on: string | null;
+  timestamp: string | null;
+  uncertain_fields: string[];
+  has_low_confidence: boolean;
+}
+
 export interface VoiceCaptureDraft {
   amount: number | null;
   currency: 'VND' | null;
@@ -309,6 +323,7 @@ export interface VoiceCaptureDraft {
   timestamp: string | null;
   uncertain_fields: string[];
   has_low_confidence: boolean;
+  items?: VoiceCaptureDraftItem[];
 }
 
 export type VoiceDraftLike = VoiceCaptureDraft;
@@ -809,14 +824,93 @@ const VALID_VOICE_CATEGORIES = new Set<string>(Object.keys(CATEGORIES));
 
 const MAX_VND_AMOUNT = 1_000_000_000_000;
 
-export function parseVoiceCaptureDraft(body: unknown): VoiceCaptureDraft {
-  const obj = asRecord(body, 'VoiceCaptureDraft');
+export function parseSpendingReport(body: unknown): SpendingReportResponse {
+  const obj = asRecord(body, 'SpendingReportResponse');
+  const period = asString(obj, 'period', 'SpendingReportResponse');
+  if (period !== 'week' && period !== 'month' && period !== 'year') {
+    unexpected('Expected valid SpendingReportResponse.period');
+  }
+  if (!Array.isArray(obj.bars)) {
+    unexpected('Expected array SpendingReportResponse.bars');
+  }
+  if (!Array.isArray(obj.categories)) {
+    unexpected('Expected array SpendingReportResponse.categories');
+  }
+  if (!Array.isArray(obj.coaching_nudges)) {
+    unexpected('Expected array SpendingReportResponse.coaching_nudges');
+  }
 
+  let changePercent: number | null = null;
+  if (obj.change_percent !== undefined && obj.change_percent !== null) {
+    changePercent = asFiniteNumber(obj, 'change_percent', 'SpendingReportResponse');
+  }
+
+  const bars: ReportBarItem[] = obj.bars.map((raw) => {
+    const b = asRecord(raw, 'ReportBarItem');
+    return {
+      label: asString(b, 'label', 'ReportBarItem'),
+      start_date: asString(b, 'start_date', 'ReportBarItem'),
+      end_date: asString(b, 'end_date', 'ReportBarItem'),
+      total_expense: asSafeInteger(b, 'total_expense', 'ReportBarItem'),
+      total_income: asSafeInteger(b, 'total_income', 'ReportBarItem'),
+    };
+  });
+
+  const categories: CategoryBreakdownItem[] = obj.categories.map((raw) => {
+    const c = asRecord(raw, 'CategoryBreakdownItem');
+    return {
+      category: asString(c, 'category', 'CategoryBreakdownItem'),
+      amount: asSafeInteger(c, 'amount', 'CategoryBreakdownItem'),
+      percentage: asFiniteNumber(c, 'percentage', 'CategoryBreakdownItem'),
+    };
+  });
+
+  const nudges: CoachingNudgeItem[] = obj.coaching_nudges.map((raw) => {
+    const n = asRecord(raw, 'CoachingNudgeItem');
+    const severity = asString(n, 'severity', 'CoachingNudgeItem');
+    if (severity !== 'info' && severity !== 'warning' && severity !== 'positive') {
+      unexpected('Expected valid CoachingNudgeItem.severity');
+    }
+    return {
+      id: asString(n, 'id', 'CoachingNudgeItem'),
+      title: asString(n, 'title', 'CoachingNudgeItem'),
+      message: asString(n, 'message', 'CoachingNudgeItem'),
+      advice: typeof n.advice === 'string' ? n.advice : '',
+      severity,
+      badge_label: asNullableString(n, 'badge_label', 'CoachingNudgeItem') ?? null,
+      category: asNullableString(n, 'category', 'CoachingNudgeItem') ?? null,
+      suggested_daily_cut: asSafeInteger(n, 'suggested_daily_cut', 'CoachingNudgeItem'),
+    };
+  });
+
+  return {
+    period,
+    start_date: asString(obj, 'start_date', 'SpendingReportResponse'),
+    end_date: asString(obj, 'end_date', 'SpendingReportResponse'),
+    total_expense: asSafeInteger(obj, 'total_expense', 'SpendingReportResponse'),
+    total_income: asSafeInteger(obj, 'total_income', 'SpendingReportResponse'),
+    previous_total_expense: asSafeInteger(
+      obj,
+      'previous_total_expense',
+      'SpendingReportResponse'
+    ),
+    change_percent: changePercent,
+    bars,
+    categories,
+    coaching_nudges: nudges,
+    engine: asString(obj, 'engine', 'SpendingReportResponse'),
+  };
+}
+
+function parseVoiceDraftItemFields(
+  obj: Record<string, unknown>,
+  label: string
+): VoiceCaptureDraftItem {
   let amount: number | null = null;
   if (obj.amount !== null && obj.amount !== undefined) {
-    const val = asSafeInteger(obj, 'amount', 'VoiceCaptureDraft');
+    const val = asSafeInteger(obj, 'amount', label);
     if (val < 1 || val > MAX_VND_AMOUNT) {
-      unexpected('Expected positive VND integer for VoiceCaptureDraft.amount');
+      unexpected(`Expected positive VND integer for ${label}.amount`);
     }
     amount = val;
   }
@@ -824,26 +918,26 @@ export function parseVoiceCaptureDraft(body: unknown): VoiceCaptureDraft {
   let currency: 'VND' | null = null;
   if (obj.currency !== null && obj.currency !== undefined) {
     if (obj.currency !== 'VND') {
-      unexpected('Expected VND or null for VoiceCaptureDraft.currency');
+      unexpected(`Expected VND or null for ${label}.currency`);
     }
     currency = 'VND';
   }
 
   let category: VoiceCaptureCategory | null = null;
   if (obj.category !== null && obj.category !== undefined) {
-    const rawCat = asString(obj, 'category', 'VoiceCaptureDraft');
+    const rawCat = asString(obj, 'category', label);
     if (!VALID_VOICE_CATEGORIES.has(rawCat)) {
-      unexpected('Expected valid VoiceCaptureDraft.category');
+      unexpected(`Expected valid ${label}.category`);
     }
     category = rawCat as VoiceCaptureCategory;
   }
 
   if (!Array.isArray(obj.uncertain_fields)) {
-    unexpected('Expected array VoiceCaptureDraft.uncertain_fields');
+    unexpected(`Expected array ${label}.uncertain_fields`);
   }
   const uncertainFields = obj.uncertain_fields.map((item) => {
     if (typeof item !== 'string') {
-      unexpected('Expected string elements in VoiceCaptureDraft.uncertain_fields');
+      unexpected(`Expected string elements in ${label}.uncertain_fields`);
     }
     return item;
   });
@@ -852,13 +946,36 @@ export function parseVoiceCaptureDraft(body: unknown): VoiceCaptureDraft {
     amount,
     currency,
     category,
-    merchant: asNullableString(obj, 'merchant', 'VoiceCaptureDraft') ?? null,
-    description: asNullableString(obj, 'description', 'VoiceCaptureDraft') ?? null,
-    recognized_text: asNullableString(obj, 'recognized_text', 'VoiceCaptureDraft') ?? null,
-    occurred_on: asNullableString(obj, 'occurred_on', 'VoiceCaptureDraft') ?? null,
-    timestamp: asNullableString(obj, 'timestamp', 'VoiceCaptureDraft') ?? null,
+    merchant: asNullableString(obj, 'merchant', label) ?? null,
+    description: asNullableString(obj, 'description', label) ?? null,
+    occurred_on: asNullableString(obj, 'occurred_on', label) ?? null,
+    timestamp: asNullableString(obj, 'timestamp', label) ?? null,
     uncertain_fields: uncertainFields,
-    has_low_confidence: asBoolean(obj, 'has_low_confidence', 'VoiceCaptureDraft'),
+    has_low_confidence: asBoolean(obj, 'has_low_confidence', label),
+  };
+}
+
+export function parseVoiceCaptureDraft(body: unknown): VoiceCaptureDraft {
+  const obj = asRecord(body, 'VoiceCaptureDraft');
+  const base = parseVoiceDraftItemFields(obj, 'VoiceCaptureDraft');
+
+  let items: VoiceCaptureDraftItem[] | undefined;
+  if (obj.items !== undefined) {
+    if (!Array.isArray(obj.items)) {
+      unexpected('Expected array VoiceCaptureDraft.items');
+    }
+    items = obj.items.map((rawItem, idx) =>
+      parseVoiceDraftItemFields(
+        asRecord(rawItem, `VoiceCaptureDraft.items[${idx}]`),
+        `VoiceCaptureDraft.items[${idx}]`
+      )
+    );
+  }
+
+  return {
+    ...base,
+    recognized_text: asNullableString(obj, 'recognized_text', 'VoiceCaptureDraft') ?? null,
+    ...(items !== undefined ? { items } : {}),
   };
 }
 

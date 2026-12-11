@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Pressable,
   StyleProp,
   StyleSheet,
@@ -9,6 +10,7 @@ import {
   ViewStyle,
 } from 'react-native';
 import { colors, radius, spacing, typography } from '../theme';
+import { usePressScaleAnimation } from './PressableScale';
 
 export interface ButtonProps {
   title: string;
@@ -41,6 +43,70 @@ export function Button({
   testID,
 }: ButtonProps) {
   const isInteractive = !disabled && !loading;
+  const { onPressIn, onPressOut, animatedStyle } = usePressScaleAnimation({
+    activeScale: 0.96,
+    activeOpacity: 0.85,
+    disabled: !isInteractive,
+  });
+
+  const flatStyle = style ? StyleSheet.flatten(style) : undefined;
+  let wrapperLayoutStyle: ViewStyle | undefined;
+  let innerStyle: ViewStyle | undefined;
+  if (flatStyle) {
+    const {
+      flex,
+      flexGrow,
+      flexShrink,
+      flexBasis,
+      height,
+      width,
+      minWidth,
+      maxWidth,
+      alignSelf,
+      margin,
+      marginTop,
+      marginBottom,
+      marginLeft,
+      marginRight,
+      marginHorizontal,
+      marginVertical,
+      ...restStyle
+    } = flatStyle;
+    wrapperLayoutStyle = {
+      ...(flex !== undefined ? { flex } : {}),
+      ...(flexGrow !== undefined ? { flexGrow } : {}),
+      ...(flexShrink !== undefined ? { flexShrink } : {}),
+      ...(flexBasis !== undefined ? { flexBasis } : {}),
+      ...(height !== undefined ? { height } : {}),
+      ...(width !== undefined ? { width } : {}),
+      ...(minWidth !== undefined ? { minWidth } : {}),
+      ...(maxWidth !== undefined ? { maxWidth } : {}),
+      ...(alignSelf !== undefined ? { alignSelf } : {}),
+      ...(margin !== undefined ? { margin } : {}),
+      ...(marginTop !== undefined ? { marginTop } : {}),
+      ...(marginBottom !== undefined ? { marginBottom } : {}),
+      ...(marginLeft !== undefined ? { marginLeft } : {}),
+      ...(marginRight !== undefined ? { marginRight } : {}),
+      ...(marginHorizontal !== undefined ? { marginHorizontal } : {}),
+      ...(marginVertical !== undefined ? { marginVertical } : {}),
+    };
+    innerStyle = restStyle;
+  }
+  const shouldFillWrapper = Boolean(
+    wrapperLayoutStyle &&
+      (wrapperLayoutStyle.width !== undefined ||
+        wrapperLayoutStyle.flex !== undefined ||
+        wrapperLayoutStyle.flexGrow !== undefined ||
+        wrapperLayoutStyle.flexBasis !== undefined ||
+        wrapperLayoutStyle.alignSelf === 'stretch')
+  );
+  const shouldFillHeight = Boolean(
+    wrapperLayoutStyle &&
+      (wrapperLayoutStyle.height !== undefined ||
+        wrapperLayoutStyle.flex !== undefined ||
+        wrapperLayoutStyle.flexGrow !== undefined ||
+        wrapperLayoutStyle.flexBasis !== undefined)
+  );
 
   // Sizing maps (maintaining >= 48x48dp touch target)
   const sizeStyles: Record<ButtonSize, ViewStyle> = {
@@ -70,44 +136,50 @@ export function Button({
   };
 
   return (
-    <Pressable
-      testID={testID}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? title}
-      accessibilityState={{ disabled: !isInteractive, busy: loading }}
-      disabled={!isInteractive}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.base,
-        sizeStyles[size],
-        variantStyles[variant],
-        disabled && styles.disabled,
-        pressed && isInteractive && styles.pressed,
-        style,
-      ]}
-    >
-      {loading ? (
-        <ActivityIndicator
-          size="small"
-          color={textColors[variant] ?? colors.surface}
-          testID={`${testID ?? 'button'}-loading`}
-        />
-      ) : (
-        <>
-          {icon}
-          <Text
-            style={[
-              typography.bodyBold,
-              { color: textColors[variant] },
-              disabled && styles.disabledText,
-              textStyle,
-            ]}
-          >
-            {title}
-          </Text>
-        </>
-      )}
-    </Pressable>
+    <Animated.View style={[wrapperLayoutStyle, animatedStyle]}>
+      <Pressable
+        testID={testID}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel ?? title}
+        accessibilityState={{ disabled: !isInteractive, busy: loading }}
+        disabled={!isInteractive}
+        onPress={onPress}
+        onPressIn={onPressIn}
+        onPressOut={onPressOut}
+        style={({ pressed }) => [
+          styles.base,
+          sizeStyles[size],
+          variantStyles[variant],
+          shouldFillWrapper && styles.fillWrapper,
+          shouldFillHeight && styles.fillHeight,
+          disabled && styles.disabled,
+          pressed && isInteractive && styles.pressed,
+          innerStyle,
+        ]}
+      >
+        {loading ? (
+          <ActivityIndicator
+            size="small"
+            color={textColors[variant] ?? colors.surface}
+            testID={`${testID ?? 'button'}-loading`}
+          />
+        ) : (
+          <>
+            {icon}
+            <Text
+              style={[
+                typography.bodyBold,
+                { color: textColors[variant] },
+                disabled && styles.disabledText,
+                textStyle,
+              ]}
+            >
+              {title}
+            </Text>
+          </>
+        )}
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -118,6 +190,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: radius.md,
     gap: spacing.sm,
+  },
+  fillWrapper: {
+    width: '100%',
+  },
+  fillHeight: {
+    flexGrow: 1,
   },
   pressed: {
     opacity: 0.85,
