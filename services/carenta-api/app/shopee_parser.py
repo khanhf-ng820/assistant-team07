@@ -7,7 +7,7 @@ import datetime as dt
 import html
 import json
 import re
-from email.utils import parseaddr
+from email.utils import getaddresses, parseaddr
 from html.parser import HTMLParser
 from typing import Any, Literal, Protocol
 
@@ -61,7 +61,9 @@ _BLOCK_BREAK_TAGS = frozenset(
 )
 _FWD_SUBJECT_RE = re.compile(r"^\s*(?:fwd?|chuyển tiếp)\s*:", re.IGNORECASE)
 _SHOPEE_ORDER_MARKER_RE = re.compile(
-    r"(?:mã\s*đơn\s*hàng|đơn\s*hàng|xác\s*nhận\s*đơn|tổng\s*thanh\s*toán|order\s*(?:id|sn|confirmation))",
+    r"(?:mã\s*đơn\s*hàng|xác\s*nhận\s*đơn(?:\s*hàng)?|chi\s*tiết\s*đơn\s*hàng"
+    r"|thông\s*tin\s*đơn\s*hàng|tổng\s*(?:thanh\s*toán|tiền\s*thanh\s*toán)"
+    r"|order\s*(?:id|sn|confirmation)|#[A-Z0-9]{8,24}\b)",
     re.IGNORECASE,
 )
 
@@ -86,15 +88,15 @@ _ADDRESS_LABEL_RE = re.compile(
 )
 _ADDRESS_BOUNDARY_RE = re.compile(
     r"(?i)^\s*(?:"
-    r"mã\s*đơn\s*hàng|order\s*(?:id|sn|confirmation)"
+    r"(?:mã\s*đơn\s*hàng|order\s*(?:id|sn|confirmation)"
     r"|tổng\s*(?:thanh\s*toán|tiền\s*thanh\s*toán|cộng)|total\s*paid"
     r"|phí\s*vận\s*chuyển|phí\s*ship|shipping\s*fee"
     r"|giảm\s*giá|voucher|ưu\s*đãi|discount"
     r"|phương\s*thức\s*thanh\s*toán|payment\s*method"
     r"|tên\s*người\s*nhận|người\s*nhận|khách\s*hàng|recipient"
-    r"|số\s*điện\s*thoại|điện\s*thoại|sđt|phone|tel"
-    r"|xin\s+chào|chào|kính\s+gửi|gửi|hi|hello"
-    r"|[-*•]\s+.+|shopee"
+    r"|số\s*điện\s*thoại|điện\s*thoại|sđt|phone|tel|shopee)(?=\s*[:：]|\b)"
+    r"|(?:xin\s+chào|chào|kính\s+gửi|gửi|hi|hello)(?=\s|[,!:：]|$)"
+    r"|[-*•]\s+.+"
     r")"
 )
 _PERSONAL_EMAIL_RE = re.compile(
@@ -310,23 +312,33 @@ def _extract_names_and_redact(segment: str, captured_names: list[str]) -> str:
 
     def _redact_forwarded_header(match: re.Match[str]) -> str:
         prefix, raw_value = match.group(1), match.group(2)
-        if _is_shopee_domain(normalize_email_address(raw_value)):
-            # Preserve Shopee sender identity unless a non-Shopee personal name is present.
-            display = raw_value.split("<", 1)[0].strip().strip('"').strip("'")
-            if not display or "shopee" in display.lower():
-                return match.group(0)
-        if "<" in raw_value:
-            display, rest = raw_value.split("<", 1)
+        formatted: list[str] = []
+        for display, addr in getaddresses([raw_value]):
             cleaned_display = display.strip().strip('"').strip("'")
-            if len(cleaned_display) >= 2 and "[REDACTED" not in cleaned_display:
-                captured_names.append(cleaned_display)
-                return f"{prefix}[REDACTED_NAME] <{rest}"
-            return match.group(0)
-        # Bare display name without <email> (or bare email handled by _PERSONAL_EMAIL_RE).
-        stripped = raw_value.strip().strip('"').strip("'")
-        if "@" not in stripped and len(stripped) >= 2 and "[REDACTED" not in stripped:
-            captured_names.append(stripped)
-            return f"{prefix}[REDACTED_NAME]"
+            cleaned_addr = addr.strip()
+            if "@" in cleaned_addr:
+                if _is_shopee_domain(cleaned_addr) and (
+                    not cleaned_display or "shopee" in cleaned_display.lower()
+                ):
+                    formatted.append(
+                        f"{cleaned_display} <{cleaned_addr}>"
+                        if cleaned_display
+                        else f"<{cleaned_addr}>"
+                    )
+                elif len(cleaned_display) >= 2 and "[REDACTED" not in cleaned_display:
+                    captured_names.append(cleaned_display)
+                    formatted.append(f"[REDACTED_NAME] <{cleaned_addr}>")
+                else:
+                    formatted.append(f"<{cleaned_addr}>")
+            else:
+                bare = (cleaned_display or cleaned_addr).strip().strip('"').strip("'")
+                if len(bare) >= 2 and "[REDACTED" not in bare:
+                    captured_names.append(bare)
+                    formatted.append("[REDACTED_NAME]")
+                elif bare:
+                    formatted.append(bare)
+        if formatted:
+            return f"{prefix}{', '.join(formatted)}"
         return match.group(0)
 
     redacted = _RECIPIENT_LABEL_RE.sub(_redact_recipient, segment)

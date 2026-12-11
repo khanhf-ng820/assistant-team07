@@ -533,16 +533,20 @@ class InMemoryPendingCaptureStore:
         with self._lock:
             return (owner_id, message_id) in self._seen_message_ids
 
-    def try_reserve_message_id(self, owner_id: str, message_id: str | None) -> bool:
-        """Atomically reserve (owner_id, message_id) before async parsing; returns False if seen or in-flight."""
+    def try_reserve_message_id(
+        self, owner_id: str, message_id: str | None
+    ) -> Literal["reserved", "committed", "inflight"]:
+        """Atomically reserve (owner_id, message_id) before async parsing."""
         if not owner_id or not message_id:
-            return True
+            return "reserved"
         key = (owner_id, message_id)
         with self._lock:
-            if key in self._seen_message_ids or key in self._inflight_message_ids:
-                return False
+            if key in self._seen_message_ids:
+                return "committed"
+            if key in self._inflight_message_ids:
+                return "inflight"
             self._inflight_message_ids.add(key)
-            return True
+            return "reserved"
 
     def release_message_id(self, owner_id: str, message_id: str | None) -> None:
         if not owner_id or not message_id:
@@ -1153,10 +1157,17 @@ class EmailIngestService:
             )
             return EmailWebhookResponse(status="ignored", reason="unknown_alias")
 
-        if not self._pending_store.try_reserve_message_id(owner_id, message_id):
+        reservation = self._pending_store.try_reserve_message_id(owner_id, message_id)
+        if reservation == "committed":
             return EmailWebhookResponse(
                 status="deduplicated",
                 reason="duplicate_message_id",
+            )
+        if reservation == "inflight":
+            raise ApiHttpError(
+                503,
+                "MESSAGE_IN_FLIGHT",
+                "Inbound email is currently being processed; retry shortly.",
             )
 
         try:
