@@ -365,7 +365,7 @@ Use the paid standard Gemini service for any consented personal samples, after c
 
 Keep provider keys only in backend environment variables. Redact request bodies, transcripts, media, and tokens from logs. Grant camera/microphone/notification permissions only when the corresponding feature is used. Keep read caches scoped to the signed-in user and clear them on logout. For December, avoid durable offline financial writes; show a clear connection error and preserve the current in-memory editor until retry or cancellation.
 
-**15. Integrate into this repository without misrepresenting the starter.** The checkout currently implements a synchronous campus-office lookup under `src/assistant-core/`; it is not a mobile budget backend. The documented import name is `assistant`, which is absent. The existing baseline is therefore blocked; this planning work does not claim it passes.
+**15. Integrate into this repository while preserving the starter.** The synchronous campus-office lookup lives under `src/assistant/`. It uses the root project and its smoke tests, while CARENTA uses the separate FastAPI service under `services/carenta-api/`.
 
 Resolve the package mismatch as its own issue and reviewed change before relying on the original regression suite. Build CARENTA alongside it, with proposed locations such as:
 

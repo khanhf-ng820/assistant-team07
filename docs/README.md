@@ -12,6 +12,10 @@ This directory contains supporting documentation for the CSC10014 Smart Virtual 
 | [`ai-interface.md`](ai-interface.md) | Proposed future LLM interface: inputs, outputs, errors, and local fallback; no LLM calls in the current lab. |
 | [`ui-sources.md`](ui-sources.md) | UI design specification and mockups for source citations under assistant answers. |
 
+## Lab Materials
+
+- For **Lab 01 — Developer Environment & Reproducible Setup**, see [pair verification](lab1/pair_verification.md), [reading reflection](lab1/reading_reflection.md), and the [setup failure log](lab1/setup_failure_log.md).
+- For **Lab 03**, see the [AI extension review](lab3/ai_extension_review.md) and [maintainability comparison](lab3/before_after_maintainability.md).
 
 ## Planned Documentation
 

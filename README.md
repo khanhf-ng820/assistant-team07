@@ -181,7 +181,8 @@ uv run --project services/carenta-api python scripts/measure_capture_latency.py 
 - [`.github/workflows/carenta-ci.yml`](.github/workflows/carenta-ci.yml) — Canonical CI workflow for API and mobile checks.
 - `docs/` — CARENTA implementation plan ([`docs/carenta-implementation-plan.md`](docs/carenta-implementation-plan.md)), ADRs ([`docs/adr/`](docs/adr/)), and supporting documentation.
 - Root governance & docs: [`CONTRIBUTING.md`](CONTRIBUTING.md), [`DEFINITION_OF_DONE.md`](DEFINITION_OF_DONE.md), [`REVIEW_CHECKLIST.md`](REVIEW_CHECKLIST.md), [`GLOSSARY.md`](GLOSSARY.md).
-- Legacy, unrelated material: `src/assistant-core/`, `tests/`, `eval/`, `data/offices.csv`, `ui/`, and `lab02/`–`lab04/`.
+- [Lab materials](docs/README.md#lab-materials) — retained CSC10014 documents from Lab 01 and Lab 03.
+- Legacy assistant and coursework: `src/assistant/`, `tests/`, `eval/`, `data/offices.csv`, and `ui/`.
 
 ## Troubleshooting
 
