@@ -1760,6 +1760,70 @@ def test_multiline_address_with_bulleted_continuation_is_redacted_while_preservi
     assert "150.000đ" in redacted
 
 
+def test_multiline_address_with_postal_code_continuation_is_redacted_while_preserving_items():
+    from app.shopee_parser import EmailParserInput, ParsedShopeeEmail
+
+    seen_inputs: list[EmailParserInput] = []
+
+    class SpyParser:
+        async def parse(self, parser_input: EmailParserInput) -> ParsedShopeeEmail:
+            seen_inputs.append(parser_input)
+            return ParsedShopeeEmail(
+                external_order_id="261210ADDR4",
+                total_paid=195_000,
+                items=[],
+            )
+
+    app = create_app(
+        auth_config=AuthConfig(
+            supabase_url="https://proj.supabase.co",
+            jwt_secret=TEST_SECRET,
+            local_dev_auth=False,
+        ),
+        repository=InMemoryRepository(),
+        email_webhook_secret=TEST_WEBHOOK_SECRET,
+        email_parser=SpyParser(),
+    )
+    headers = {"Authorization": f"Bearer {_make_token('student-addr-postal')}"}
+    alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()["alias_email"]
+
+    resp = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json={
+            "to": alias,
+            "from": "Shopee <order@shopee.vn>",
+            "subject": "Xác nhận đơn hàng #261210ADDR4",
+            "message_id": "<addr-postal@shopee.vn>",
+            "html_body": (
+                "<html><body>"
+                "<p>Địa chỉ giao hàng: 123 Nguyễn Huệ<br>- Phường Bến Nghé - 70000<br>- Đường số 5 - 10.000<br>Quận 1, TP.HCM<br>- Túi zip x2 - 50.000<br>- Áo thun cotton x2 - 150.000đ<br>- Cà phê sữa đá - 45.000đ</p>"
+                "<p>Mã đơn hàng: 261210ADDR4</p>"
+                "<p>Tổng thanh toán: 195.000đ</p>"
+                "</body></html>"
+            ),
+        },
+        headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+    )
+    assert resp.status_code == 200
+    assert len(seen_inputs) == 1
+    redacted = seen_inputs[0].redacted_text
+    assert "123 Nguyễn Huệ" not in redacted
+    assert "Phường Bến Nghé" not in redacted
+    assert "70000" not in redacted
+    assert "Đường số 5" not in redacted
+    assert "10.000" not in redacted
+    assert "Quận 1" not in redacted
+    assert "TP.HCM" not in redacted
+    assert "Túi zip" in redacted
+    assert "50.000" in redacted
+    assert "Áo thun cotton" in redacted
+    assert "150.000đ" in redacted
+    assert "Cà phê sữa đá" in redacted
+    assert "45.000đ" in redacted
+
+
 def test_forwarded_multi_recipient_header_redacts_all_personal_display_names():
     from app.shopee_parser import EmailParserInput, ParsedShopeeEmail
 

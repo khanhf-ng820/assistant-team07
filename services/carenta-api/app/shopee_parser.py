@@ -116,7 +116,9 @@ _ORDER_ID_RE = re.compile(
     re.IGNORECASE,
 )
 _SUBJECT_ORDER_ID_RE = re.compile(r"#([A-Z0-9]{8,24})\b", re.IGNORECASE)
-_VND_AMOUNT_RE = r"([0-9]{1,3}(?:[.,][0-9]{3})+|[0-9]{4,})\s*(?:đ|₫|vnd)?"
+_VND_GROUPED_NUMBER_PATTERN = r"[0-9]{1,3}(?:[.,][0-9]{3})+"
+_VND_CURRENCY_PATTERN = r"(?:đ|₫|vnd)"
+_VND_AMOUNT_RE = rf"({_VND_GROUPED_NUMBER_PATTERN}|[0-9]{{4,}})\s*{_VND_CURRENCY_PATTERN}?"
 _TOTAL_PAID_RE = re.compile(
     rf"(?:tổng\s*(?:thanh\s*toán|tiền\s*thanh\s*toán|cộng)|total\s*paid)\s*[:：]?\s*{_VND_AMOUNT_RE}",
     re.IGNORECASE,
@@ -408,6 +410,31 @@ def _extract_names_and_redact(segment: str, captured_names: list[str]) -> str:
     return _redact_forwarded_headers(redacted)
 
 
+_EXPLICIT_CURRENCY_SUFFIX_RE = re.compile(rf"{_VND_CURRENCY_PATTERN}\s*$", re.IGNORECASE)
+_THOUSAND_SEPARATED_AMOUNT_RE = re.compile(rf"^{_VND_GROUPED_NUMBER_PATTERN}$")
+_ADDRESS_CONTINUATION_HINT_RE = re.compile(
+    r"(?i)(?:^|[\s,./-])(?:phường|quận|huyện|xã|thị\s*trấn|tỉnh|thành\s*phố"
+    r"|đường|hẻm|ngõ|ngách|tầng|lầu|phòng|số\s*nhà|lô"
+    r"|tòa(?:\s*nhà)?|chung\s*cư|khu\s*phố|ktx|ward|district|province|city|street"
+    r"|postal\s*code|zip\s*code|tp\.?)(?=$|[\s,./:-])"
+)
+
+
+def _is_unambiguous_item_boundary(line: str) -> bool:
+    match = _ITEM_LINE_RE.match(line)
+    if not match:
+        return False
+    if _EXPLICIT_CURRENCY_SUFFIX_RE.search(line):
+        return True
+    has_quantity = match.group(2) is not None
+    has_grouped_price = bool(_THOUSAND_SEPARATED_AMOUNT_RE.match(match.group(3)))
+    if has_quantity and has_grouped_price:
+        return True
+    if _ADDRESS_CONTINUATION_HINT_RE.search(match.group(1)):
+        return False
+    return has_quantity or has_grouped_price
+
+
 def _redact_multiline_addresses(segment: str) -> str:
     lines = segment.splitlines()
     out: list[str] = []
@@ -418,7 +445,7 @@ def _redact_multiline_addresses(segment: str) -> str:
             in_address_block = True
             continue
         if in_address_block:
-            if not line.strip() or _ADDRESS_BOUNDARY_RE.match(line) or _ITEM_LINE_RE.match(line):
+            if not line.strip() or _ADDRESS_BOUNDARY_RE.match(line) or _is_unambiguous_item_boundary(line):
                 in_address_block = False
                 out.append(line)
             else:
