@@ -597,5 +597,59 @@ def test_attach_invalidates_assistant_snapshot_insight_cache():
     assert refreshed.total_amount == 160000
 
 
+def test_itemized_stats_excludes_items_when_linked_expense_deleted():
+    app = _build_app()
+    headers = {"Authorization": f"Bearer {_make_token('student-deleted-tx')}"}
+    alias = _request(
+        app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers
+    ).json()["alias_email"]
+
+    cap_id = _ingest_shopee_order(
+        app,
+        alias,
+        order_id="261210DEL001",
+        date_str="2026-12-10",
+        total_paid=55000,
+        items_text="- Sổ tay A5 x1 - 55.000đ",
+        message_id="<msg-del-tx@shopee.vn>",
+    )
+    confirm_res = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{cap_id}/review",
+        headers=headers,
+        json={"action": "CONFIRM"},
+    )
+    assert confirm_res.status_code == 200
+    tx_id = confirm_res.json()["transaction"]["id"]
+
+    before_stats = _request(
+        app,
+        "GET",
+        "/api/v1/ingest/itemized-stats",
+        params={"period": "month", "today": "2026-12-10"},
+        headers=headers,
+    )
+    assert before_stats.status_code == 200
+    assert before_stats.json()["total_amount"] == 55000
+    assert before_stats.json()["order_count"] == 1
+
+    del_res = _request(app, "DELETE", f"/api/v1/transactions/{tx_id}", headers=headers)
+    assert del_res.status_code in (200, 204)
+
+    after_stats = _request(
+        app,
+        "GET",
+        "/api/v1/ingest/itemized-stats",
+        params={"period": "month", "today": "2026-12-10"},
+        headers=headers,
+    )
+    assert after_stats.status_code == 200
+    assert after_stats.json()["total_amount"] == 0
+    assert after_stats.json()["total_items"] == 0
+    assert after_stats.json()["order_count"] == 0
+
+
+
 
 

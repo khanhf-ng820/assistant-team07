@@ -385,9 +385,7 @@ def test_non_shopee_short_circuits_before_parser_and_shopee_redacts_pii():
     parser_subject = seen_inputs[0].subject
     assert "Nguyễn Văn An" not in parser_subject
     assert "0901 234 567" not in parser_subject
-    assert "[REDACTED_NAME]" in parser_subject
-    assert "[REDACTED_PHONE]" in parser_subject
-    assert "#261210ABC123" in parser_subject
+    assert parser_subject == "#261210ABC123"
 
     from app.shopee_parser import strip_html_and_redact_pii
 
@@ -397,7 +395,7 @@ def test_non_shopee_short_circuits_before_parser_and_shopee_redacts_pii():
         text_body="Mã đơn hàng: 261210ABC123",
     )
     assert "227 Nguyễn Văn Cừ" not in addr_redacted.subject
-    assert "[REDACTED_ADDRESS]" in addr_redacted.subject
+    assert addr_redacted.subject == ""
 
     parser_text = seen_inputs[0].redacted_text
     assert "<script>" not in parser_text
@@ -1140,6 +1138,516 @@ def test_attach_enforces_student_identity_ownership_and_validates_target_transac
 
     # Capture remains pending for Student A.
     assert _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers_a).json()["total_count"] == 1
+
+
+def test_multipart_email_prefers_html_body_without_duplicating_items():
+    app = _build_app()
+    headers = {"Authorization": f"Bearer {_make_token('student-mime-1')}"}
+    alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()["alias_email"]
+
+    # Both text_body and html_body carry the same purchase.
+    resp = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json={
+            "to": alias,
+            "from": "Shopee <order@shopee.vn>",
+            "subject": "Xác nhận đơn hàng #261210MIME1",
+            "message_id": "<mime-1@shopee.vn>",
+            "text_body": (
+                "Mã đơn hàng: 261210MIME1\n"
+                "- Sổ tay A5 x1 - 55.000đ\n"
+                "Tổng thanh toán: 55.000đ"
+            ),
+            "html_body": (
+                "<html><body>"
+                "<p>Mã đơn hàng: 261210MIME1</p>"
+                "<p>- Sổ tay A5 x1 - 55.000đ</p>"
+                "<p>Tổng thanh toán: 55.000đ</p>"
+                "</body></html>"
+            ),
+        },
+        headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "pending_capture_created"
+
+    captures = _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers).json()["items"]
+    assert len(captures) == 1
+    assert len(captures[0]["order_items"]) == 1
+    assert captures[0]["order_items"][0]["line_total"] == 55_000
+
+    # Fallback to text_body when html_body has only empty/boilerplate tags.
+    resp_fallback = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json={
+            "to": alias,
+            "from": "Shopee <order@shopee.vn>",
+            "subject": "Xác nhận đơn hàng #261210MIME2",
+            "message_id": "<mime-2@shopee.vn>",
+            "text_body": (
+                "Mã đơn hàng: 261210MIME2\n"
+                "- Bút bi xanh x1 - 15.000đ\n"
+                "- Bút bi xanh x1 - 15.000đ\n"
+                "Tổng thanh toán: 30.000đ"
+            ),
+            "html_body": "<html><body><script>track()</script></body></html>",
+        },
+        headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+    )
+    assert resp_fallback.status_code == 200
+    captures = _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers).json()["items"]
+    fallback_cap = next(c for c in captures if c["external_order_id"] == "261210MIME2")
+    # Two identical lines within the same representation are preserved.
+    assert len(fallback_cap["order_items"]) == 2
+
+
+def test_multiline_delivery_address_continuations_redacted_before_parser():
+    from app.shopee_parser import EmailParserInput, ParsedShopeeEmail
+
+    seen_inputs: list[EmailParserInput] = []
+
+    class SpyParser:
+        async def parse(self, parser_input: EmailParserInput) -> ParsedShopeeEmail:
+            seen_inputs.append(parser_input)
+            return ParsedShopeeEmail(
+                external_order_id="261210ADDR1",
+                total_paid=55_000,
+                items=[],
+            )
+
+    app = create_app(
+        auth_config=AuthConfig(
+            supabase_url="https://proj.supabase.co",
+            jwt_secret=TEST_SECRET,
+            local_dev_auth=False,
+        ),
+        repository=InMemoryRepository(),
+        email_webhook_secret=TEST_WEBHOOK_SECRET,
+        email_parser=SpyParser(),
+    )
+    headers = {"Authorization": f"Bearer {_make_token('student-addr-1')}"}
+    alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()["alias_email"]
+
+    resp = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json={
+            "to": alias,
+            "from": "Shopee <order@shopee.vn>",
+            "subject": "Xác nhận đơn hàng #261210ADDR1",
+            "message_id": "<addr-1@shopee.vn>",
+            "html_body": (
+                "<html><body>"
+                "<p>Địa chỉ giao hàng: KTX<br>123 Đường Mẫu<br>Phường Mẫu</p>"
+                "<p>Mã đơn hàng: 261210ADDR1</p>"
+                "<p>- Sổ tay A5 x1 - 55.000đ</p>"
+                "<p>Tổng thanh toán: 55.000đ</p>"
+                "</body></html>"
+            ),
+        },
+        headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+    )
+    assert resp.status_code == 200
+    assert len(seen_inputs) == 1
+    redacted = seen_inputs[0].redacted_text
+    assert "KTX" not in redacted
+    assert "123 Đường Mẫu" not in redacted
+    assert "Phường Mẫu" not in redacted
+    assert "[REDACTED_ADDRESS]" in redacted
+    assert "261210ADDR1" in redacted
+    assert "Sổ tay A5" in redacted
+    assert "55.000đ" in redacted
+
+
+def test_forwarded_header_display_names_redacted_before_parser():
+    from app.shopee_parser import EmailParserInput, ParsedShopeeEmail
+
+    seen_inputs: list[EmailParserInput] = []
+
+    class SpyParser:
+        async def parse(self, parser_input: EmailParserInput) -> ParsedShopeeEmail:
+            seen_inputs.append(parser_input)
+            return ParsedShopeeEmail(
+                external_order_id="261210FWD1",
+                total_paid=55_000,
+                items=[],
+            )
+
+    app = create_app(
+        auth_config=AuthConfig(
+            supabase_url="https://proj.supabase.co",
+            jwt_secret=TEST_SECRET,
+            local_dev_auth=False,
+        ),
+        repository=InMemoryRepository(),
+        email_webhook_secret=TEST_WEBHOOK_SECRET,
+        email_parser=SpyParser(),
+    )
+    headers = {"Authorization": f"Bearer {_make_token('student-fwd-hdr')}"}
+    alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()["alias_email"]
+
+    resp = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json={
+            "to": alias,
+            "from": "friend@gmail.com",
+            "subject": "Fwd: Xác nhận đơn hàng Shopee #261210FWD1",
+            "message_id": "<fwd-hdr-1@gmail.com>",
+            "text_body": (
+                "---------- Forwarded message ---------\n"
+                "From: Trần Thị Mẫu <sender@example.com>\n"
+                "To: Nguyễn Văn Mẫu <student@example.com>\n"
+                "Mã đơn hàng: 261210FWD1\n"
+                "- Sổ tay A5 x1 - 55.000đ\n"
+                "Tổng thanh toán: 55.000đ"
+            ),
+        },
+        headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+    )
+    assert resp.status_code == 200
+    assert len(seen_inputs) == 1
+    redacted = seen_inputs[0].redacted_text
+    assert "Nguyễn Văn Mẫu" not in redacted
+    assert "Trần Thị Mẫu" not in redacted
+    assert "student@example.com" not in redacted
+    assert "sender@example.com" not in redacted
+    assert "261210FWD1" in redacted
+
+
+def test_boundary_order_dates_do_not_break_pending_inbox_listing():
+    app = _build_app()
+    headers = {"Authorization": f"Bearer {_make_token('student-boundary-date')}"}
+    alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()["alias_email"]
+
+    for suffix, order_date in [("MIN", "0001-01-01"), ("MAX", "9999-12-31")]:
+        resp = _request(
+            app,
+            "POST",
+            "/api/v1/ingest/email-webhook",
+            json={
+                "to": alias,
+                "from": "Shopee <order@shopee.vn>",
+                "subject": f"Xác nhận đơn hàng #261210DATE{suffix}",
+                "date": order_date,
+                "message_id": f"<boundary-{suffix}@shopee.vn>",
+                "text_body": (
+                    f"Mã đơn hàng: 261210DATE{suffix}\n"
+                    "- Sổ tay A5 x1 - 55.000đ\n"
+                    "Tổng thanh toán: 55.000đ"
+                ),
+            },
+            headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "pending_capture_created"
+
+    inbox = _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers)
+    assert inbox.status_code == 200
+    assert inbox.json()["total_count"] == 2
+
+
+def test_mid_subject_recipient_name_excluded_from_parser_input():
+    from app.shopee_parser import EmailParserInput, ParsedShopeeEmail
+
+    seen_inputs: list[EmailParserInput] = []
+
+    class SpyParser:
+        async def parse(self, parser_input: EmailParserInput) -> ParsedShopeeEmail:
+            seen_inputs.append(parser_input)
+            return ParsedShopeeEmail(
+                external_order_id="261210SUBJ1",
+                total_paid=55_000,
+                items=[],
+            )
+
+    app = create_app(
+        auth_config=AuthConfig(
+            supabase_url="https://proj.supabase.co",
+            jwt_secret=TEST_SECRET,
+            local_dev_auth=False,
+        ),
+        repository=InMemoryRepository(),
+        email_webhook_secret=TEST_WEBHOOK_SECRET,
+        email_parser=SpyParser(),
+    )
+    headers = {"Authorization": f"Bearer {_make_token('student-subj-pii')}"}
+    alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()["alias_email"]
+
+    resp = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json={
+            "to": alias,
+            "from": "Shopee <order@shopee.vn>",
+            "subject": "Xác nhận đơn hàng cho Lê Minh Khôi #261210SUBJ1",
+            "message_id": "<subj-pii-1@shopee.vn>",
+            "text_body": (
+                "- Sổ tay A5 x1 - 55.000đ\n"
+                "Tổng thanh toán: 55.000đ"
+            ),
+        },
+        headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+    )
+    assert resp.status_code == 200
+    assert len(seen_inputs) == 1
+    assert "Lê Minh Khôi" not in seen_inputs[0].subject
+    assert "Lê Minh Khôi" not in seen_inputs[0].redacted_text
+    assert "261210SUBJ1" in seen_inputs[0].subject
+
+
+def test_unclosed_script_openers_and_large_html_do_not_stall_event_loop():
+    import time
+
+    from app.shopee_parser import MAX_HTML_BODY_CHARS, _html_to_plain_lines
+
+    malicious_html = ("<script>" * 10_000) + ("x" * 20_000)
+    started = time.perf_counter()
+    _html_to_plain_lines(malicious_html)
+    elapsed = time.perf_counter() - started
+    assert elapsed < 0.5
+
+    # Closed script/style/head blocks are still stripped, and oversized HTML is bounded.
+    oversized = (
+        "<html><head><style>.a{}</style></head><body>"
+        "<script>track()</script>"
+        "<p>Mã đơn hàng: 261210HTML1</p>"
+        + ("a" * (MAX_HTML_BODY_CHARS + 50_000))
+        + "<p>TRAILING_MARKER_SHOULD_BE_TRUNCATED</p></body></html>"
+    )
+    plain = _html_to_plain_lines(oversized)
+    assert "track()" not in plain
+    assert ".a{}" not in plain
+    assert "261210HTML1" in plain
+    assert "TRAILING_MARKER_SHOULD_BE_TRUNCATED" not in plain
+
+
+def test_shopee_newsletter_with_footer_domain_only_is_ignored():
+    app = _build_app()
+    headers = {"Authorization": f"Bearer {_make_token('student-newsletter')}"}
+    alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()["alias_email"]
+
+    resp = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json={
+            "to": alias,
+            "from": "Shopee <newsletter@shopee.vn>",
+            "subject": "Flash Sale 12.12 giảm đến 50%",
+            "message_id": "<newsletter-1@shopee.vn>",
+            "html_body": "<html><body><p>Mua ngay hôm nay!</p><footer>shopee.vn</footer></body></html>",
+        },
+        headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ignored", "reason": "non_shopee_non_verification"}
+
+    inbox = _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers).json()
+    assert inbox["total_count"] == 0
+
+
+def test_concurrent_same_message_id_without_order_id_creates_single_capture_and_releases_on_error():
+    from app.shopee_parser import EmailParserInput, ParsedShopeeEmail
+
+    async def _run():
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        should_fail = True
+        parse_calls = 0
+
+        class PausingParser:
+            async def parse(self, parser_input: EmailParserInput) -> ParsedShopeeEmail:
+                nonlocal should_fail, parse_calls
+                if should_fail:
+                    raise RuntimeError("transient parser error")
+                parse_calls += 1
+                entered.set()
+                await release.wait()
+                return ParsedShopeeEmail(
+                    external_order_id=None,
+                    total_paid=55_000,
+                    items=[],
+                )
+
+        app = create_app(
+            auth_config=AuthConfig(
+                supabase_url="https://proj.supabase.co",
+                jwt_secret=TEST_SECRET,
+                local_dev_auth=False,
+            ),
+            repository=InMemoryRepository(),
+            email_webhook_secret=TEST_WEBHOOK_SECRET,
+            email_parser=PausingParser(),
+        )
+        headers = {"Authorization": f"Bearer {_make_token('student-race-msg')}"}
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            alias = (
+                await client.get("/api/v1/ingest/forwarding-alias", headers=headers)
+            ).json()["alias_email"]
+            payload = {
+                "to": alias,
+                "from": "Shopee <order@shopee.vn>",
+                "subject": "Xác nhận đơn hàng Shopee",
+                "message_id": "<race-msg-1@shopee.vn>",
+                "text_body": "Đơn hàng của bạn\nTổng thanh toán: 55.000đ",
+            }
+            wh_headers = {"X-Webhook-Secret": TEST_WEBHOOK_SECRET}
+
+            # 1. First attempt fails in parser -> reservation must be released.
+            failed_resp = await client.post("/api/v1/ingest/email-webhook", json=payload, headers=wh_headers)
+            assert failed_resp.status_code == 500
+            should_fail = False
+
+            # 2. Concurrent deliveries of the same message_id -> only 1 creates a capture.
+            t1 = asyncio.create_task(
+                client.post("/api/v1/ingest/email-webhook", json=payload, headers=wh_headers)
+            )
+            await entered.wait()
+            t2 = asyncio.create_task(
+                client.post("/api/v1/ingest/email-webhook", json=payload, headers=wh_headers)
+            )
+            await asyncio.sleep(0.05)
+            release.set()
+            r1, r2 = await asyncio.gather(t1, t2)
+
+            assert parse_calls == 1
+            assert r1.status_code == 200 and r2.status_code == 200
+            statuses = sorted([r1.json()["status"], r2.json()["status"]])
+            assert statuses == ["deduplicated", "pending_capture_created"]
+
+            inbox = (
+                await client.get("/api/v1/ingest/pending-captures", headers=headers)
+            ).json()
+            assert inbox["total_count"] == 1
+
+    asyncio.run(_run())
+
+
+def test_attach_enforces_same_amount_and_24h_date_window():
+    app = _build_app()
+    headers = {"Authorization": f"Bearer {_make_token('student-attach-match')}"}
+    alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()["alias_email"]
+
+    # Ingest a 135,000 VND capture dated 2026-12-10.
+    wh = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json={
+            "to": alias,
+            "from": "Shopee <order@shopee.vn>",
+            "subject": "Xác nhận đơn hàng #261210ATT1",
+            "date": "2026-12-10",
+            "message_id": "<att-match-1@shopee.vn>",
+            "text_body": (
+                "Mã đơn hàng: 261210ATT1\n"
+                "- Tai nghe x1 - 135.000đ\n"
+                "Tổng thanh toán: 135.000đ"
+            ),
+        },
+        headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+    )
+    assert wh.status_code == 200
+    cap_id = wh.json()["pending_capture_id"]
+
+    wrong_amt_tx = _request(
+        app,
+        "POST",
+        "/api/v1/transactions",
+        json={
+            "amount": 10_000,
+            "kind": "expense",
+            "category": "shopping",
+            "date": "2026-12-10",
+            "note": "Wrong amount",
+            "idempotency_key": "att-wrong-amt",
+        },
+        headers=headers,
+    ).json()
+
+    wrong_date_tx = _request(
+        app,
+        "POST",
+        "/api/v1/transactions",
+        json={
+            "amount": 135_000,
+            "kind": "expense",
+            "category": "shopping",
+            "date": "2026-12-05",
+            "note": "Out of window",
+            "idempotency_key": "att-wrong-date",
+        },
+        headers=headers,
+    ).json()
+
+    matching_tx = _request(
+        app,
+        "POST",
+        "/api/v1/transactions",
+        json={
+            "amount": 135_000,
+            "kind": "expense",
+            "category": "shopping",
+            "date": "2026-12-11",
+            "note": "Matching within 24h",
+            "idempotency_key": "att-match",
+        },
+        headers=headers,
+    ).json()
+
+    # Wrong amount -> 422 and stays pending
+    res_amt = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{cap_id}/review",
+        json={"action": "ATTACH", "target_transaction_id": wrong_amt_tx["id"]},
+        headers=headers,
+    )
+    assert res_amt.status_code == 422
+    assert res_amt.json()["error"]["code"] == "TARGET_TRANSACTION_MISMATCH"
+    assert _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers).json()["total_count"] == 1
+
+    # Out of ±24h window -> 422 and stays pending
+    res_date = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{cap_id}/review",
+        json={"action": "ATTACH", "target_transaction_id": wrong_date_tx["id"]},
+        headers=headers,
+    )
+    assert res_date.status_code == 422
+    assert res_date.json()["error"]["code"] == "TARGET_TRANSACTION_MISMATCH"
+    assert _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers).json()["total_count"] == 1
+
+    # Matching ±24h same-amount expense -> 200 attached
+    res_ok = _request(
+        app,
+        "POST",
+        f"/api/v1/ingest/pending-captures/{cap_id}/review",
+        json={"action": "ATTACH", "target_transaction_id": matching_tx["id"]},
+        headers=headers,
+    )
+    assert res_ok.status_code == 200
+    assert res_ok.json()["pending_capture"]["status"] == "attached"
+    assert _request(app, "GET", "/api/v1/ingest/pending-captures", headers=headers).json()["total_count"] == 0
+
+
+
+
+
+
+
+
+
 
 
 

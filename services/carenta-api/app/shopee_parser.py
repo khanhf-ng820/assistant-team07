@@ -8,6 +8,7 @@ import html
 import json
 import re
 from email.utils import parseaddr
+from html.parser import HTMLParser
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
@@ -52,19 +53,15 @@ PAYMENT_METHODS: tuple[PaymentMethod, ...] = (
 
 MATH_TOLERANCE_VND = 2_000
 LOCAL_TZ = dt.timezone(dt.timedelta(hours=7))
+MAX_HTML_BODY_CHARS = 512_000
 
-_SCRIPT_STYLE_HEAD_RE = re.compile(
-    r"<(?:script|style|head)\b[^>]*>.*?</(?:script|style|head)>",
-    re.IGNORECASE | re.DOTALL,
+_IGNORED_HTML_TAGS = frozenset({"script", "style", "head"})
+_BLOCK_BREAK_TAGS = frozenset(
+    {"p", "div", "tr", "li", "br", "h1", "h2", "h3", "h4", "h5", "h6", "table", "section", "header", "footer"}
 )
-_HTML_BLOCK_BREAK_RE = re.compile(
-    r"</?(?:p|div|tr|li|br|h[1-6]|table|section|header|footer)\b[^>]*>",
-    re.IGNORECASE,
-)
-_HTML_TAG_RE = re.compile(r"<[^>]+>")
 _FWD_SUBJECT_RE = re.compile(r"^\s*(?:fwd?|chuyển tiếp)\s*:", re.IGNORECASE)
 _SHOPEE_ORDER_MARKER_RE = re.compile(
-    r"(?:mã\s*đơn\s*hàng|đơn\s*hàng|xác\s*nhận\s*đơn|tổng\s*thanh\s*toán|order\s*(?:id|sn|confirmation)|shopee\.vn)",
+    r"(?:mã\s*đơn\s*hàng|đơn\s*hàng|xác\s*nhận\s*đơn|tổng\s*thanh\s*toán|order\s*(?:id|sn|confirmation))",
     re.IGNORECASE,
 )
 
@@ -75,6 +72,9 @@ _RECIPIENT_LABEL_RE = re.compile(
 _GREETING_NAME_RE = re.compile(
     r"(?im)^(\s*(?:xin\s+chào|chào|kính\s+gửi|gửi|hi|hello)\s+)([^\n\r,!:]+)"
 )
+_FORWARDED_HEADER_RE = re.compile(
+    r"(?im)^(\s*(?:from|to|cc|bcc|reply-to|người\s*gửi|đến|tới)\s*[:：]\s*)([^\n\r]+)"
+)
 _PHONE_LABEL_RE = re.compile(
     r"(?im)^(\s*(?:số\s*điện\s*thoại|điện\s*thoại|sđt|phone|tel)\s*[:：]\s*)([^\n\r]+)"
 )
@@ -83,6 +83,19 @@ _VN_PHONE_RE = re.compile(
 )
 _ADDRESS_LABEL_RE = re.compile(
     r"(?im)^(\s*(?:địa\s*chỉ\s*(?:nhận\s*hàng|giao\s*hàng)?|giao\s*đến|delivery\s*address|shipping\s*address)\s*[:：]\s*)([^\n\r]+)"
+)
+_ADDRESS_BOUNDARY_RE = re.compile(
+    r"(?i)^\s*(?:"
+    r"mã\s*đơn\s*hàng|order\s*(?:id|sn|confirmation)"
+    r"|tổng\s*(?:thanh\s*toán|tiền\s*thanh\s*toán|cộng)|total\s*paid"
+    r"|phí\s*vận\s*chuyển|phí\s*ship|shipping\s*fee"
+    r"|giảm\s*giá|voucher|ưu\s*đãi|discount"
+    r"|phương\s*thức\s*thanh\s*toán|payment\s*method"
+    r"|tên\s*người\s*nhận|người\s*nhận|khách\s*hàng|recipient"
+    r"|số\s*điện\s*thoại|điện\s*thoại|sđt|phone|tel"
+    r"|xin\s+chào|chào|kính\s+gửi|gửi|hi|hello"
+    r"|[-*•]\s+.+|shopee"
+    r")"
 )
 _PERSONAL_EMAIL_RE = re.compile(
     r"\b[A-Za-z0-9._%+-]+@(?!(?:[A-Za-z0-9-]+\.)*shopee\.vn\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
@@ -184,13 +197,78 @@ def _is_shopee_domain(email_addr: str) -> bool:
     return domain == "shopee.vn" or domain.endswith(".shopee.vn")
 
 
+class _PlainTextHTMLParser(HTMLParser):
+    """Linear-time HTML-to-plain-lines converter that skips script/style/head blocks."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self._skip_stack: list[str] = []
+        self._chunks: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        lowered = tag.lower()
+        if lowered in _IGNORED_HTML_TAGS:
+            self._skip_stack.append(lowered)
+            return
+        if not self._skip_stack and lowered in _BLOCK_BREAK_TAGS:
+            self._chunks.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        lowered = tag.lower()
+        if lowered in _IGNORED_HTML_TAGS:
+            if lowered in self._skip_stack:
+                while self._skip_stack:
+                    popped = self._skip_stack.pop()
+                    if popped == lowered:
+                        break
+            return
+        if not self._skip_stack and lowered in _BLOCK_BREAK_TAGS:
+            self._chunks.append("\n")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        lowered = tag.lower()
+        if not self._skip_stack and lowered in _BLOCK_BREAK_TAGS:
+            self._chunks.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if not self._skip_stack:
+            self._chunks.append(data)
+
+    def handle_entityref(self, name: str) -> None:
+        if not self._skip_stack:
+            self._chunks.append(f"&{name};")
+
+    def handle_charref(self, name: str) -> None:
+        if not self._skip_stack:
+            self._chunks.append(f"&#{name};")
+
+    def get_text(self) -> str:
+        return "".join(self._chunks)
+
+
 def _html_to_plain_lines(raw_html: str) -> str:
-    cleaned = _SCRIPT_STYLE_HEAD_RE.sub(" ", raw_html)
-    cleaned = _HTML_BLOCK_BREAK_RE.sub("\n", cleaned)
-    cleaned = _HTML_TAG_RE.sub(" ", cleaned)
-    cleaned = html.unescape(cleaned)
+    bounded = raw_html[:MAX_HTML_BODY_CHARS]
+    parser = _PlainTextHTMLParser()
+    parser.feed(bounded)
+    parser.close()
+    cleaned = html.unescape(parser.get_text())
     lines = [re.sub(r"[ \t]+", " ", line).strip() for line in cleaned.splitlines()]
     return "\n".join(line for line in lines if line)
+
+
+def _select_preferred_body(
+    *,
+    html_body: str | None,
+    text_body: str | None,
+) -> str:
+    """Prefer html_body (Shopee's primary template) and fall back to text_body."""
+    if html_body and html_body.strip():
+        html_plain = _html_to_plain_lines(html_body)
+        if html_plain:
+            return html_plain
+    if text_body and text_body.strip():
+        return text_body.strip()
+    return ""
 
 
 def is_shopee_vietnam_order_email(
@@ -202,9 +280,7 @@ def is_shopee_vietnam_order_email(
 ) -> bool:
     """Pre-LLM filter: allow Shopee Vietnam order emails (auto-forwarded or manual Fwd:)."""
     sender = normalize_email_address(from_address)
-    plain_body = text_body or ""
-    if html_body:
-        plain_body = f"{plain_body}\n{_html_to_plain_lines(html_body)}".strip()
+    plain_body = _select_preferred_body(html_body=html_body, text_body=text_body)
     combined = f"{subject}\n{plain_body}"
 
     has_order_marker = bool(_SHOPEE_ORDER_MARKER_RE.search(combined))
@@ -232,8 +308,51 @@ def _extract_names_and_redact(segment: str, captured_names: list[str]) -> str:
             captured_names.append(name)
         return f"{match.group(1)}[REDACTED_NAME]"
 
+    def _redact_forwarded_header(match: re.Match[str]) -> str:
+        prefix, raw_value = match.group(1), match.group(2)
+        if _is_shopee_domain(normalize_email_address(raw_value)):
+            # Preserve Shopee sender identity unless a non-Shopee personal name is present.
+            display = raw_value.split("<", 1)[0].strip().strip('"').strip("'")
+            if not display or "shopee" in display.lower():
+                return match.group(0)
+        if "<" in raw_value:
+            display, rest = raw_value.split("<", 1)
+            cleaned_display = display.strip().strip('"').strip("'")
+            if len(cleaned_display) >= 2 and "[REDACTED" not in cleaned_display:
+                captured_names.append(cleaned_display)
+                return f"{prefix}[REDACTED_NAME] <{rest}"
+            return match.group(0)
+        # Bare display name without <email> (or bare email handled by _PERSONAL_EMAIL_RE).
+        stripped = raw_value.strip().strip('"').strip("'")
+        if "@" not in stripped and len(stripped) >= 2 and "[REDACTED" not in stripped:
+            captured_names.append(stripped)
+            return f"{prefix}[REDACTED_NAME]"
+        return match.group(0)
+
     redacted = _RECIPIENT_LABEL_RE.sub(_redact_recipient, segment)
-    return _GREETING_NAME_RE.sub(_redact_greeting, redacted)
+    redacted = _GREETING_NAME_RE.sub(_redact_greeting, redacted)
+    return _FORWARDED_HEADER_RE.sub(_redact_forwarded_header, redacted)
+
+
+def _redact_multiline_addresses(segment: str) -> str:
+    lines = segment.splitlines()
+    out: list[str] = []
+    in_address_block = False
+    for line in lines:
+        if _ADDRESS_LABEL_RE.match(line):
+            out.append(_ADDRESS_LABEL_RE.sub(r"\1[REDACTED_ADDRESS]", line))
+            in_address_block = True
+            continue
+        if in_address_block:
+            if not line.strip() or _ADDRESS_BOUNDARY_RE.match(line) or _ITEM_LINE_RE.match(line):
+                in_address_block = False
+                out.append(line)
+            else:
+                # Continuation line of a multiline delivery address (e.g. <br>-split street/ward).
+                continue
+        else:
+            out.append(line)
+    return "\n".join(out)
 
 
 def _apply_pii_redactions(segment: str, captured_names: list[str]) -> str:
@@ -242,9 +361,18 @@ def _apply_pii_redactions(segment: str, captured_names: list[str]) -> str:
         redacted = re.sub(re.escape(name), "[REDACTED_NAME]", redacted, flags=re.IGNORECASE)
     redacted = _PHONE_LABEL_RE.sub(r"\1[REDACTED_PHONE]", redacted)
     redacted = _VN_PHONE_RE.sub("[REDACTED_PHONE]", redacted)
-    redacted = _ADDRESS_LABEL_RE.sub(r"\1[REDACTED_ADDRESS]", redacted)
+    redacted = _redact_multiline_addresses(redacted)
     redacted = _PERSONAL_EMAIL_RE.sub("[REDACTED_EMAIL]", redacted)
     return redacted
+
+
+def _extract_allowlisted_subject(subject: str) -> str:
+    """Allowlist only the Shopee order ID from subject; never pass free-form subject to Gemini."""
+    cleaned = subject.strip()
+    match = _SUBJECT_ORDER_ID_RE.search(cleaned) or _ORDER_ID_RE.search(cleaned)
+    if match:
+        return f"#{match.group(1).upper()}"
+    return ""
 
 
 def strip_html_and_redact_pii(
@@ -255,23 +383,17 @@ def strip_html_and_redact_pii(
     date: str | None = None,
 ) -> EmailParserInput:
     """Strip HTML boilerplate and redact recipient name, phone, address, and personal emails in memory."""
-    body_parts: list[str] = []
-    if text_body and text_body.strip():
-        body_parts.append(text_body.strip())
-    if html_body and html_body.strip():
-        body_parts.append(_html_to_plain_lines(html_body))
+    selected_body = _select_preferred_body(html_body=html_body, text_body=text_body)
 
     captured_names: list[str] = []
-    subject_stage = _extract_names_and_redact(subject.strip(), captured_names)
-    body_stage = _extract_names_and_redact("\n".join(body_parts), captured_names)
+    body_stage = _extract_names_and_redact(selected_body, captured_names)
 
-    redacted_subject = _apply_pii_redactions(subject_stage, captured_names)
+    safe_subject = _extract_allowlisted_subject(subject)
     redacted_body = _apply_pii_redactions(body_stage, captured_names)
-    combined_parts = [part for part in (redacted_subject, redacted_body) if part]
 
     return EmailParserInput(
-        subject=redacted_subject,
-        redacted_text="\n".join(combined_parts),
+        subject=safe_subject,
+        redacted_text=redacted_body,
         date=date,
     )
 

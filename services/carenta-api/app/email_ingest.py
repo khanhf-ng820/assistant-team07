@@ -453,6 +453,24 @@ class InMemoryForwardingAliasStore:
             return True
 
 
+def _duplicate_date_window(order_date: dt.date) -> tuple[dt.date, dt.date]:
+    window_start = dt.date.min if order_date == dt.date.min else order_date - dt.timedelta(days=1)
+    window_end = dt.date.max if order_date == dt.date.max else order_date + dt.timedelta(days=1)
+    return window_start, window_end
+
+
+def _matches_duplicate_transaction(
+    capture: PendingCaptureResponse,
+    tx: TransactionResponse,
+) -> bool:
+    """Return True if tx is an expense matching capture's total_paid within ±24h of order_date."""
+    if tx.kind != "expense" or tx.amount != capture.total_paid:
+        return False
+    order_date = dt.date.fromisoformat(capture.order_date)
+    window_start, window_end = _duplicate_date_window(order_date)
+    return window_start <= tx.date <= window_end
+
+
 def _find_duplicate_candidate(
     owner_id: str,
     capture: PendingCaptureResponse,
@@ -460,8 +478,7 @@ def _find_duplicate_candidate(
 ) -> DuplicateCandidateSummary | None:
     """Find an owner-scoped confirmed expense with the exact same VND amount within ±24h."""
     order_date = dt.date.fromisoformat(capture.order_date)
-    window_start = order_date - dt.timedelta(days=1)
-    window_end = order_date + dt.timedelta(days=1)
+    window_start, window_end = _duplicate_date_window(order_date)
     candidates = [
         tx
         for tx in repo.list_transactions(
@@ -470,7 +487,7 @@ def _find_duplicate_candidate(
             end_date=window_end,
             kind="expense",
         )
-        if tx.amount == capture.total_paid
+        if _matches_duplicate_transaction(capture, tx)
     ]
     if not candidates:
         return None
@@ -506,6 +523,7 @@ class InMemoryPendingCaptureStore:
         self._lock = threading.Lock()
         self._events: list[InboundEmailEventRecord] = []
         self._seen_message_ids: set[tuple[str, str]] = set()
+        self._inflight_message_ids: set[tuple[str, str]] = set()
         self._captures_by_owner: dict[str, list[PendingCaptureResponse]] = {}
         self._seen_order_ids: dict[tuple[str, str, str], str] = {}
 
@@ -514,6 +532,23 @@ class InMemoryPendingCaptureStore:
             return False
         with self._lock:
             return (owner_id, message_id) in self._seen_message_ids
+
+    def try_reserve_message_id(self, owner_id: str, message_id: str | None) -> bool:
+        """Atomically reserve (owner_id, message_id) before async parsing; returns False if seen or in-flight."""
+        if not owner_id or not message_id:
+            return True
+        key = (owner_id, message_id)
+        with self._lock:
+            if key in self._seen_message_ids or key in self._inflight_message_ids:
+                return False
+            self._inflight_message_ids.add(key)
+            return True
+
+    def release_message_id(self, owner_id: str, message_id: str | None) -> None:
+        if not owner_id or not message_id:
+            return
+        with self._lock:
+            self._inflight_message_ids.discard((owner_id, message_id))
 
     def record_event(
         self,
@@ -538,7 +573,9 @@ class InMemoryPendingCaptureStore:
             )
             self._events.append(event)
             if owner_id and message_id:
-                self._seen_message_ids.add((owner_id, message_id))
+                key = (owner_id, message_id)
+                self._seen_message_ids.add(key)
+                self._inflight_message_ids.discard(key)
             return event
 
     def list_events(self) -> list[InboundEmailEventRecord]:
@@ -554,9 +591,12 @@ class InMemoryPendingCaptureStore:
         parsed: ParsedShopeeEmail,
         needs_review: bool,
         review_reason: str | None,
+        message_id: str | None = None,
     ) -> tuple[PendingCaptureResponse | None, str | None]:
         """Persist Pending Capture + Order Items; return (capture, existing_id_if_deduplicated)."""
         with self._lock:
+            if message_id and (owner_id, message_id) in self._seen_message_ids:
+                return None, None
             order_key = (
                 (owner_id, platform, parsed.external_order_id.strip().upper())
                 if parsed.external_order_id and parsed.external_order_id.strip()
@@ -602,6 +642,10 @@ class InMemoryPendingCaptureStore:
             owner_list.insert(0, capture)
             if order_key is not None:
                 self._seen_order_ids[order_key] = capture_id
+            if message_id:
+                key = (owner_id, message_id)
+                self._seen_message_ids.add(key)
+                self._inflight_message_ids.discard(key)
             return capture, None
 
     def list_pending(self, owner_id: str) -> PendingCaptureListResponse:
@@ -677,6 +721,12 @@ class InMemoryPendingCaptureStore:
                         422,
                         "INVALID_TARGET_TRANSACTION",
                         "Order Items can only be attached to an expense transaction.",
+                    )
+                if not _matches_duplicate_transaction(capture, target_tx):
+                    raise ApiHttpError(
+                        422,
+                        "TARGET_TRANSACTION_MISMATCH",
+                        "Target transaction must match capture amount within ±24 hours.",
                     )
 
                 updated_items = [
@@ -838,11 +888,9 @@ class InMemoryPendingCaptureStore:
                 continue
 
             linked_tx = repo.get_transaction(owner_id, tx_id)
-            effective_date = (
-                linked_tx.date
-                if linked_tx is not None
-                else dt.date.fromisoformat(capture.order_date)
-            )
+            if linked_tx is None:
+                continue
+            effective_date = linked_tx.date
             if not (range_start <= effective_date <= range_end):
                 continue
 
@@ -1027,6 +1075,7 @@ class EmailIngestService:
             parsed=parsed,
             needs_review=needs_review,
             review_reason=review_reason,
+            message_id=message_id,
         )
         if created is None:
             self._pending_store.record_event(
@@ -1104,57 +1153,60 @@ class EmailIngestService:
             )
             return EmailWebhookResponse(status="ignored", reason="unknown_alias")
 
-        if self._pending_store.has_message_id(owner_id, message_id):
+        if not self._pending_store.try_reserve_message_id(owner_id, message_id):
             return EmailWebhookResponse(
                 status="deduplicated",
                 reason="duplicate_message_id",
             )
 
-        sender = normalize_email_address(payload.from_address)
-        if sender == GMAIL_FORWARDING_SENDER:
-            code, link = extract_gmail_verification(
-                payload.subject,
-                payload.html_body,
-                payload.text_body,
-            )
-            self._store.store_verification(payload.to, code=code, link=link)
-            self._pending_store.record_event(
+        try:
+            sender = normalize_email_address(payload.from_address)
+            if sender == GMAIL_FORWARDING_SENDER:
+                code, link = extract_gmail_verification(
+                    payload.subject,
+                    payload.html_body,
+                    payload.text_body,
+                )
+                self._store.store_verification(payload.to, code=code, link=link)
+                self._pending_store.record_event(
+                    owner_id=owner_id,
+                    alias_email=alias_email,
+                    message_id=message_id,
+                    external_order_id=None,
+                    status="verification_stored",
+                    reason="gmail_verification",
+                )
+                return EmailWebhookResponse(status="verification_stored", reason="gmail_verification")
+
+            if not is_shopee_vietnam_order_email(
+                from_address=payload.from_address,
+                subject=payload.subject,
+                html_body=payload.html_body,
+                text_body=payload.text_body,
+            ):
+                self._pending_store.record_event(
+                    owner_id=owner_id,
+                    alias_email=alias_email,
+                    message_id=message_id,
+                    external_order_id=None,
+                    status="ignored",
+                    reason="non_shopee_non_verification",
+                )
+                return EmailWebhookResponse(status="ignored", reason="non_shopee_non_verification")
+
+            _, response = await self._ingest_shopee_email(
                 owner_id=owner_id,
                 alias_email=alias_email,
+                subject=payload.subject,
+                date=payload.date,
                 message_id=message_id,
-                external_order_id=None,
-                status="verification_stored",
-                reason="gmail_verification",
+                html_body=payload.html_body,
+                text_body=payload.text_body,
+                source="shopee_email",
             )
-            return EmailWebhookResponse(status="verification_stored", reason="gmail_verification")
-
-        if not is_shopee_vietnam_order_email(
-            from_address=payload.from_address,
-            subject=payload.subject,
-            html_body=payload.html_body,
-            text_body=payload.text_body,
-        ):
-            self._pending_store.record_event(
-                owner_id=owner_id,
-                alias_email=alias_email,
-                message_id=message_id,
-                external_order_id=None,
-                status="ignored",
-                reason="non_shopee_non_verification",
-            )
-            return EmailWebhookResponse(status="ignored", reason="non_shopee_non_verification")
-
-        _, response = await self._ingest_shopee_email(
-            owner_id=owner_id,
-            alias_email=alias_email,
-            subject=payload.subject,
-            date=payload.date,
-            message_id=message_id,
-            html_body=payload.html_body,
-            text_body=payload.text_body,
-            source="shopee_email",
-        )
-        return response
+            return response
+        finally:
+            self._pending_store.release_message_id(owner_id, message_id)
 
 
 def build_email_ingest_router(

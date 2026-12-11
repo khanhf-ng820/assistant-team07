@@ -331,4 +331,123 @@ describe('PendingReviewScreen (#148)', () => {
       expect(queryByTestId('pending-capture-card-cap-dup-1')).toBeNull();
     });
   });
+
+  it('requires explicit large-amount confirmation before sending confirm_large_amount: true for >= 5,000,000 VND', async () => {
+    const largeCapture: PendingCaptureResponse = {
+      ...SAMPLE_SHOPEEPAY_CAPTURE,
+      id: 'cap-large-1',
+      total_paid: 6000000,
+      order_items: [],
+    };
+    const reviewPendingCapture = jest.fn<
+      Promise<PendingCaptureReviewResponse>,
+      Parameters<CarentaApiClient['reviewPendingCapture']>
+    >(async () => ({
+      pending_capture: { ...largeCapture, status: 'confirmed' },
+      transaction: {
+        id: 'tx-large-1',
+        amount: 6000000,
+        kind: 'expense',
+        category: 'shopping',
+        date: '2026-12-10',
+        note: 'Shopee #261210XYZ999',
+        idempotency_key: 'pending-capture:cap-large-1',
+        created_at: '2026-12-10T08:05:00+07:00',
+      },
+      budget_summary: null,
+    }));
+
+    const runtime = createMockRuntime({
+      listPendingCaptures: async (): Promise<PendingCaptureListResponse> => ({
+        items: [largeCapture],
+        total_count: 1,
+        total_amount: 6000000,
+      }),
+      reviewPendingCapture,
+    });
+
+    const { getByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <PendingReviewScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(getByTestId('confirm-button-cap-large-1')).toBeTruthy());
+
+    // First press arms confirmation for current draft without calling API.
+    await fireEvent.press(getByTestId('confirm-button-cap-large-1'));
+    expect(reviewPendingCapture).not.toHaveBeenCalled();
+    expect(getByTestId('large-amount-confirm-banner-cap-large-1')).toBeTruthy();
+
+    // Second press confirms with confirm_large_amount: true.
+    await fireEvent.press(getByTestId('confirm-button-cap-large-1'));
+    await waitFor(() => {
+      expect(reviewPendingCapture).toHaveBeenCalledWith(
+        'cap-large-1',
+        expect.objectContaining({
+          action: 'CONFIRM',
+          amount: 6000000,
+          confirm_large_amount: true,
+        })
+      );
+    });
+  });
+
+  it('resets large-amount confirmation consent when the draft changes', async () => {
+    const largeCapture: PendingCaptureResponse = {
+      ...SAMPLE_SHOPEEPAY_CAPTURE,
+      id: 'cap-large-2',
+      total_paid: 6000000,
+      order_items: [],
+    };
+    const reviewPendingCapture = jest.fn<
+      Promise<PendingCaptureReviewResponse>,
+      Parameters<CarentaApiClient['reviewPendingCapture']>
+    >(async () => ({
+      pending_capture: { ...largeCapture, status: 'confirmed' },
+      transaction: null,
+      budget_summary: null,
+    }));
+
+    const runtime = createMockRuntime({
+      listPendingCaptures: async (): Promise<PendingCaptureListResponse> => ({
+        items: [largeCapture],
+        total_count: 1,
+        total_amount: 6000000,
+      }),
+      reviewPendingCapture,
+    });
+
+    const { getByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <PendingReviewScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(getByTestId('confirm-button-cap-large-2')).toBeTruthy());
+
+    // Arm consent for 6,000,000 VND draft.
+    await fireEvent.press(getByTestId('confirm-button-cap-large-2'));
+    expect(getByTestId('large-amount-confirm-banner-cap-large-2')).toBeTruthy();
+
+    // Edit draft amount -> consent must reset.
+    await fireEvent.changeText(getByTestId('amount-input-cap-large-2'), '7000000');
+
+    // Pressing Confirm after draft edit must re-prompt instead of sending confirm_large_amount: true.
+    await fireEvent.press(getByTestId('confirm-button-cap-large-2'));
+    expect(reviewPendingCapture).not.toHaveBeenCalled();
+
+    // Confirming the modified draft sends confirm_large_amount: true with the new amount.
+    await fireEvent.press(getByTestId('confirm-button-cap-large-2'));
+    await waitFor(() => {
+      expect(reviewPendingCapture).toHaveBeenCalledWith(
+        'cap-large-2',
+        expect.objectContaining({
+          action: 'CONFIRM',
+          amount: 7000000,
+          confirm_large_amount: true,
+        })
+      );
+    });
+  });
 });

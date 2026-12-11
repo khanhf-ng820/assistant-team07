@@ -59,6 +59,21 @@ function buildInitialDraft(capture: PendingCaptureResponse): CaptureDraft {
 }
 
 const REVIEW_ERROR_FALLBACK = 'Không thể xử lý đơn hàng. Vui lòng thử lại.';
+const LARGE_EXPENSE_THRESHOLD_VND = 5_000_000;
+
+function getDraftFingerprint(draft: CaptureDraft): string {
+  const sortedItems = Object.entries(draft.itemCategories)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([id, cat]) => `${id}:${cat}`)
+    .join(',');
+  return [
+    draft.amountText.replace(/[^\d]/g, ''),
+    draft.category,
+    draft.date.trim(),
+    draft.note.trim(),
+    sortedItems,
+  ].join('|');
+}
 
 export default function PendingReviewScreen() {
   const router = useRouter();
@@ -72,6 +87,7 @@ export default function PendingReviewScreen() {
   const [loading, setLoading] = useState<boolean>(true);
   const [busyCaptureId, setBusyCaptureId] = useState<string | null>(null);
   const [errorByCapture, setErrorByCapture] = useState<Record<string, string>>({});
+  const [largeConfirmByCapture, setLargeConfirmByCapture] = useState<Record<string, string>>({});
   const [screenError, setScreenError] = useState<string | null>(null);
 
   const loadCaptures = useCallback(async () => {
@@ -108,6 +124,12 @@ export default function PendingReviewScreen() {
         const current = prev[captureId];
         if (!current) return prev;
         return { ...prev, [captureId]: updater(current) };
+      });
+      setLargeConfirmByCapture((prev) => {
+        if (!(captureId in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[captureId];
+        return copy;
       });
     },
     []
@@ -154,6 +176,17 @@ export default function PendingReviewScreen() {
       return;
     }
 
+    const draftFingerprint = getDraftFingerprint(draft);
+    const isLargeAmount = parsedAmount >= LARGE_EXPENSE_THRESHOLD_VND;
+    const hasLargeConsent = isLargeAmount && largeConfirmByCapture[capture.id] === draftFingerprint;
+    if (isLargeAmount && !hasLargeConsent) {
+      setLargeConfirmByCapture((prev) => ({
+        ...prev,
+        [capture.id]: draftFingerprint,
+      }));
+      return;
+    }
+
     await runReviewAction(capture.id, async () => {
       const res = await apiClient.reviewPendingCapture(capture.id, {
         action: 'CONFIRM',
@@ -162,6 +195,13 @@ export default function PendingReviewScreen() {
         date: draft.date.trim(),
         note: draft.note.trim() || capture.merchant,
         item_categories: draft.itemCategories,
+        ...(hasLargeConsent ? { confirm_large_amount: true } : {}),
+      });
+      setLargeConfirmByCapture((prev) => {
+        if (!(capture.id in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[capture.id];
+        return copy;
       });
       if (res.transaction) {
         ledger?.addConfirmedExpense(res.transaction);
@@ -247,6 +287,8 @@ export default function PendingReviewScreen() {
             const draft = drafts[capture.id] ?? buildInitialDraft(capture);
             const isBusy = busyCaptureId === capture.id;
             const captureError = errorByCapture[capture.id];
+            const isAwaitingLargeConfirm =
+              largeConfirmByCapture[capture.id] === getDraftFingerprint(draft);
             const duplicateCandidate = capture.duplicate_candidate ?? null;
             const candidateCategoryLabel = duplicateCandidate
               ? (CATEGORIES[duplicateCandidate.category as CategoryId]?.name ??
@@ -449,6 +491,17 @@ export default function PendingReviewScreen() {
                   />
                 </View>
 
+                {isAwaitingLargeConfirm ? (
+                  <View
+                    style={styles.warningBox}
+                    testID={`large-amount-confirm-banner-${capture.id}`}
+                  >
+                    <Text style={styles.warningText}>
+                      Khoản chi từ 5.000.000đ trở lên. Nhấn xác nhận lần nữa để lưu giao dịch này.
+                    </Text>
+                  </View>
+                ) : null}
+
                 {captureError ? (
                   <Text style={styles.errorText} testID={`error-${capture.id}`}>
                     {captureError}
@@ -476,7 +529,7 @@ export default function PendingReviewScreen() {
                       <View style={styles.actionHalf}>
                         <Button
                           disabled={isBusy}
-                          title="Tạo giao dịch mới"
+                          title={isAwaitingLargeConfirm ? 'Xác nhận khoản chi lớn' : 'Tạo giao dịch mới'}
                           onPress={() => void handleConfirm(capture)}
                           testID={`confirm-button-${capture.id}`}
                           variant="secondary"
@@ -498,7 +551,13 @@ export default function PendingReviewScreen() {
                     <View style={styles.actionHalf}>
                       <Button
                         disabled={isBusy}
-                        title={isBusy ? 'Đang xử lý...' : 'Xác nhận'}
+                        title={
+                          isBusy
+                            ? 'Đang xử lý...'
+                            : isAwaitingLargeConfirm
+                              ? 'Xác nhận khoản chi lớn'
+                              : 'Xác nhận'
+                        }
                         onPress={() => void handleConfirm(capture)}
                         testID={`confirm-button-${capture.id}`}
                       />
