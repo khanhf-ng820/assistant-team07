@@ -77,6 +77,13 @@ _GREETING_NAME_RE = re.compile(
 _FORWARDED_HEADER_RE = re.compile(
     r"(?im)^(\s*(?:from|to|cc|bcc|reply-to|người\s*gửi|đến|tới)\s*[:：]\s*)([^\n\r]+)"
 )
+_ALLOWED_SHOPEE_DISPLAY_NAMES = frozenset(
+    {"shopee", "shopee vietnam", "shopee vn", "shopee việt nam"}
+)
+_ANGLE_EMAIL_RE = re.compile(r"<[^<>\s@]+@[^<>\s@]+>")
+_NON_ADDRESS_HEADER_RE = re.compile(
+    r"(?i)^\s*(?:[a-z][a-z0-9-]{1,24}|ngày|chủ\s*đề|tiêu\s*đề)\s*[:：]"
+)
 _PHONE_LABEL_RE = re.compile(
     r"(?im)^(\s*(?:số\s*điện\s*thoại|điện\s*thoại|sđt|phone|tel)\s*[:：]\s*)([^\n\r]+)"
 )
@@ -88,7 +95,8 @@ _ADDRESS_LABEL_RE = re.compile(
 )
 _ADDRESS_BOUNDARY_RE = re.compile(
     r"(?i)^\s*(?:"
-    r"(?:mã\s*đơn\s*hàng|order\s*(?:id|sn|confirmation)"
+    r"(?:mã\s*đơn\s*hàng|order\s*(?:id|sn|confirmation|details)"
+    r"|chi\s*tiết\s*đơn\s*hàng|thông\s*tin\s*(?:đơn\s*hàng|sản\s*phẩm)|sản\s*phẩm|items"
     r"|tổng\s*(?:thanh\s*toán|tiền\s*thanh\s*toán|cộng)|total\s*paid"
     r"|phí\s*vận\s*chuyển|phí\s*ship|shipping\s*fee"
     r"|giảm\s*giá|voucher|ưu\s*đãi|discount"
@@ -96,7 +104,6 @@ _ADDRESS_BOUNDARY_RE = re.compile(
     r"|tên\s*người\s*nhận|người\s*nhận|khách\s*hàng|recipient"
     r"|số\s*điện\s*thoại|điện\s*thoại|sđt|phone|tel|shopee)(?=\s*[:：]|\b)"
     r"|(?:xin\s+chào|chào|kính\s+gửi|gửi|hi|hello)(?=\s|[,!:：]|$)"
-    r"|[-*•]\s+.+"
     r")"
 )
 _PERSONAL_EMAIL_RE = re.compile(
@@ -310,15 +317,15 @@ def _extract_names_and_redact(segment: str, captured_names: list[str]) -> str:
             captured_names.append(name)
         return f"{match.group(1)}[REDACTED_NAME]"
 
-    def _redact_forwarded_header(match: re.Match[str]) -> str:
-        prefix, raw_value = match.group(1), match.group(2)
+    def _format_redacted_addresses(field_values: list[str]) -> str | None:
         formatted: list[str] = []
-        for display, addr in getaddresses([raw_value]):
+        for display, addr in getaddresses(field_values):
             cleaned_display = display.strip().strip('"').strip("'")
             cleaned_addr = addr.strip()
             if "@" in cleaned_addr:
+                normalized_display = " ".join(cleaned_display.lower().split())
                 if _is_shopee_domain(cleaned_addr) and (
-                    not cleaned_display or "shopee" in cleaned_display.lower()
+                    not normalized_display or normalized_display in _ALLOWED_SHOPEE_DISPLAY_NAMES
                 ):
                     formatted.append(
                         f"{cleaned_display} <{cleaned_addr}>"
@@ -338,12 +345,67 @@ def _extract_names_and_redact(segment: str, captured_names: list[str]) -> str:
                 elif bare:
                     formatted.append(bare)
         if formatted:
-            return f"{prefix}{', '.join(formatted)}"
-        return match.group(0)
+            return ", ".join(formatted)
+        return None
+
+    def _redact_forwarded_headers(text: str) -> str:
+        lines = text.splitlines()
+        out: list[str] = []
+        active_prefix: str | None = None
+        field_values: list[str] = []
+
+        def _flush_header() -> None:
+            nonlocal active_prefix, field_values
+            if active_prefix is None:
+                return
+            formatted = _format_redacted_addresses(field_values)
+            if formatted is not None:
+                out.append(f"{active_prefix}{formatted}")
+            else:
+                out.append(f"{active_prefix}{' '.join(field_values)}")
+            active_prefix = None
+            field_values = []
+
+        for line in lines:
+            header_match = _FORWARDED_HEADER_RE.match(line)
+            if header_match:
+                _flush_header()
+                active_prefix = header_match.group(1)
+                field_values = [header_match.group(2)]
+                continue
+
+            if active_prefix is not None:
+                stripped = line.strip()
+                has_angle_email = bool(_ANGLE_EMAIL_RE.search(line))
+                is_boundary = (
+                    not stripped
+                    or _NON_ADDRESS_HEADER_RE.match(line)
+                    or (not has_angle_email and _ADDRESS_BOUNDARY_RE.match(line))
+                    or _ITEM_LINE_RE.match(line)
+                )
+                prev_tail = field_values[-1].rstrip()
+                is_continuation = not is_boundary and (
+                    prev_tail.endswith((",", ";"))
+                    or line[:1] in (" ", "\t")
+                    or has_angle_email
+                )
+                if is_continuation:
+                    last_segment = prev_tail.rsplit(",", 1)[-1].rsplit(";", 1)[-1]
+                    if "@" not in last_segment and not prev_tail.endswith((",", ";")):
+                        field_values[-1] = f"{prev_tail} {stripped}"
+                    else:
+                        field_values.append(stripped)
+                    continue
+                _flush_header()
+
+            out.append(line)
+
+        _flush_header()
+        return "\n".join(out)
 
     redacted = _RECIPIENT_LABEL_RE.sub(_redact_recipient, segment)
     redacted = _GREETING_NAME_RE.sub(_redact_greeting, redacted)
-    return _FORWARDED_HEADER_RE.sub(_redact_forwarded_header, redacted)
+    return _redact_forwarded_headers(redacted)
 
 
 def _redact_multiline_addresses(segment: str) -> str:

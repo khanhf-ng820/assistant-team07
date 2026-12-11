@@ -1704,6 +1704,62 @@ def test_multiline_address_continuation_starting_with_hiep_is_redacted():
     assert "120.000đ" in redacted
 
 
+def test_multiline_address_with_bulleted_continuation_is_redacted_while_preserving_items():
+    from app.shopee_parser import EmailParserInput, ParsedShopeeEmail
+
+    seen_inputs: list[EmailParserInput] = []
+
+    class SpyParser:
+        async def parse(self, parser_input: EmailParserInput) -> ParsedShopeeEmail:
+            seen_inputs.append(parser_input)
+            return ParsedShopeeEmail(
+                external_order_id="261210ADDR3",
+                total_paid=150_000,
+                items=[],
+            )
+
+    app = create_app(
+        auth_config=AuthConfig(
+            supabase_url="https://proj.supabase.co",
+            jwt_secret=TEST_SECRET,
+            local_dev_auth=False,
+        ),
+        repository=InMemoryRepository(),
+        email_webhook_secret=TEST_WEBHOOK_SECRET,
+        email_parser=SpyParser(),
+    )
+    headers = {"Authorization": f"Bearer {_make_token('student-addr-bullet')}"}
+    alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()["alias_email"]
+
+    resp = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json={
+            "to": alias,
+            "from": "Shopee <order@shopee.vn>",
+            "subject": "Xác nhận đơn hàng #261210ADDR3",
+            "message_id": "<addr-bullet@shopee.vn>",
+            "html_body": (
+                "<html><body>"
+                "<p>Địa chỉ giao hàng: KTX<br>- 123 Đường Mẫu<br>Phường Mẫu<br>- Áo thun cotton x2 - 150.000đ</p>"
+                "<p>Mã đơn hàng: 261210ADDR3</p>"
+                "<p>Tổng thanh toán: 150.000đ</p>"
+                "</body></html>"
+            ),
+        },
+        headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+    )
+    assert resp.status_code == 200
+    assert len(seen_inputs) == 1
+    redacted = seen_inputs[0].redacted_text
+    assert "KTX" not in redacted
+    assert "123 Đường Mẫu" not in redacted
+    assert "Phường Mẫu" not in redacted
+    assert "Áo thun cotton" in redacted
+    assert "150.000đ" in redacted
+
+
 def test_forwarded_multi_recipient_header_redacts_all_personal_display_names():
     from app.shopee_parser import EmailParserInput, ParsedShopeeEmail
 
@@ -1769,6 +1825,86 @@ def test_forwarded_multi_recipient_header_redacts_all_personal_display_names():
         assert pii not in redacted
     assert "Shopee <order@shopee.vn>" in redacted
     assert "261210FWD2" in redacted
+
+
+def test_forwarded_multiline_header_continuation_and_shopee_spoofed_display_name_are_redacted():
+    from app.shopee_parser import EmailParserInput, ParsedShopeeEmail
+
+    seen_inputs: list[EmailParserInput] = []
+
+    class SpyParser:
+        async def parse(self, parser_input: EmailParserInput) -> ParsedShopeeEmail:
+            seen_inputs.append(parser_input)
+            return ParsedShopeeEmail(
+                external_order_id="261210FWD3",
+                total_paid=55_000,
+                items=[],
+            )
+
+    app = create_app(
+        auth_config=AuthConfig(
+            supabase_url="https://proj.supabase.co",
+            jwt_secret=TEST_SECRET,
+            local_dev_auth=False,
+        ),
+        repository=InMemoryRepository(),
+        email_webhook_secret=TEST_WEBHOOK_SECRET,
+        email_parser=SpyParser(),
+    )
+    headers = {"Authorization": f"Bearer {_make_token('student-fwd-multiline')}"}
+    alias = _request(app, "GET", "/api/v1/ingest/forwarding-alias", headers=headers).json()["alias_email"]
+
+    resp = _request(
+        app,
+        "POST",
+        "/api/v1/ingest/email-webhook",
+        json={
+            "to": alias,
+            "from": "friend@gmail.com",
+            "subject": "Fwd: Xác nhận đơn hàng Shopee #261210FWD3",
+            "message_id": "<fwd-multiline-1@gmail.com>",
+            "text_body": (
+                "---------- Forwarded message ---------\n"
+                "From: Shopee Nguyễn Văn Mẫu <order@shopee.vn>\n"
+                "Reply-To: Shopee <support@shopee.vn>\n"
+                "To: Nguyễn Văn A <a@example.com>,\n"
+                "Trần Thị B\n"
+                "<b@example.com>\n"
+                "Cc: Lê Văn C <c@example.com>\n"
+                "  Phạm Thị D <d@example.com>,\n"
+                "Khách hàng E <e@example.com>\n"
+                "Message-ID: <msg-id-keep@gmail.com>\n"
+                "Ghi chú: Trần Thị B và Shopee Nguyễn Văn Mẫu đã xác nhận\n"
+                "Mã đơn hàng: 261210FWD3\n"
+                "- Sổ tay A5 x1 - 55.000đ\n"
+                "Tổng thanh toán: 55.000đ"
+            ),
+        },
+        headers={"X-Webhook-Secret": TEST_WEBHOOK_SECRET},
+    )
+    assert resp.status_code == 200
+    assert len(seen_inputs) == 1
+    redacted = seen_inputs[0].redacted_text
+    for pii in [
+        "Nguyễn Văn A",
+        "Trần Thị B",
+        "Lê Văn C",
+        "Phạm Thị D",
+        "Khách hàng E",
+        "Nguyễn Văn Mẫu",
+        "Shopee Nguyễn Văn Mẫu",
+        "a@example.com",
+        "b@example.com",
+        "c@example.com",
+        "d@example.com",
+        "e@example.com",
+    ]:
+        assert pii not in redacted
+    assert "Message-ID:" in redacted
+    assert "Shopee <support@shopee.vn>" in redacted
+    assert "<order@shopee.vn>" in redacted
+    assert "Sổ tay A5" in redacted
+    assert "55.000đ" in redacted
 
 
 def test_shopee_promo_newsletter_with_generic_don_hang_is_ignored():
