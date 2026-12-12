@@ -3002,7 +3002,16 @@ def test_body_selection_prefers_usable_total_and_preserves_cross_alternative_mar
 
     # 2. HTML has only an order confirmation heading (marker); text has total + item (no marker).
     html_marker_only = "<p>Xác nhận đơn hàng Shopee</p>"
-    text_total_and_item = "Bút bi x1 - 45.000đ\nTổng thanh toán: 45.000đ"
+    text_total_and_item = "Bút bi x1 - 45.000đ\nTotal paid: 45.000đ"
+    assert (
+        is_shopee_vietnam_order_email(
+            from_address="order@shopee.vn",
+            subject="Thông báo mới",
+            html_body=None,
+            text_body=text_total_and_item,
+        )
+        is False
+    )
     assert (
         is_shopee_vietnam_order_email(
             from_address="order@shopee.vn",
