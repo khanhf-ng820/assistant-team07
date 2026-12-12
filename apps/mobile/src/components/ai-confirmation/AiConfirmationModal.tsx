@@ -172,6 +172,7 @@ export function AiConfirmationFlow({
 export interface AiConfirmationModalProps {
   visible?: boolean;
   draft?: AiExpenseDraft | null;
+  onDraftChange?: (updated: AiExpenseDraft) => void;
   onClose?: () => void;
   onConfirmDraft?: AiDraftPersistFn;
   onNavigateToStats?: () => void;
@@ -180,6 +181,7 @@ export interface AiConfirmationModalProps {
 export function AiConfirmationModal({
   visible,
   draft: draftProp,
+  onDraftChange,
   onClose,
   onConfirmDraft,
   onNavigateToStats,
@@ -211,6 +213,7 @@ export function AiConfirmationModal({
       <SafeAreaView accessibilityViewIsModal edges={['top', 'bottom']} style={styles.safeArea}>
         <AiConfirmationFlow
           draft={activeDraft}
+          onDraftChange={onDraftChange}
           onConfirmDraft={onConfirmDraft}
           onClose={onClose}
           onNavigateToStats={onNavigateToStats}

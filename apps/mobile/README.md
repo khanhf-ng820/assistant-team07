@@ -24,9 +24,11 @@ In Expo Go, open **+ → Quét hóa đơn**, then open the camera or pick one JP
 PNG. Check the preview and tap **Đọc ảnh bằng AI** to send the image to Gemini
 via the CARENTA API. If the original exceeds 5 MB, the app makes a temporary
 JPEG and caps its longest edge at 2400 pixels before uploading. The upload still
-has a 5 MB limit. Check the amount, category and date in the
-returned draft. The results screen only displays the draft, and the common
-confirmation flow is tracked in #50.
+has a 5 MB limit. A successful read opens the confirmation screen. Check the
+amount, category, and date, use **Sửa nhanh** to correct anything, then tap
+**Xác nhận** to save. Applied edits stay in the current draft if you close and
+reopen confirmation. If the read fails, retry with the same image or choose
+**Nhập thủ công**.
 
 Issue #48 also covers a transfer screenshot that the student selects manually.
 The implementation plan lists transfer screenshots as deferred, so the team
