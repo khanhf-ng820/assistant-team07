@@ -2705,6 +2705,7 @@ def test_list_pending_captures_reads_pending_and_claimed_under_single_lock():
             note="Shopee order",
             idempotency_key="tx-single-lock-1",
         ),
+        today=dt.date(2026, 12, 10),
     )
 
     pending_store = InMemoryPendingCaptureStore()
@@ -2807,6 +2808,7 @@ def test_attach_coordinates_with_repository_delete_lock():
             note="Shopee order",
             idempotency_key="tx-delete-race-1",
         ),
+        today=dt.date(2026, 12, 10),
     )
 
     pending_store = InMemoryPendingCaptureStore()
@@ -2921,6 +2923,7 @@ def test_attach_coordinates_with_repository_delete_lock():
             note="Shopee order 2",
             idempotency_key="tx-delete-race-2",
         ),
+        today=dt.date(2026, 12, 10),
     )
     assert repo.delete_transaction(owner_id, tx2.id) is True
     try:
@@ -2934,4 +2937,264 @@ def test_attach_coordinates_with_repository_delete_lock():
         assert exc.status_code == 404
         assert exc.code == "TARGET_TRANSACTION_NOT_FOUND"
     assert pending_store.list_pending(owner_id).total_count == 1
+
+
+def test_deterministic_parser_accepts_colon_before_table_cell_separator():
+    import asyncio
+
+    from app.shopee_parser import DeterministicShopeeEmailParser, strip_html_and_redact_pii
+
+    html_body = """
+    <html><body>
+      <p>Đơn hàng #261210COL01 đã được xác nhận</p>
+      <table>
+        <tr><td>Bút gel Thiên Long</td><td>2</td><td>40.000₫</td></tr>
+        <tr><td>Phí vận chuyển:</td><td>15.000₫</td></tr>
+        <tr><td>Giảm giá:</td><td>-10.000₫</td></tr>
+        <tr><td>Tổng thanh toán:</td><td>85.000₫</td></tr>
+      </table>
+    </body></html>
+    """
+    redacted = strip_html_and_redact_pii(
+        subject="Xác nhận đơn hàng #261210COL01",
+        html_body=html_body,
+        text_body=None,
+        date="2026-12-10",
+    )
+    parsed = asyncio.run(DeterministicShopeeEmailParser().parse(redacted))
+    assert parsed.total_paid == 85_000
+    assert parsed.shipping_fee == 15_000
+    assert parsed.discount_total == 10_000
+    assert len(parsed.items) == 1
+    assert parsed.items[0].line_total == 80_000
+
+
+def test_body_selection_prefers_usable_total_and_preserves_cross_alternative_marker():
+    import asyncio
+
+    from app.shopee_parser import (
+        DeterministicShopeeEmailParser,
+        _select_preferred_body,
+        is_shopee_vietnam_order_email,
+        strip_html_and_redact_pii,
+    )
+
+    # 1. HTML has only an item row; text has order ID + usable payment total.
+    html_item_only = "<table><tr><td>Bút bi</td><td>1</td><td>45.000₫</td></tr></table>"
+    text_total_and_id = "Mã đơn hàng: 261210TOT01\nTổng thanh toán: 45.000đ"
+    assert (
+        is_shopee_vietnam_order_email(
+            from_address="order@shopee.vn",
+            subject="Thông báo giao dịch",
+            html_body=html_item_only,
+            text_body=text_total_and_id,
+        )
+        is True
+    )
+    redacted = strip_html_and_redact_pii(
+        subject="Thông báo giao dịch",
+        html_body=html_item_only,
+        text_body=text_total_and_id,
+        date="2026-12-10",
+    )
+    parsed = asyncio.run(DeterministicShopeeEmailParser().parse(redacted))
+    assert parsed.total_paid == 45_000
+
+    # 2. HTML has only an order confirmation heading (marker); text has total + item (no marker).
+    html_marker_only = "<p>Xác nhận đơn hàng Shopee</p>"
+    text_total_and_item = "Bút bi x1 - 45.000đ\nTổng thanh toán: 45.000đ"
+    assert (
+        is_shopee_vietnam_order_email(
+            from_address="order@shopee.vn",
+            subject="Thông báo mới",
+            html_body=html_marker_only,
+            text_body=text_total_and_item,
+        )
+        is True
+    )
+    selected = _select_preferred_body(
+        html_body=html_marker_only,
+        text_body=text_total_and_item,
+    )
+    assert "45.000đ" in selected
+
+    # 3. Both HTML and text have usable total + items -> HTML wins tie-break.
+    html_complete = (
+        "<p>Đơn hàng #261210TIE01</p>"
+        "<table><tr><td>Bút bi HTML</td><td>1</td><td>45.000₫</td></tr>"
+        "<tr><td>Tổng thanh toán</td><td>45.000₫</td></tr></table>"
+    )
+    text_complete = "Đơn hàng #261210TIE01\nBút bi Text x1 - 45.000đ\nTổng thanh toán: 45.000đ"
+    selected_tie = _select_preferred_body(html_body=html_complete, text_body=text_complete)
+    assert "Bút bi HTML" in selected_tie
+
+
+def test_forwarded_header_blank_run_is_linear_and_preserves_unrelated_headers():
+    import time
+
+    from app.shopee_parser import strip_html_and_redact_pii
+
+    # 1. Many consecutive blank lines between `To:` and recipient should finish in linear time.
+    blank_run = "\n" * 1000
+    text_many_blanks = (
+        f"To:{blank_run}Nguyen Van A <nguyenvana@gmail.com>\n"
+        "Subject: Fwd: Đơn hàng #261210LNR01\n"
+        "Tổng thanh toán: 50.000đ"
+    )
+    started = time.perf_counter()
+    redacted = strip_html_and_redact_pii(
+        subject="Fwd: Đơn hàng #261210LNR01",
+        html_body=None,
+        text_body=text_many_blanks,
+        date="2026-12-10",
+    )
+    elapsed = time.perf_counter() - started
+    assert elapsed < 1.0
+    assert "nguyenvana@gmail.com" not in redacted.redacted_text
+    assert "Nguyen Van A" not in redacted.redacted_text
+    assert "[REDACTED_EMAIL]" in redacted.redacted_text
+
+    # 2. Blank lines followed by an unrelated header must not consume that header.
+    text_unrelated = (
+        "To:\n\n\n"
+        "Mã đơn hàng: 261210LNR02\n"
+        "Tổng thanh toán: 60.000đ"
+    )
+    redacted_unrelated = strip_html_and_redact_pii(
+        subject="Fwd: Đơn hàng #261210LNR02",
+        html_body=None,
+        text_body=text_unrelated,
+        date="2026-12-10",
+    )
+    assert "Mã đơn hàng: 261210LNR02" in redacted_unrelated.redacted_text
+
+
+def test_parse_item_line_preserves_product_names_containing_summary_tokens():
+    import asyncio
+
+    from app.shopee_parser import DeterministicShopeeEmailParser, strip_html_and_redact_pii
+
+    html_body = """
+    <html><body>
+      <p>Đơn hàng #261210VCH01 đã được xác nhận</p>
+      <table>
+        <tr><td>Voucher sticker</td><td>2</td><td>15.000₫</td></tr>
+        <tr><td>Áo giảm giá mùa hè</td><td>1</td><td>99.000₫</td></tr>
+        <tr><td>Phí vận chuyển</td><td>0₫</td></tr>
+        <tr><td>Voucher Shopee</td><td>-10.000₫</td></tr>
+        <tr><td>Tổng thanh toán</td><td>119.000₫</td></tr>
+      </table>
+    </body></html>
+    """
+    redacted = strip_html_and_redact_pii(
+        subject="Xác nhận đơn hàng #261210VCH01",
+        html_body=html_body,
+        text_body=None,
+        date="2026-12-10",
+    )
+    parsed = asyncio.run(DeterministicShopeeEmailParser().parse(redacted))
+    assert parsed.total_paid == 119_000
+    assert parsed.discount_total == 10_000
+    assert [item.name for item in parsed.items] == [
+        "Voucher sticker",
+        "Áo giảm giá mùa hè",
+    ]
+    assert [item.line_total for item in parsed.items] == [30_000, 99_000]
+
+
+def test_confirm_coordinates_with_repository_delete_lock():
+    from app.email_ingest import (
+        EmailIngestService,
+        InMemoryForwardingAliasStore,
+        InMemoryPendingCaptureStore,
+        PendingCaptureReviewRequest,
+    )
+    from app.shopee_parser import ParsedOrderItem, ParsedShopeeEmail
+
+    repo = InMemoryRepository()
+    owner_id = "student-confirm-lock"
+    pending_store = InMemoryPendingCaptureStore()
+    callback_events: list[tuple[str, bool, bool]] = []
+
+    class TrackingLock:
+        def __init__(self, inner):
+            self._inner = inner
+            self.depth = 0
+            self.exits = 0
+
+        def __enter__(self):
+            res = self._inner.__enter__()
+            self.depth += 1
+            return res
+
+        def __exit__(self, exc_type, exc_val, exc_tb):
+            self.depth -= 1
+            res = self._inner.__exit__(exc_type, exc_val, exc_tb)
+            self.exits += 1
+            if self.exits == 1:
+                confirmed_now = any(
+                    c.status == "confirmed" and c.confirmed_transaction_id is not None
+                    for c in pending_store._captures_by_owner.get(owner_id, [])
+                )
+                assert confirmed_now is True
+            return res
+
+    tracking_repo_lock = TrackingLock(repo._lock)
+    repo._lock = tracking_repo_lock  # type: ignore[assignment]
+
+    def _on_tx(uid: str, tx) -> None:
+        # Callback must run outside both repo._lock and pending_store._lock.
+        acquired_pending = pending_store._lock.acquire(blocking=False)
+        if acquired_pending:
+            pending_store._lock.release()
+        callback_events.append((tx.id, tracking_repo_lock.depth > 0, acquired_pending))
+
+    service = EmailIngestService(
+        store=InMemoryForwardingAliasStore(),
+        webhook_secret=None,
+        pending_store=pending_store,
+        repo=repo,
+        on_transaction_recorded=_on_tx,
+    )
+    cap, _ = pending_store.create_pending_capture(
+        owner_id=owner_id,
+        source="shopee_email",
+        platform="shopee",
+        message_id="<m-cfm-race@test>",
+        parsed=ParsedShopeeEmail(
+            external_order_id="ORDERCFM1",
+            merchant="Shopee",
+            order_date=dt.date(2026, 12, 10),
+            total_paid=85_000,
+            shipping_fee=0,
+            discount_total=0,
+            payment_method="cod",
+            items=[
+                ParsedOrderItem(
+                    name="Bút bi",
+                    quantity=1,
+                    unit_price=85_000,
+                    line_total=85_000,
+                    item_category="study",
+                )
+            ],
+        ),
+        needs_review=False,
+        review_reason=None,
+    )
+    assert cap is not None
+
+    review_res = service.review_pending_capture(
+        owner_id,
+        cap.id,
+        PendingCaptureReviewRequest(action="CONFIRM"),
+    )
+    assert review_res.pending_capture.status == "confirmed"
+    assert review_res.transaction is not None
+    assert callback_events == [(review_res.transaction.id, False, True)]
+
+
+
+
+
 

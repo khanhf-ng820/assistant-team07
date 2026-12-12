@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
@@ -89,28 +89,40 @@ export default function PendingReviewScreen() {
   const [errorByCapture, setErrorByCapture] = useState<Record<string, string>>({});
   const [largeConfirmByCapture, setLargeConfirmByCapture] = useState<Record<string, string>>({});
   const [screenError, setScreenError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const resolvedCaptureIdsRef = useRef<Set<string>>(new Set());
+  const refreshSeqRef = useRef(0);
 
   const loadCaptures = useCallback(async () => {
     if (!isApiSessionReady) {
       setLoading(false);
       return;
     }
+    const seq = ++refreshSeqRef.current;
     setLoading(true);
     setScreenError(null);
+    setRefreshError(null);
     try {
       const res = await apiClient.listPendingCaptures();
-      setCaptures(res.items);
+      if (seq !== refreshSeqRef.current) return;
+      const visibleItems = res.items.filter(
+        (item) => !resolvedCaptureIdsRef.current.has(item.id)
+      );
+      setCaptures(visibleItems);
       setDrafts((prev) => {
         const next: Record<string, CaptureDraft> = {};
-        for (const item of res.items) {
+        for (const item of visibleItems) {
           next[item.id] = prev[item.id] ?? buildInitialDraft(item);
         }
         return next;
       });
     } catch (err) {
+      if (seq !== refreshSeqRef.current) return;
       setScreenError(formatApiError(err, REVIEW_ERROR_FALLBACK));
     } finally {
-      setLoading(false);
+      if (seq === refreshSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [apiClient, isApiSessionReady]);
 
@@ -137,18 +149,25 @@ export default function PendingReviewScreen() {
 
   const refreshCapturesSilently = useCallback(async () => {
     if (!isApiSessionReady) return;
+    const seq = ++refreshSeqRef.current;
     try {
       const res = await apiClient.listPendingCaptures();
-      setCaptures(res.items);
+      if (seq !== refreshSeqRef.current) return;
+      const visibleItems = res.items.filter(
+        (item) => !resolvedCaptureIdsRef.current.has(item.id)
+      );
+      setCaptures(visibleItems);
       setDrafts((prev) => {
         const next: Record<string, CaptureDraft> = {};
-        for (const item of res.items) {
+        for (const item of visibleItems) {
           next[item.id] = prev[item.id] ?? buildInitialDraft(item);
         }
         return next;
       });
-    } catch {
-      // Preserve current cards/errors if background refresh fails transiently.
+      setRefreshError(null);
+    } catch (err) {
+      if (seq !== refreshSeqRef.current) return;
+      setRefreshError(formatApiError(err, REVIEW_ERROR_FALLBACK));
     }
   }, [apiClient, isApiSessionReady]);
 
@@ -166,6 +185,7 @@ export default function PendingReviewScreen() {
       });
       try {
         await action();
+        resolvedCaptureIdsRef.current.add(captureId);
         setCaptures((prev) => prev.filter((item) => item.id !== captureId));
       } catch (err) {
         setErrorByCapture((prev) => ({
@@ -316,7 +336,19 @@ export default function PendingReviewScreen() {
             />
           </Card>
         ) : (
-          captures.map((capture) => {
+          <>
+            {refreshError ? (
+              <Card style={styles.errorCard} testID="pending-refresh-error-banner">
+                <Text style={styles.errorText}>{refreshError}</Text>
+                <Button
+                  title="Thử lại"
+                  onPress={() => void refreshCapturesSilently()}
+                  testID="pending-refresh-retry-button"
+                  variant="secondary"
+                />
+              </Card>
+            ) : null}
+            {captures.map((capture) => {
             const draft = drafts[capture.id] ?? buildInitialDraft(capture);
             const isBusy = busyCaptureId === capture.id;
             const captureError = errorByCapture[capture.id];
@@ -599,7 +631,8 @@ export default function PendingReviewScreen() {
                 )}
               </Card>
             );
-          })
+          })}
+          </>
         )}
       </ScrollView>
     </SafeAreaView>

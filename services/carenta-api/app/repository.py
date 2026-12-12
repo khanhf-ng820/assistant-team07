@@ -227,11 +227,23 @@ class InMemoryRepository:
     def create_transaction(
         self, user_id: str, data: TransactionCreate, today: Optional[dt.date] = None
     ) -> TransactionResponse:
+        tx, _ = self.create_transaction_and_run(user_id, data, lambda _tx: None, today=today)
+        return tx
+
+    def create_transaction_and_run(
+        self,
+        user_id: str,
+        data: TransactionCreate,
+        callback: Callable[[TransactionResponse], _T],
+        today: Optional[dt.date] = None,
+    ) -> tuple[TransactionResponse, _T]:
         owner_id = _require_owner_id(user_id)
         with self._lock:
             ledger = self._get_or_create_ledger(owner_id)
             snapshot, _ = self._create_transaction_locked(ledger, data, today or get_current_date())
-        return TransactionResponse(**snapshot)
+            tx = TransactionResponse(**snapshot)
+            result = callback(tx)
+        return tx, result
 
     @staticmethod
     def _existing_for_key(ledger: _OwnerLedger, data: TransactionCreate) -> Optional[dict]:

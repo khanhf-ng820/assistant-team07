@@ -120,15 +120,15 @@ _VND_GROUPED_NUMBER_PATTERN = r"[0-9]{1,3}(?:[.,][0-9]{3})+"
 _VND_CURRENCY_PATTERN = r"(?:đ|₫|vnd)"
 _VND_AMOUNT_RE = rf"({_VND_GROUPED_NUMBER_PATTERN}|[0-9]{{4,}})\s*{_VND_CURRENCY_PATTERN}?"
 _TOTAL_PAID_RE = re.compile(
-    rf"(?:tổng\s*(?:thanh\s*toán|tiền\s*thanh\s*toán|cộng)|total\s*paid)\s*[:：|]?\s*{_VND_AMOUNT_RE}",
+    rf"(?:tổng\s*(?:thanh\s*toán|tiền\s*thanh\s*toán|cộng)|total\s*paid)\s*(?:[:：]\s*)?(?:\|\s*)?{_VND_AMOUNT_RE}",
     re.IGNORECASE,
 )
 _SHIPPING_FEE_RE = re.compile(
-    rf"(?:phí\s*vận\s*chuyển|phí\s*ship|shipping\s*fee)\s*[:：|]?\s*{_VND_AMOUNT_RE}",
+    rf"(?:phí\s*vận\s*chuyển|phí\s*ship|shipping\s*fee)\s*(?:[:：]\s*)?(?:\|\s*)?{_VND_AMOUNT_RE}",
     re.IGNORECASE,
 )
 _DISCOUNT_RE = re.compile(
-    rf"(?:giảm\s*giá|voucher(?:\s*shopee)?|ưu\s*đãi|discount(?:\s*total)?)\s*[:：|]?\s*-?\s*{_VND_AMOUNT_RE}",
+    rf"(?:giảm\s*giá|voucher(?:\s*shopee)?|ưu\s*đãi|discount(?:\s*total)?)\s*(?:[:：]\s*)?(?:\|\s*)?-?\s*{_VND_AMOUNT_RE}",
     re.IGNORECASE,
 )
 _ITEM_LINE_RE = re.compile(
@@ -294,10 +294,11 @@ def _html_to_plain_lines(raw_html: str) -> str:
 
 
 def _body_order_evidence(body: str) -> tuple[int, int, int]:
+    total_match = _TOTAL_PAID_RE.search(body)
+    has_total = 1 if (total_match and _parse_vnd_int(total_match.group(1)) > 0) else 0
     has_items = 1 if any(_parse_item_line(line)[0] is not None for line in body.splitlines()) else 0
-    has_total = 1 if _TOTAL_PAID_RE.search(body) else 0
     has_marker = 1 if _SHOPEE_ORDER_MARKER_RE.search(body) else 0
-    return (has_items, has_total, has_marker)
+    return (has_total, has_items, has_marker)
 
 
 def _select_preferred_body(
@@ -305,7 +306,7 @@ def _select_preferred_body(
     html_body: str | None,
     text_body: str | None,
 ) -> str:
-    """Prefer the richer alternative (items, total, order marker); fall back to html_body."""
+    """Prefer the richer alternative (total, items, order marker); fall back to html_body."""
     html_plain = _html_to_plain_lines(html_body) if html_body and html_body.strip() else ""
     text_plain = text_body.strip() if text_body and text_body.strip() else ""
     if html_plain and text_plain:
@@ -324,8 +325,9 @@ def is_shopee_vietnam_order_email(
 ) -> bool:
     """Pre-LLM filter: allow Shopee Vietnam order emails (auto-forwarded or manual Fwd:)."""
     sender = normalize_email_address(from_address)
-    plain_body = _select_preferred_body(html_body=html_body, text_body=text_body)
-    combined = f"{subject}\n{plain_body}"
+    html_plain = _html_to_plain_lines(html_body) if html_body and html_body.strip() else ""
+    text_plain = text_body.strip() if text_body and text_body.strip() else ""
+    combined = "\n".join(part for part in (subject, html_plain, text_plain) if part)
 
     has_order_marker = bool(_SHOPEE_ORDER_MARKER_RE.search(combined))
     if _is_shopee_domain(sender) and has_order_marker:
@@ -405,6 +407,8 @@ def _extract_names_and_redact(segment: str, captured_names: list[str]) -> str:
         out: list[str] = []
         active_prefix: str | None = None
         field_values: list[str] = []
+        next_nonblank_idx = -1
+        next_nonblank_has_recipient = False
 
         def _flush_header() -> None:
             nonlocal active_prefix, field_values
@@ -441,8 +445,15 @@ def _extract_names_and_redact(segment: str, captured_names: list[str]) -> str:
                 )
                 if not field_values:
                     if not stripped:
-                        next_line = next((cand for cand in lines[idx + 1 :] if cand.strip()), None)
-                        if next_line is not None and _has_recipient_syntax(next_line):
+                        if next_nonblank_idx <= idx:
+                            next_nonblank_idx = idx + 1
+                            while next_nonblank_idx < len(lines) and not lines[next_nonblank_idx].strip():
+                                next_nonblank_idx += 1
+                            next_nonblank_has_recipient = (
+                                next_nonblank_idx < len(lines)
+                                and _has_recipient_syntax(lines[next_nonblank_idx])
+                            )
+                        if next_nonblank_has_recipient:
                             continue
                     elif not is_boundary:
                         field_values.append(stripped)
@@ -658,22 +669,36 @@ def _parse_order_date(raw_date: str | None) -> dt.date:
         return fallback
 
 
-_SUMMARY_SKIP_TOKENS = ("tổng", "phí vận chuyển", "phí ship", "giảm giá", "voucher", "mã đơn")
+_SUMMARY_LABEL_RE = re.compile(
+    r"(?:tổng(?:\s*(?:thanh\s*toán|tiền\s*hàng|tiền\s*thanh\s*toán|cộng))?"
+    r"|phí\s*(?:vận\s*chuyển|ship)"
+    r"|giảm\s*giá(?:\s*(?:voucher(?:\s*shopee)?|shopee))?"
+    r"|voucher(?:\s*(?:shopee|shop|của\s*shop))?"
+    r"|ưu\s*đãi"
+    r"|mã\s*đơn(?:\s*hàng)?"
+    r"|total\s*paid"
+    r"|shipping\s*fee"
+    r"|discount(?:\s*total)?)\s*[:：]?",
+    re.IGNORECASE,
+)
+
+
+def _is_summary_label(text: str) -> bool:
+    return bool(_SUMMARY_LABEL_RE.fullmatch(text.strip()))
 
 
 def _parse_item_line(line: str) -> tuple[ParsedOrderItem | None, bool]:
     """Parse an HTML table item row or plain-text item line into (item, zero_qty_partial)."""
-    if any(skip in line.lower() for skip in _SUMMARY_SKIP_TOKENS):
-        return None, False
-
     table_match = _TABLE_ITEM_ROW_RE.match(line)
     if table_match:
         name = table_match.group(1).strip()
+        if not name or _is_summary_label(name):
+            return None, False
         qty = int(table_match.group(2))
         if qty <= 0:
             return None, True
         unit_price = _parse_vnd_int(table_match.group(3))
-        if not name or unit_price <= 0:
+        if unit_price <= 0:
             return None, False
         return (
             ParsedOrderItem(
@@ -686,15 +711,20 @@ def _parse_item_line(line: str) -> tuple[ParsedOrderItem | None, bool]:
             False,
         )
 
+    if "|" in line:
+        return None, False
+
     item_match = _ITEM_LINE_RE.match(line)
     if not item_match:
         return None, False
     name = item_match.group(1).strip()
+    if not name or _is_summary_label(name):
+        return None, False
     qty = int(item_match.group(2)) if item_match.group(2) else 1
     if qty <= 0:
         return None, True
     line_total = _parse_vnd_int(item_match.group(3))
-    if not name or line_total <= 0:
+    if line_total <= 0:
         return None, False
     unit_price = line_total // qty
     return (

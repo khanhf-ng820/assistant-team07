@@ -885,32 +885,38 @@ class InMemoryPendingCaptureStore:
                     idempotency_key=f"pending-capture:{capture.id}",
                     confirm_large_amount=payload.confirm_large_amount,
                 )
+                def _commit_confirmed_capture(created: TransactionResponse) -> PendingCaptureResponse:
+                    updated_items = [
+                        item.model_copy(
+                            update={
+                                "item_category": payload.item_categories.get(
+                                    item.id, item.item_category
+                                ),
+                                "transaction_id": created.id,
+                            }
+                        )
+                        for item in capture.order_items
+                    ]
+                    confirmed = capture.model_copy(
+                        update={
+                            "status": "confirmed",
+                            "confirmed_transaction_id": created.id,
+                            "order_items": updated_items,
+                        }
+                    )
+                    owner_list[target_idx] = confirmed
+                    return confirmed
+
                 try:
-                    created_tx = repo.create_transaction(owner_id, tx_create)
+                    created_tx, updated_capture = repo.create_transaction_and_run(
+                        owner_id, tx_create, _commit_confirmed_capture
+                    )
                 except IdempotencyConflictError as exc:
                     raise ApiHttpError(409, "IDEMPOTENCY_CONFLICT", str(exc)) from exc
                 except DeletedIdempotencyKeyError as exc:
                     raise ApiHttpError(410, "IDEMPOTENCY_KEY_DELETED", str(exc)) from exc
                 except FinancialInputError as exc:
                     raise ApiHttpError(422, exc.code, exc.message) from exc
-
-                updated_items = [
-                    item.model_copy(
-                        update={
-                            "item_category": payload.item_categories.get(item.id, item.item_category),
-                            "transaction_id": created_tx.id,
-                        }
-                    )
-                    for item in capture.order_items
-                ]
-                updated_capture = capture.model_copy(
-                    update={
-                        "status": "confirmed",
-                        "confirmed_transaction_id": created_tx.id,
-                        "order_items": updated_items,
-                    }
-                )
-                owner_list[target_idx] = updated_capture
 
         if attached_response is not None:
             if on_items_attached is not None:

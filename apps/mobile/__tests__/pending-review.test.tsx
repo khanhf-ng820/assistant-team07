@@ -683,4 +683,173 @@ describe('PendingReviewScreen (#148)', () => {
     });
     expect(getByTestId('note-input-cap-claim-2').props.value).toBe('Unsaved claim-2 note');
   });
+
+  it('prevents delayed refresh responses from restoring captures reviewed while refresh was in flight', async () => {
+    const sharedCandidate = {
+      id: 'tx-race-shared',
+      amount: 135000,
+      category: 'shopping',
+      date: '2026-12-10',
+      note: 'Shared race candidate',
+    };
+    const capA: PendingCaptureResponse = {
+      ...SAMPLE_SHOPEEPAY_CAPTURE,
+      id: 'cap-race-a',
+      external_order_id: '261210RACEA',
+      matched_transaction_id: 'tx-race-shared',
+      duplicate_candidate: sharedCandidate,
+    };
+    const capB: PendingCaptureResponse = {
+      ...SAMPLE_SHOPEEPAY_CAPTURE,
+      id: 'cap-race-b',
+      external_order_id: '261210RACEB',
+      matched_transaction_id: null,
+      duplicate_candidate: null,
+    };
+    const capC: PendingCaptureResponse = {
+      ...SAMPLE_SHOPEEPAY_CAPTURE,
+      id: 'cap-race-c',
+      external_order_id: '261210RACEC',
+      matched_transaction_id: 'tx-race-shared',
+      duplicate_candidate: sharedCandidate,
+    };
+
+    let resolveDelayedRefresh!: (value: PendingCaptureListResponse) => void;
+    const delayedRefreshPromise = new Promise<PendingCaptureListResponse>((resolve) => {
+      resolveDelayedRefresh = resolve;
+    });
+
+    const listPendingCaptures = jest
+      .fn<Promise<PendingCaptureListResponse>, []>()
+      .mockResolvedValueOnce({
+        items: [capA, capB, capC],
+        total_count: 3,
+        total_amount: 405000,
+      })
+      .mockReturnValueOnce(delayedRefreshPromise);
+
+    const reviewPendingCapture = jest.fn(
+      async (captureId: string): Promise<PendingCaptureReviewResponse> => ({
+        pending_capture: {
+          ...(captureId === 'cap-race-a' ? capA : capB),
+          status: captureId === 'cap-race-a' ? 'attached' : 'ignored',
+        },
+        transaction: null,
+        budget_summary: null,
+      })
+    );
+
+    const runtime = createMockRuntime({ listPendingCaptures, reviewPendingCapture });
+    const { getByTestId, queryByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <PendingReviewScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('pending-capture-card-cap-race-a')).toBeTruthy();
+      expect(getByTestId('pending-capture-card-cap-race-b')).toBeTruthy();
+      expect(getByTestId('pending-capture-card-cap-race-c')).toBeTruthy();
+    });
+
+    await fireEvent.changeText(getByTestId('note-input-cap-race-c'), 'Unsaved race note C');
+    // Attach A starts delayedRefreshPromise.
+    await fireEvent.press(getByTestId('attach-button-cap-race-a'));
+    await waitFor(() => {
+      expect(listPendingCaptures).toHaveBeenCalledTimes(2);
+    });
+
+    // While A's refresh is still in flight, user ignores B.
+    await fireEvent.press(getByTestId('ignore-button-cap-race-b'));
+    await waitFor(() => {
+      expect(queryByTestId('pending-capture-card-cap-race-b')).toBeNull();
+    });
+
+    // Delayed refresh resolves with snapshot containing B and updated C.
+    resolveDelayedRefresh({
+      items: [
+        capB,
+        { ...capC, matched_transaction_id: null, duplicate_candidate: null },
+      ],
+      total_count: 2,
+      total_amount: 270000,
+    });
+
+    await waitFor(() => {
+      expect(queryByTestId('duplicate-banner-cap-race-c')).toBeNull();
+    });
+    expect(queryByTestId('pending-capture-card-cap-race-b')).toBeNull();
+    expect(getByTestId('note-input-cap-race-c').props.value).toBe('Unsaved race note C');
+  });
+
+  it('shows a nonblocking error with retry when candidate refresh fails and clears it on retry', async () => {
+    const sharedCandidate = {
+      id: 'tx-err-shared',
+      amount: 135000,
+      category: 'shopping',
+      date: '2026-12-10',
+      note: 'Shared err candidate',
+    };
+    const cap1: PendingCaptureResponse = {
+      ...SAMPLE_SHOPEEPAY_CAPTURE,
+      id: 'cap-ref-err-1',
+      matched_transaction_id: 'tx-err-shared',
+      duplicate_candidate: sharedCandidate,
+    };
+    const cap2: PendingCaptureResponse = {
+      ...SAMPLE_SHOPEEPAY_CAPTURE,
+      id: 'cap-ref-err-2',
+      external_order_id: '261210ERR222',
+      matched_transaction_id: 'tx-err-shared',
+      duplicate_candidate: sharedCandidate,
+    };
+
+    const listPendingCaptures = jest
+      .fn<Promise<PendingCaptureListResponse>, []>()
+      .mockResolvedValueOnce({
+        items: [cap1, cap2],
+        total_count: 2,
+        total_amount: 270000,
+      })
+      .mockRejectedValueOnce(new Error('Network timeout'))
+      .mockResolvedValueOnce({
+        items: [{ ...cap2, matched_transaction_id: null, duplicate_candidate: null }],
+        total_count: 1,
+        total_amount: 135000,
+      });
+
+    const reviewPendingCapture = jest.fn(
+      async (): Promise<PendingCaptureReviewResponse> => ({
+        pending_capture: { ...cap1, status: 'attached', confirmed_transaction_id: 'tx-err-shared' },
+        transaction: null,
+        budget_summary: null,
+      })
+    );
+
+    const runtime = createMockRuntime({ listPendingCaptures, reviewPendingCapture });
+    const { getByTestId, queryByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <PendingReviewScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('pending-capture-card-cap-ref-err-2')).toBeTruthy();
+    });
+    await fireEvent.changeText(getByTestId('note-input-cap-ref-err-2'), 'Keep draft on refresh error');
+
+    await fireEvent.press(getByTestId('attach-button-cap-ref-err-1'));
+    await waitFor(() => {
+      expect(getByTestId('pending-refresh-error-banner')).toBeTruthy();
+    });
+    expect(getByTestId('pending-capture-card-cap-ref-err-2')).toBeTruthy();
+    expect(getByTestId('note-input-cap-ref-err-2').props.value).toBe('Keep draft on refresh error');
+
+    await fireEvent.press(getByTestId('pending-refresh-retry-button'));
+    await waitFor(() => {
+      expect(queryByTestId('pending-refresh-error-banner')).toBeNull();
+      expect(queryByTestId('duplicate-banner-cap-ref-err-2')).toBeNull();
+    });
+    expect(getByTestId('note-input-cap-ref-err-2').props.value).toBe('Keep draft on refresh error');
+  });
 });
