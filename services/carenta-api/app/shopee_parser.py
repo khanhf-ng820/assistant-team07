@@ -457,11 +457,17 @@ def _is_unambiguous_item_boundary(line: str) -> bool:
     return has_quantity or has_grouped_price
 
 
-_BARE_POSTAL_CODE_RE = re.compile(r"^\s*\d{5,6}\s*$")
-
-
 def _is_address_terminator(line: str) -> bool:
     return bool(_ADDRESS_BOUNDARY_RE.match(line) or _is_unambiguous_item_boundary(line))
+
+
+def _is_sibling_paragraph_item_boundary(line: str) -> bool:
+    if _is_address_terminator(line):
+        return True
+    match = _ITEM_LINE_RE.match(line)
+    if not match:
+        return False
+    return not bool(_ADDRESS_CONTINUATION_HINT_RE.search(match.group(1)))
 
 
 def _redact_multiline_addresses(segment: str) -> str:
@@ -484,15 +490,13 @@ def _redact_multiline_addresses(segment: str) -> str:
                 out.append("")
                 out.append(line)
                 continue
-            if not _is_address_terminator(line) and (
-                _ADDRESS_CONTINUATION_HINT_RE.search(line) or _BARE_POSTAL_CODE_RE.match(line)
-            ):
-                in_address_block = True
+            if _is_sibling_paragraph_item_boundary(line):
                 after_address_blank = False
+                out.append("")
+                out.append(line)
                 continue
+            in_address_block = True
             after_address_blank = False
-            out.append("")
-            out.append(line)
             continue
         if in_address_block:
             if not line.strip():
