@@ -2215,7 +2215,7 @@ def test_html_address_continuation_in_sibling_paragraph_is_redacted_while_item_s
                 "<p>Địa chỉ giao hàng: 123 Nguyễn Huệ</p>"
                 "<p>- Phường Bến Nghé - 70000</p>"
                 "<p>Quận 1, TP. Hồ Chí Minh</p>"
-                "<p>- Bút bi - 15000</p>"
+                "<p>- Bút bi - 15.000đ</p>"
                 "<p>Mã đơn hàng: 261210ADDR5</p>"
                 "<p>Tổng thanh toán: 15.000đ</p>"
                 "</body></html>"
@@ -2231,7 +2231,7 @@ def test_html_address_continuation_in_sibling_paragraph_is_redacted_while_item_s
     assert "70000" not in redacted
     assert "Quận 1" not in redacted
     assert "Hồ Chí Minh" not in redacted
-    assert "- Bút bi - 15000" in redacted
+    assert "- Bút bi - 15.000đ" in redacted
     assert "261210ADDR5" in redacted
     assert "15.000đ" in redacted
 
@@ -2275,8 +2275,9 @@ def test_html_unhinted_address_continuation_in_sibling_paragraph_is_redacted_whi
             "html_body": (
                 "<html><body>"
                 "<p>Địa chỉ giao hàng: Phường Bến Nghé</p>"
-                "<p>123 Nguyễn Huệ</p>"
-                "<p>70000</p>"
+                "<p>123 Nguyễn Huệ - 70000</p>"
+                "<p>- Nguyễn Huệ - 70000</p>"
+                "<p>Chi tiết đơn hàng:</p>"
                 "<p>- Bút bi - 15000</p>"
                 "<p>Mã đơn hàng: 261210ADDR6</p>"
                 "<p>Tổng thanh toán: 15.000đ</p>"
@@ -2290,6 +2291,7 @@ def test_html_unhinted_address_continuation_in_sibling_paragraph_is_redacted_whi
     redacted = seen_inputs[0].redacted_text
     assert "Phường Bến Nghé" not in redacted
     assert "123 Nguyễn Huệ" not in redacted
+    assert "Nguyễn Huệ" not in redacted
     assert "70000" not in redacted
     assert "- Bút bi - 15000" in redacted
     assert "261210ADDR6" in redacted

@@ -461,15 +461,6 @@ def _is_address_terminator(line: str) -> bool:
     return bool(_ADDRESS_BOUNDARY_RE.match(line) or _is_unambiguous_item_boundary(line))
 
 
-def _is_sibling_paragraph_item_boundary(line: str) -> bool:
-    if _is_address_terminator(line):
-        return True
-    match = _ITEM_LINE_RE.match(line)
-    if not match:
-        return False
-    return not bool(_ADDRESS_CONTINUATION_HINT_RE.search(match.group(1)))
-
-
 def _redact_multiline_addresses(segment: str) -> str:
     lines = segment.splitlines()
     out: list[str] = []
@@ -490,7 +481,7 @@ def _redact_multiline_addresses(segment: str) -> str:
                 out.append("")
                 out.append(line)
                 continue
-            if _is_sibling_paragraph_item_boundary(line):
+            if _is_address_terminator(line):
                 after_address_blank = False
                 out.append("")
                 out.append(line)
