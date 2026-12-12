@@ -6,6 +6,7 @@ import type {
   PendingCaptureResponse,
   PendingCaptureReviewResponse,
 } from '../src/api/contracts';
+import { ApiError } from '../src/api/errors';
 import { AuthProvider } from '../src/auth/AuthContext';
 import type { CarentaApiClient, CarentaRuntime } from '../src/runtime/carentaRuntime';
 
@@ -522,5 +523,164 @@ describe('PendingReviewScreen (#148)', () => {
         confirm_large_amount: true,
       })
     );
+  });
+
+  it('refreshes duplicate candidates after ATTACH success while preserving unsaved edits on remaining cards', async () => {
+    const sharedCandidate = {
+      id: 'tx-existing-shared',
+      amount: 135000,
+      category: 'shopping',
+      date: '2026-12-10',
+      note: 'Shared candidate',
+    };
+    const cap1: PendingCaptureResponse = {
+      ...SAMPLE_SHOPEEPAY_CAPTURE,
+      id: 'cap-att-1',
+      matched_transaction_id: 'tx-existing-shared',
+      duplicate_candidate: sharedCandidate,
+    };
+    const cap2: PendingCaptureResponse = {
+      ...SAMPLE_SHOPEEPAY_CAPTURE,
+      id: 'cap-att-2',
+      external_order_id: '261210XYZ999',
+      matched_transaction_id: 'tx-existing-shared',
+      duplicate_candidate: sharedCandidate,
+    };
+    const cap2Refreshed: PendingCaptureResponse = {
+      ...cap2,
+      matched_transaction_id: null,
+      duplicate_candidate: null,
+    };
+
+    const listPendingCaptures = jest
+      .fn<Promise<PendingCaptureListResponse>, []>()
+      .mockResolvedValueOnce({
+        items: [cap1, cap2],
+        total_count: 2,
+        total_amount: 270000,
+      })
+      .mockResolvedValueOnce({
+        items: [cap2Refreshed],
+        total_count: 1,
+        total_amount: 135000,
+      });
+
+    const reviewPendingCapture = jest.fn(
+      async (): Promise<PendingCaptureReviewResponse> => ({
+        pending_capture: {
+          ...cap1,
+          status: 'attached',
+          confirmed_transaction_id: 'tx-existing-shared',
+        },
+        transaction: {
+          id: 'tx-existing-shared',
+          amount: 135000,
+          kind: 'expense',
+          category: 'shopping',
+          date: '2026-12-10',
+          note: 'Shared candidate',
+          idempotency_key: 'manual-shared',
+          created_at: '2026-12-10T08:00:00Z',
+        },
+        budget_summary: null,
+      })
+    );
+
+    const runtime = createMockRuntime({ listPendingCaptures, reviewPendingCapture });
+    const { getByTestId, queryByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <PendingReviewScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('duplicate-banner-cap-att-1')).toBeTruthy();
+      expect(getByTestId('duplicate-banner-cap-att-2')).toBeTruthy();
+    });
+
+    await fireEvent.changeText(getByTestId('note-input-cap-att-2'), 'Unsaved note on card 2');
+    await fireEvent.press(getByTestId('attach-button-cap-att-1'));
+
+    await waitFor(() => {
+      expect(listPendingCaptures).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(queryByTestId('pending-capture-card-cap-att-1')).toBeNull();
+      expect(queryByTestId('duplicate-banner-cap-att-2')).toBeNull();
+    });
+    expect(getByTestId('note-input-cap-att-2').props.value).toBe('Unsaved note on card 2');
+  });
+
+  it('refreshes duplicate candidates after TARGET_TRANSACTION_ALREADY_CLAIMED while preserving unsaved edits', async () => {
+    const sharedCandidate = {
+      id: 'tx-claimed-1',
+      amount: 135000,
+      category: 'shopping',
+      date: '2026-12-10',
+      note: 'Claimed candidate',
+    };
+    const cap1: PendingCaptureResponse = {
+      ...SAMPLE_SHOPEEPAY_CAPTURE,
+      id: 'cap-claim-1',
+      matched_transaction_id: 'tx-claimed-1',
+      duplicate_candidate: sharedCandidate,
+    };
+    const cap2: PendingCaptureResponse = {
+      ...SAMPLE_SHOPEEPAY_CAPTURE,
+      id: 'cap-claim-2',
+      external_order_id: '261210CLM222',
+      matched_transaction_id: 'tx-claimed-1',
+      duplicate_candidate: sharedCandidate,
+    };
+
+    const listPendingCaptures = jest
+      .fn<Promise<PendingCaptureListResponse>, []>()
+      .mockResolvedValueOnce({
+        items: [cap1, cap2],
+        total_count: 2,
+        total_amount: 270000,
+      })
+      .mockResolvedValueOnce({
+        items: [
+          { ...cap1, matched_transaction_id: null, duplicate_candidate: null },
+          { ...cap2, matched_transaction_id: null, duplicate_candidate: null },
+        ],
+        total_count: 2,
+        total_amount: 270000,
+      });
+
+    const reviewPendingCapture = jest.fn(async () => {
+      throw new ApiError({
+        code: 'TARGET_TRANSACTION_ALREADY_CLAIMED',
+        message: 'Target transaction is already linked to another captured order.',
+        status: 409,
+        retryable: false,
+      });
+    });
+
+    const runtime = createMockRuntime({ listPendingCaptures, reviewPendingCapture });
+    const { getByTestId, queryByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <PendingReviewScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('duplicate-banner-cap-claim-1')).toBeTruthy();
+      expect(getByTestId('duplicate-banner-cap-claim-2')).toBeTruthy();
+    });
+
+    await fireEvent.changeText(getByTestId('note-input-cap-claim-2'), 'Unsaved claim-2 note');
+    await fireEvent.press(getByTestId('attach-button-cap-claim-1'));
+
+    await waitFor(() => {
+      expect(listPendingCaptures).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(getByTestId('error-cap-claim-1')).toBeTruthy();
+      expect(queryByTestId('duplicate-banner-cap-claim-1')).toBeNull();
+      expect(queryByTestId('duplicate-banner-cap-claim-2')).toBeNull();
+    });
+    expect(getByTestId('note-input-cap-claim-2').props.value).toBe('Unsaved claim-2 note');
   });
 });

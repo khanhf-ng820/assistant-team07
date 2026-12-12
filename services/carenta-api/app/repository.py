@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 import datetime as dt
 import threading
 import uuid
-from typing import Optional
+from typing import Callable, Optional, TypeVar
 
 from app.budget import (
     calculate_budget_recovery,
@@ -140,6 +140,9 @@ def _require_owner_id(user_id: str) -> str:
     if not cleaned:
         raise ValueError("user_id must be a non-empty string")
     return cleaned
+
+
+_T = TypeVar("_T")
 
 
 class InMemoryRepository:
@@ -428,16 +431,20 @@ class InMemoryRepository:
         return [TransactionResponse(**item) for item in items], revision
 
     def get_transaction(self, user_id: str, tx_id: str) -> Optional[TransactionResponse]:
+        return self.run_with_transaction_lock(user_id, tx_id, lambda tx: tx)
+
+    def run_with_transaction_lock(
+        self,
+        user_id: str,
+        tx_id: str,
+        callback: Callable[[Optional[TransactionResponse]], _T],
+    ) -> _T:
         owner_id = _require_owner_id(user_id)
         with self._lock:
             ledger = self._ledgers.get(owner_id)
-            if ledger is None:
-                return None
-            record = ledger.transactions.get(tx_id)
-            snapshot = dict(record) if record else None
-        if snapshot:
-            return TransactionResponse(**snapshot)
-        return None
+            record = ledger.transactions.get(tx_id) if ledger is not None else None
+            tx = TransactionResponse(**dict(record)) if record else None
+            return callback(tx)
 
     def delete_transaction(self, user_id: str, tx_id: str) -> bool:
         owner_id = _require_owner_id(user_id)

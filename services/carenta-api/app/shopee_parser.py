@@ -120,19 +120,23 @@ _VND_GROUPED_NUMBER_PATTERN = r"[0-9]{1,3}(?:[.,][0-9]{3})+"
 _VND_CURRENCY_PATTERN = r"(?:đ|₫|vnd)"
 _VND_AMOUNT_RE = rf"({_VND_GROUPED_NUMBER_PATTERN}|[0-9]{{4,}})\s*{_VND_CURRENCY_PATTERN}?"
 _TOTAL_PAID_RE = re.compile(
-    rf"(?:tổng\s*(?:thanh\s*toán|tiền\s*thanh\s*toán|cộng)|total\s*paid)\s*[:：]?\s*{_VND_AMOUNT_RE}",
+    rf"(?:tổng\s*(?:thanh\s*toán|tiền\s*thanh\s*toán|cộng)|total\s*paid)\s*[:：|]?\s*{_VND_AMOUNT_RE}",
     re.IGNORECASE,
 )
 _SHIPPING_FEE_RE = re.compile(
-    rf"(?:phí\s*vận\s*chuyển|phí\s*ship|shipping\s*fee)\s*[:：]?\s*{_VND_AMOUNT_RE}",
+    rf"(?:phí\s*vận\s*chuyển|phí\s*ship|shipping\s*fee)\s*[:：|]?\s*{_VND_AMOUNT_RE}",
     re.IGNORECASE,
 )
 _DISCOUNT_RE = re.compile(
-    rf"(?:giảm\s*giá|voucher(?:\s*shopee)?|ưu\s*đãi|discount(?:\s*total)?)\s*[:：]?\s*-?\s*{_VND_AMOUNT_RE}",
+    rf"(?:giảm\s*giá|voucher(?:\s*shopee)?|ưu\s*đãi|discount(?:\s*total)?)\s*[:：|]?\s*-?\s*{_VND_AMOUNT_RE}",
     re.IGNORECASE,
 )
 _ITEM_LINE_RE = re.compile(
     rf"^\s*(?:[-*•]|\d+[.)])?\s*(.+?)\s*(?:x\s*(\d+))?\s*[-–—:]\s*{_VND_AMOUNT_RE}\s*$",
+    re.IGNORECASE,
+)
+_TABLE_ITEM_ROW_RE = re.compile(
+    rf"^\s*(.+?)\s*\|\s*(?:x\s*)?(\d+)\s*\|\s*{_VND_AMOUNT_RE}\s*$",
     re.IGNORECASE,
 )
 
@@ -215,6 +219,7 @@ class _PlainTextHTMLParser(HTMLParser):
         super().__init__(convert_charrefs=False)
         self._skip_stack: list[str] = []
         self._skip_counts: dict[str, int] = {}
+        self._row_has_cell_stack: list[bool] = []
         self._chunks: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -223,8 +228,15 @@ class _PlainTextHTMLParser(HTMLParser):
             self._skip_stack.append(lowered)
             self._skip_counts[lowered] = self._skip_counts.get(lowered, 0) + 1
             return
-        if not self._skip_stack and lowered in _BLOCK_BREAK_TAGS:
-            self._chunks.append("\n" if lowered == "br" else "\n\n")
+        if not self._skip_stack:
+            if lowered == "tr":
+                self._row_has_cell_stack.append(False)
+            elif lowered in ("td", "th") and self._row_has_cell_stack:
+                if self._row_has_cell_stack[-1]:
+                    self._chunks.append(" | ")
+                self._row_has_cell_stack[-1] = True
+            if lowered in _BLOCK_BREAK_TAGS:
+                self._chunks.append("\n" if lowered == "br" else "\n\n")
 
     def handle_endtag(self, tag: str) -> None:
         lowered = tag.lower()
@@ -236,8 +248,11 @@ class _PlainTextHTMLParser(HTMLParser):
                     if popped == lowered:
                         break
             return
-        if not self._skip_stack and lowered in _BLOCK_BREAK_TAGS:
-            self._chunks.append("\n" if lowered == "br" else "\n\n")
+        if not self._skip_stack:
+            if lowered == "tr" and self._row_has_cell_stack:
+                self._row_has_cell_stack.pop()
+            if lowered in _BLOCK_BREAK_TAGS:
+                self._chunks.append("\n" if lowered == "br" else "\n\n")
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         lowered = tag.lower()
@@ -278,18 +293,23 @@ def _html_to_plain_lines(raw_html: str) -> str:
     return "\n".join(lines)
 
 
+def _body_order_evidence(body: str) -> tuple[int, int, int]:
+    has_items = 1 if any(_parse_item_line(line)[0] is not None for line in body.splitlines()) else 0
+    has_total = 1 if _TOTAL_PAID_RE.search(body) else 0
+    has_marker = 1 if _SHOPEE_ORDER_MARKER_RE.search(body) else 0
+    return (has_items, has_total, has_marker)
+
+
 def _select_preferred_body(
     *,
     html_body: str | None,
     text_body: str | None,
 ) -> str:
-    """Prefer html_body when it contains order data (or text_body lacks it); fall back to text_body."""
+    """Prefer the richer alternative (items, total, order marker); fall back to html_body."""
     html_plain = _html_to_plain_lines(html_body) if html_body and html_body.strip() else ""
     text_plain = text_body.strip() if text_body and text_body.strip() else ""
     if html_plain and text_plain:
-        html_has_order = bool(_SHOPEE_ORDER_MARKER_RE.search(html_plain))
-        text_has_order = bool(_SHOPEE_ORDER_MARKER_RE.search(text_plain))
-        if not html_has_order and text_has_order:
+        if _body_order_evidence(text_plain) > _body_order_evidence(html_plain):
             return text_plain
         return html_plain
     return html_plain or text_plain
@@ -363,6 +383,23 @@ def _extract_names_and_redact(segment: str, captured_names: list[str]) -> str:
             return ", ".join(formatted)
         return None
 
+    def _has_recipient_syntax(candidate: str) -> bool:
+        if (
+            _FORWARDED_HEADER_RE.match(candidate)
+            or _NON_ADDRESS_HEADER_RE.match(candidate)
+            or _ITEM_LINE_RE.match(candidate)
+            or _TABLE_ITEM_ROW_RE.match(candidate)
+        ):
+            return False
+        has_angle_email = bool(_ANGLE_EMAIL_RE.search(candidate))
+        if not has_angle_email and _ADDRESS_BOUNDARY_RE.match(candidate):
+            return False
+        return bool(
+            has_angle_email
+            or _PERSONAL_EMAIL_RE.search(candidate)
+            or re.search(r"[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+", candidate)
+        )
+
     def _redact_forwarded_headers(text: str) -> str:
         lines = text.splitlines()
         out: list[str] = []
@@ -384,7 +421,7 @@ def _extract_names_and_redact(segment: str, captured_names: list[str]) -> str:
             active_prefix = None
             field_values = []
 
-        for line in lines:
+        for idx, line in enumerate(lines):
             header_match = _FORWARDED_HEADER_RE.match(line)
             if header_match:
                 _flush_header()
@@ -403,7 +440,11 @@ def _extract_names_and_redact(segment: str, captured_names: list[str]) -> str:
                     or _ITEM_LINE_RE.match(line)
                 )
                 if not field_values:
-                    if not is_boundary:
+                    if not stripped:
+                        next_line = next((cand for cand in lines[idx + 1 :] if cand.strip()), None)
+                        if next_line is not None and _has_recipient_syntax(next_line):
+                            continue
+                    elif not is_boundary:
                         field_values.append(stripped)
                         continue
                 else:
@@ -443,6 +484,9 @@ _ADDRESS_CONTINUATION_HINT_RE = re.compile(
 
 
 def _is_unambiguous_item_boundary(line: str) -> bool:
+    table_match = _TABLE_ITEM_ROW_RE.match(line)
+    if table_match:
+        return int(table_match.group(2)) > 0 and _parse_vnd_int(table_match.group(3)) > 0
     match = _ITEM_LINE_RE.match(line)
     if not match:
         return False
@@ -477,9 +521,6 @@ def _redact_multiline_addresses(segment: str) -> str:
             continue
         if after_address_blank:
             if not line.strip():
-                after_address_blank = False
-                out.append("")
-                out.append(line)
                 continue
             if _is_address_terminator(line):
                 after_address_blank = False
@@ -617,6 +658,57 @@ def _parse_order_date(raw_date: str | None) -> dt.date:
         return fallback
 
 
+_SUMMARY_SKIP_TOKENS = ("tổng", "phí vận chuyển", "phí ship", "giảm giá", "voucher", "mã đơn")
+
+
+def _parse_item_line(line: str) -> tuple[ParsedOrderItem | None, bool]:
+    """Parse an HTML table item row or plain-text item line into (item, zero_qty_partial)."""
+    if any(skip in line.lower() for skip in _SUMMARY_SKIP_TOKENS):
+        return None, False
+
+    table_match = _TABLE_ITEM_ROW_RE.match(line)
+    if table_match:
+        name = table_match.group(1).strip()
+        qty = int(table_match.group(2))
+        if qty <= 0:
+            return None, True
+        unit_price = _parse_vnd_int(table_match.group(3))
+        if not name or unit_price <= 0:
+            return None, False
+        return (
+            ParsedOrderItem(
+                name=name,
+                quantity=qty,
+                unit_price=unit_price,
+                line_total=qty * unit_price,
+                item_category=_classify_item_category(name),
+            ),
+            False,
+        )
+
+    item_match = _ITEM_LINE_RE.match(line)
+    if not item_match:
+        return None, False
+    name = item_match.group(1).strip()
+    qty = int(item_match.group(2)) if item_match.group(2) else 1
+    if qty <= 0:
+        return None, True
+    line_total = _parse_vnd_int(item_match.group(3))
+    if not name or line_total <= 0:
+        return None, False
+    unit_price = line_total // qty
+    return (
+        ParsedOrderItem(
+            name=name,
+            quantity=qty,
+            unit_price=unit_price,
+            line_total=line_total,
+            item_category=_classify_item_category(name),
+        ),
+        False,
+    )
+
+
 class DeterministicShopeeEmailParser:
     """Deterministic parser for CI, Local Dev Mode, and fallback when Gemini is unconfigured."""
 
@@ -656,32 +748,11 @@ class DeterministicShopeeEmailParser:
         extraction_partial = False
         items: list[ParsedOrderItem] = []
         for line in text.splitlines():
-            if any(
-                skip in line.lower()
-                for skip in ("tổng", "phí vận chuyển", "phí ship", "giảm giá", "voucher", "mã đơn")
-            ):
-                continue
-            item_match = _ITEM_LINE_RE.match(line)
-            if not item_match:
-                continue
-            name = item_match.group(1).strip()
-            qty = int(item_match.group(2)) if item_match.group(2) else 1
-            if qty <= 0:
+            parsed_item, zero_qty_partial = _parse_item_line(line)
+            if zero_qty_partial:
                 extraction_partial = True
-                continue
-            line_total = _parse_vnd_int(item_match.group(3))
-            if not name or line_total <= 0:
-                continue
-            unit_price = line_total // qty
-            items.append(
-                ParsedOrderItem(
-                    name=name,
-                    quantity=qty,
-                    unit_price=unit_price,
-                    line_total=line_total,
-                    item_category=_classify_item_category(name),
-                )
-            )
+            if parsed_item is not None:
+                items.append(parsed_item)
 
         order_date = _parse_order_date(parser_input.date)
 

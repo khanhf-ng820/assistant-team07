@@ -2541,3 +2541,397 @@ def test_overlapping_duplicate_message_id_returns_retryable_503_when_first_parse
 
     asyncio.run(_run())
 
+
+def test_deterministic_parser_extracts_html_table_items_from_shopee_fixture():
+    from email import message_from_bytes
+    from pathlib import Path
+
+    from app.shopee_parser import (
+        DeterministicShopeeEmailParser,
+        evaluate_math_cross_check,
+        strip_html_and_redact_pii,
+    )
+
+    fixture_path = (
+        Path(__file__).resolve().parents[2]
+        / "carenta-email-worker"
+        / "test"
+        / "fixtures"
+        / "shopee-order.eml"
+    )
+    msg = message_from_bytes(fixture_path.read_bytes())
+    text_body = None
+    html_body = None
+    for part in msg.walk():
+        ctype = part.get_content_type()
+        payload = part.get_payload(decode=True)
+        if not payload:
+            continue
+        decoded = payload.decode(part.get_content_charset() or "utf-8")
+        if ctype == "text/plain":
+            text_body = decoded
+        elif ctype == "text/html":
+            html_body = decoded
+
+    redacted = strip_html_and_redact_pii(
+        subject="Xác nhận đơn hàng Shopee #261210ABC",
+        html_body=html_body,
+        text_body=text_body,
+        date=msg.get("Date"),
+    )
+    assert "Nguyễn Văn A" not in redacted.redacted_text
+    assert "student@gmail.com" not in redacted.redacted_text
+
+    parsed = asyncio.run(DeterministicShopeeEmailParser().parse(redacted))
+    assert parsed.external_order_id == "261210ABC"
+    assert parsed.total_paid == 85_000
+    assert len(parsed.items) == 2
+    assert parsed.items[0].name == "Bút bi Thiên Long TL-027"
+    assert parsed.items[0].quantity == 2
+    assert parsed.items[0].unit_price == 15_000
+    assert parsed.items[0].line_total == 30_000
+    assert parsed.items[1].name == "Sổ tay A5 Campus"
+    assert parsed.items[1].quantity == 1
+    assert parsed.items[1].unit_price == 55_000
+    assert parsed.items[1].line_total == 55_000
+    assert evaluate_math_cross_check(parsed) == (False, None)
+
+
+def test_select_preferred_body_chooses_plain_text_over_html_confirmation_heading():
+    from app.shopee_parser import DeterministicShopeeEmailParser, strip_html_and_redact_pii
+
+    redacted = strip_html_and_redact_pii(
+        subject="Xác nhận đơn hàng #261210TXT",
+        html_body="<p>Xác nhận đơn hàng #261210TXT</p>",
+        text_body=(
+            "Mã đơn hàng: 261210TXT\n"
+            "- Sổ tay A5 x1 - 45.000đ\n"
+            "Tổng thanh toán: 45.000đ"
+        ),
+    )
+    assert "Sổ tay A5" in redacted.redacted_text
+    assert "Tổng thanh toán: 45.000đ" in redacted.redacted_text
+    assert "Xác nhận đơn hàng #261210TXT" not in redacted.redacted_text
+
+    parsed = asyncio.run(DeterministicShopeeEmailParser().parse(redacted))
+    assert parsed.external_order_id == "261210TXT"
+    assert parsed.total_paid == 45_000
+    assert len(parsed.items) == 1
+    assert parsed.items[0].name == "Sổ tay A5"
+
+
+def test_plaintext_address_redaction_persists_across_consecutive_blank_lines():
+    from app.shopee_parser import DeterministicShopeeEmailParser, strip_html_and_redact_pii
+
+    redacted = strip_html_and_redact_pii(
+        subject="Xác nhận đơn hàng #261210BLK",
+        html_body=None,
+        text_body=(
+            "Địa chỉ nhận hàng: 123 Nguyễn Trãi\n\n\n"
+            "Phường 5, Quận 5, TP.HCM\n\n\n"
+            "Mã đơn hàng: 261210BLK\n"
+            "- Sổ tay A5 x1 - 45.000đ\n"
+            "Tổng thanh toán: 45.000đ"
+        ),
+    )
+    assert "123 Nguyễn Trãi" not in redacted.redacted_text
+    assert "Phường 5" not in redacted.redacted_text
+    assert "Quận 5" not in redacted.redacted_text
+    assert "Mã đơn hàng: 261210BLK" in redacted.redacted_text
+    assert "- Sổ tay A5 x1 - 45.000đ" in redacted.redacted_text
+    assert "Tổng thanh toán: 45.000đ" in redacted.redacted_text
+
+    parsed = asyncio.run(DeterministicShopeeEmailParser().parse(redacted))
+    assert parsed.external_order_id == "261210BLK"
+    assert parsed.total_paid == 45_000
+    assert len(parsed.items) == 1
+    assert parsed.items[0].name == "Sổ tay A5"
+
+
+def test_forwarded_empty_header_redacts_recipient_across_structural_blank_and_stops_at_non_recipient():
+    from app.shopee_parser import strip_html_and_redact_pii
+
+    # Case 1: HTML-split header with structural blank line before recipient
+    redacted_html = strip_html_and_redact_pii(
+        subject="Fwd: Xác nhận đơn hàng #261210FWD",
+        html_body=(
+            "<p>To:</p>"
+            "<p>Tran Minh Khanh &lt;khanh.student@gmail.com&gt;</p>"
+            "<p>Mã đơn hàng: 261210FWD</p>"
+            "<p>Tổng thanh toán: 50.000đ</p>"
+        ),
+        text_body=None,
+    )
+    assert "Tran Minh Khanh" not in redacted_html.redacted_text
+    assert "khanh.student@gmail.com" not in redacted_html.redacted_text
+    assert "[REDACTED_NAME]" in redacted_html.redacted_text
+    assert "[REDACTED_EMAIL]" in redacted_html.redacted_text
+    assert "Mã đơn hàng: 261210FWD" in redacted_html.redacted_text
+
+    # Case 2: Empty header followed by blank line then non-recipient header/order section
+    redacted_plain = strip_html_and_redact_pii(
+        subject="Fwd: Xác nhận đơn hàng #261210FWD",
+        html_body=None,
+        text_body=(
+            "Cc:\n\n"
+            "Date: Thu, 10 Dec 2026\n"
+            "Mã đơn hàng: 261210FWD\n"
+            "Tổng thanh toán: 50.000đ"
+        ),
+    )
+    assert "Date: Thu, 10 Dec 2026" in redacted_plain.redacted_text
+    assert "Mã đơn hàng: 261210FWD" in redacted_plain.redacted_text
+
+
+def test_list_pending_captures_reads_pending_and_claimed_under_single_lock():
+    from app.email_ingest import (
+        EmailIngestService,
+        InMemoryForwardingAliasStore,
+        InMemoryPendingCaptureStore,
+        PendingCaptureReviewRequest,
+    )
+    from app.schemas import TransactionCreate
+    from app.shopee_parser import ParsedOrderItem, ParsedShopeeEmail
+
+    repo = InMemoryRepository()
+    owner_id = "student-single-lock"
+    tx = repo.create_transaction(
+        owner_id,
+        TransactionCreate(
+            amount=85_000,
+            kind="expense",
+            category="shopping",
+            date=dt.date(2026, 12, 10),
+            note="Shopee order",
+            idempotency_key="tx-single-lock-1",
+        ),
+    )
+
+    pending_store = InMemoryPendingCaptureStore()
+    service = EmailIngestService(
+        store=InMemoryForwardingAliasStore(),
+        webhook_secret=None,
+        pending_store=pending_store,
+        repo=repo,
+    )
+
+    def _make_parsed(order_id: str) -> ParsedShopeeEmail:
+        return ParsedShopeeEmail(
+            external_order_id=order_id,
+            merchant="Shopee",
+            order_date=dt.date(2026, 12, 10),
+            total_paid=85_000,
+            shipping_fee=0,
+            discount_total=0,
+            payment_method="cod",
+            items=[
+                ParsedOrderItem(
+                    name="Bút bi",
+                    quantity=1,
+                    unit_price=85_000,
+                    line_total=85_000,
+                    item_category="study",
+                )
+            ],
+        )
+
+    cap_attached, _ = pending_store.create_pending_capture(
+        owner_id=owner_id,
+        source="shopee_email",
+        platform="shopee",
+        message_id="<m-att@test>",
+        parsed=_make_parsed("ORDERATT1"),
+        needs_review=False,
+        review_reason=None,
+    )
+    assert cap_attached is not None
+    service.review_pending_capture(
+        owner_id,
+        cap_attached.id,
+        PendingCaptureReviewRequest(action="ATTACH", target_transaction_id=tx.id),
+    )
+
+    cap_pending, _ = pending_store.create_pending_capture(
+        owner_id=owner_id,
+        source="shopee_email",
+        platform="shopee",
+        message_id="<m-pend@test>",
+        parsed=_make_parsed("ORDERPEND2"),
+        needs_review=False,
+        review_reason=None,
+    )
+    assert cap_pending is not None
+
+    class CountingLock:
+        def __init__(self, inner):
+            self._inner = inner
+            self.enter_count = 0
+
+        def __enter__(self):
+            self.enter_count += 1
+            return self._inner.__enter__()
+
+        def __exit__(self, exc_type, exc_val, exc_tb):
+            return self._inner.__exit__(exc_type, exc_val, exc_tb)
+
+    counting_lock = CountingLock(pending_store._lock)
+    pending_store._lock = counting_lock  # type: ignore[assignment]
+
+    res = service.list_pending_captures(owner_id)
+    assert counting_lock.enter_count == 1
+    assert res.total_count == 1
+    assert res.items[0].id == cap_pending.id
+    assert res.items[0].duplicate_candidate is None
+
+
+def test_attach_coordinates_with_repository_delete_lock():
+    from app.email_ingest import (
+        ApiHttpError,
+        EmailIngestService,
+        InMemoryForwardingAliasStore,
+        InMemoryPendingCaptureStore,
+        PendingCaptureReviewRequest,
+    )
+    from app.schemas import TransactionCreate
+    from app.shopee_parser import ParsedOrderItem, ParsedShopeeEmail
+
+    repo = InMemoryRepository()
+    owner_id = "student-delete-race"
+    tx = repo.create_transaction(
+        owner_id,
+        TransactionCreate(
+            amount=85_000,
+            kind="expense",
+            category="shopping",
+            date=dt.date(2026, 12, 10),
+            note="Shopee order",
+            idempotency_key="tx-delete-race-1",
+        ),
+    )
+
+    pending_store = InMemoryPendingCaptureStore()
+    service = EmailIngestService(
+        store=InMemoryForwardingAliasStore(),
+        webhook_secret=None,
+        pending_store=pending_store,
+        repo=repo,
+    )
+    cap, _ = pending_store.create_pending_capture(
+        owner_id=owner_id,
+        source="shopee_email",
+        platform="shopee",
+        message_id="<m-del-race@test>",
+        parsed=ParsedShopeeEmail(
+            external_order_id="ORDERDEL1",
+            merchant="Shopee",
+            order_date=dt.date(2026, 12, 10),
+            total_paid=85_000,
+            shipping_fee=0,
+            discount_total=0,
+            payment_method="cod",
+            items=[
+                ParsedOrderItem(
+                    name="Bút bi",
+                    quantity=1,
+                    unit_price=85_000,
+                    line_total=85_000,
+                    item_category="study",
+                )
+            ],
+        ),
+        needs_review=False,
+        review_reason=None,
+    )
+    assert cap is not None
+
+    # Simulate a concurrent DELETE attempting to run right after ATTACH's first repo._lock exit.
+    # If ATTACH releases repo._lock before committing owner_list[target_idx], DELETE removes tx
+    # while ATTACH still reports success! With proper lock coordination, ATTACH holds repo._lock
+    # through commit, so DELETE runs only after ATTACH commits (and delete returns True on the committed tx),
+    # OR if DELETE ran first, ATTACH sees tx is gone and leaves capture pending.
+    original_lock = repo._lock
+    deleted_during_attach = False
+
+    class DeleteOnFirstExitLock:
+        def __init__(self):
+            self.exits = 0
+
+        def __enter__(self):
+            return original_lock.__enter__()
+
+        def __exit__(self, exc_type, exc_val, exc_tb):
+            nonlocal deleted_during_attach
+            res = original_lock.__exit__(exc_type, exc_val, exc_tb)
+            self.exits += 1
+            if self.exits == 1 and not deleted_during_attach:
+                deleted_during_attach = True
+                # Capture must ALREADY be attached before repo._lock was released!
+                attached_now = any(
+                    c.id == cap.id and c.status == "attached"
+                    for c in pending_store._captures_by_owner.get(owner_id, [])
+                )
+                assert attached_now is True
+                assert repo.delete_transaction(owner_id, tx.id) is True
+            return res
+
+    repo._lock = DeleteOnFirstExitLock()  # type: ignore[assignment]
+    review_res = service.review_pending_capture(
+        owner_id,
+        cap.id,
+        PendingCaptureReviewRequest(action="ATTACH", target_transaction_id=tx.id),
+    )
+    assert review_res.pending_capture.status == "attached"
+
+    # Also verify: when tx is deleted before ATTACH acquires repo._lock, ATTACH fails 404 and stays pending.
+    cap2, _ = pending_store.create_pending_capture(
+        owner_id=owner_id,
+        source="shopee_email",
+        platform="shopee",
+        message_id="<m-del-race-2@test>",
+        parsed=ParsedShopeeEmail(
+            external_order_id="ORDERDEL2",
+            merchant="Shopee",
+            order_date=dt.date(2026, 12, 10),
+            total_paid=85_000,
+            shipping_fee=0,
+            discount_total=0,
+            payment_method="cod",
+            items=[
+                ParsedOrderItem(
+                    name="Bút bi",
+                    quantity=1,
+                    unit_price=85_000,
+                    line_total=85_000,
+                    item_category="study",
+                )
+            ],
+        ),
+        needs_review=False,
+        review_reason=None,
+    )
+    assert cap2 is not None
+    repo._lock = original_lock
+    tx2 = repo.create_transaction(
+        owner_id,
+        TransactionCreate(
+            amount=85_000,
+            kind="expense",
+            category="shopping",
+            date=dt.date(2026, 12, 10),
+            note="Shopee order 2",
+            idempotency_key="tx-delete-race-2",
+        ),
+    )
+    assert repo.delete_transaction(owner_id, tx2.id) is True
+    try:
+        service.review_pending_capture(
+            owner_id,
+            cap2.id,
+            PendingCaptureReviewRequest(action="ATTACH", target_transaction_id=tx2.id),
+        )
+        raise AssertionError("Expected TARGET_TRANSACTION_NOT_FOUND")
+    except ApiHttpError as exc:
+        assert exc.status_code == 404
+        assert exc.code == "TARGET_TRANSACTION_NOT_FOUND"
+    assert pending_store.list_pending(owner_id).total_count == 1
+

@@ -15,7 +15,7 @@ import {
   type ItemCategory,
   type PendingCaptureResponse,
 } from '../src/api/contracts';
-import { formatApiError } from '../src/api/errors';
+import { formatApiError, isApiError } from '../src/api/errors';
 import { useAuth } from '../src/auth/AuthContext';
 import { Button } from '../src/components/Button';
 import { Card } from '../src/components/Card';
@@ -135,8 +135,29 @@ export default function PendingReviewScreen() {
     []
   );
 
+  const refreshCapturesSilently = useCallback(async () => {
+    if (!isApiSessionReady) return;
+    try {
+      const res = await apiClient.listPendingCaptures();
+      setCaptures(res.items);
+      setDrafts((prev) => {
+        const next: Record<string, CaptureDraft> = {};
+        for (const item of res.items) {
+          next[item.id] = prev[item.id] ?? buildInitialDraft(item);
+        }
+        return next;
+      });
+    } catch {
+      // Preserve current cards/errors if background refresh fails transiently.
+    }
+  }, [apiClient, isApiSessionReady]);
+
   const runReviewAction = useCallback(
-    async (captureId: string, action: () => Promise<void>) => {
+    async (
+      captureId: string,
+      action: () => Promise<void>,
+      onError?: (err: unknown) => Promise<void> | void
+    ) => {
       setBusyCaptureId(captureId);
       setErrorByCapture((prev) => {
         const copy = { ...prev };
@@ -151,6 +172,9 @@ export default function PendingReviewScreen() {
           ...prev,
           [captureId]: formatApiError(err, REVIEW_ERROR_FALLBACK),
         }));
+        if (onError) {
+          await onError(err);
+        }
       } finally {
         setBusyCaptureId(null);
       }
@@ -219,14 +243,23 @@ export default function PendingReviewScreen() {
 
   const handleAttach = async (capture: PendingCaptureResponse, targetTransactionId: string) => {
     const draft = drafts[capture.id] ?? buildInitialDraft(capture);
-    await runReviewAction(capture.id, async () => {
-      await apiClient.reviewPendingCapture(capture.id, {
-        action: 'ATTACH',
-        target_transaction_id: targetTransactionId,
-        item_categories: draft.itemCategories,
-      });
-      ledger?.showSuccessToast('Đã gắn sản phẩm vào giao dịch có sẵn');
-    });
+    await runReviewAction(
+      capture.id,
+      async () => {
+        await apiClient.reviewPendingCapture(capture.id, {
+          action: 'ATTACH',
+          target_transaction_id: targetTransactionId,
+          item_categories: draft.itemCategories,
+        });
+        ledger?.showSuccessToast('Đã gắn sản phẩm vào giao dịch có sẵn');
+        await refreshCapturesSilently();
+      },
+      async (err) => {
+        if (isApiError(err) && err.code === 'TARGET_TRANSACTION_ALREADY_CLAIMED') {
+          await refreshCapturesSilently();
+        }
+      }
+    );
   };
 
   const categoryList = Object.values(CATEGORIES);

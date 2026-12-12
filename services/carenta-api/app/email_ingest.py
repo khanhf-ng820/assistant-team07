@@ -708,17 +708,25 @@ class InMemoryPendingCaptureStore:
             return self._claimed_transaction_ids_unlocked(owner_id)
 
     def list_pending(self, owner_id: str) -> PendingCaptureListResponse:
+        pending, _ = self.list_pending_with_claimed_ids(owner_id)
+        return pending
+
+    def list_pending_with_claimed_ids(
+        self, owner_id: str
+    ) -> tuple[PendingCaptureListResponse, set[str]]:
         with self._lock:
             items = [
                 item
                 for item in self._captures_by_owner.get(owner_id, [])
                 if item.status == "pending"
             ]
-            return PendingCaptureListResponse(
+            pending = PendingCaptureListResponse(
                 items=items,
                 total_count=len(items),
                 total_amount=sum(item.total_paid for item in items),
             )
+            claimed = self._claimed_transaction_ids_unlocked(owner_id)
+            return pending, claimed
 
     def review_capture(
         self,
@@ -768,54 +776,62 @@ class InMemoryPendingCaptureStore:
                         "TARGET_TRANSACTION_REQUIRED",
                         "target_transaction_id is required when action is ATTACH.",
                     )
-                target_tx = repo.get_transaction(owner_id, target_tx_id)
-                if target_tx is None:
-                    raise ApiHttpError(
-                        404,
-                        "TARGET_TRANSACTION_NOT_FOUND",
-                        "Target transaction not found.",
-                    )
-                if target_tx.kind != "expense":
-                    raise ApiHttpError(
-                        422,
-                        "INVALID_TARGET_TRANSACTION",
-                        "Order Items can only be attached to an expense transaction.",
-                    )
-                claimed_tx_ids = self._claimed_transaction_ids_unlocked(owner_id)
-                if target_tx.id in claimed_tx_ids:
-                    raise ApiHttpError(
-                        409,
-                        "TARGET_TRANSACTION_ALREADY_CLAIMED",
-                        "Target transaction is already linked to another captured order.",
-                    )
-                if not _matches_duplicate_transaction(
-                    capture, target_tx, claimed_transaction_ids=claimed_tx_ids
-                ):
-                    raise ApiHttpError(
-                        422,
-                        "TARGET_TRANSACTION_MISMATCH",
-                        "Target transaction must match capture amount within ±1 calendar day.",
-                    )
 
-                updated_items = [
-                    item.model_copy(
+                def _validate_and_commit_attach(
+                    target_tx: TransactionResponse | None,
+                ) -> tuple[PendingCaptureResponse, TransactionResponse]:
+                    if target_tx is None:
+                        raise ApiHttpError(
+                            404,
+                            "TARGET_TRANSACTION_NOT_FOUND",
+                            "Target transaction not found.",
+                        )
+                    if target_tx.kind != "expense":
+                        raise ApiHttpError(
+                            422,
+                            "INVALID_TARGET_TRANSACTION",
+                            "Order Items can only be attached to an expense transaction.",
+                        )
+                    claimed_tx_ids = self._claimed_transaction_ids_unlocked(owner_id)
+                    if target_tx.id in claimed_tx_ids:
+                        raise ApiHttpError(
+                            409,
+                            "TARGET_TRANSACTION_ALREADY_CLAIMED",
+                            "Target transaction is already linked to another captured order.",
+                        )
+                    if not _matches_duplicate_transaction(
+                        capture, target_tx, claimed_transaction_ids=claimed_tx_ids
+                    ):
+                        raise ApiHttpError(
+                            422,
+                            "TARGET_TRANSACTION_MISMATCH",
+                            "Target transaction must match capture amount within ±1 calendar day.",
+                        )
+
+                    updated_items = [
+                        item.model_copy(
+                            update={
+                                "item_category": payload.item_categories.get(
+                                    item.id, item.item_category
+                                ),
+                                "transaction_id": target_tx.id,
+                            }
+                        )
+                        for item in capture.order_items
+                    ]
+                    updated_capture = capture.model_copy(
                         update={
-                            "item_category": payload.item_categories.get(
-                                item.id, item.item_category
-                            ),
-                            "transaction_id": target_tx.id,
+                            "status": "attached",
+                            "confirmed_transaction_id": target_tx.id,
+                            "order_items": updated_items,
                         }
                     )
-                    for item in capture.order_items
-                ]
-                updated_capture = capture.model_copy(
-                    update={
-                        "status": "attached",
-                        "confirmed_transaction_id": target_tx.id,
-                        "order_items": updated_items,
-                    }
+                    owner_list[target_idx] = updated_capture
+                    return updated_capture, target_tx
+
+                updated_capture, target_tx = repo.run_with_transaction_lock(
+                    owner_id, target_tx_id, _validate_and_commit_attach
                 )
-                owner_list[target_idx] = updated_capture
                 attached_response = PendingCaptureReviewResponse(
                     pending_capture=updated_capture,
                     transaction=target_tx,
@@ -1079,8 +1095,7 @@ class EmailIngestService:
         return self._store.clear_verification(owner_id)
 
     def list_pending_captures(self, owner_id: str) -> PendingCaptureListResponse:
-        pending = self._pending_store.list_pending(owner_id)
-        claimed_tx_ids = self._pending_store.list_claimed_transaction_ids(owner_id)
+        pending, claimed_tx_ids = self._pending_store.list_pending_with_claimed_ids(owner_id)
         enriched = [
             _with_duplicate_candidate(
                 owner_id,
