@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 import datetime as dt
 import threading
 import uuid
-from typing import Optional
+from typing import Callable, Optional, TypeVar
 
 from app.budget import (
     calculate_budget_recovery,
@@ -142,6 +142,9 @@ def _require_owner_id(user_id: str) -> str:
     return cleaned
 
 
+_T = TypeVar("_T")
+
+
 class InMemoryRepository:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -224,11 +227,23 @@ class InMemoryRepository:
     def create_transaction(
         self, user_id: str, data: TransactionCreate, today: Optional[dt.date] = None
     ) -> TransactionResponse:
+        tx, _ = self.create_transaction_and_run(user_id, data, lambda _tx: None, today=today)
+        return tx
+
+    def create_transaction_and_run(
+        self,
+        user_id: str,
+        data: TransactionCreate,
+        callback: Callable[[TransactionResponse], _T],
+        today: Optional[dt.date] = None,
+    ) -> tuple[TransactionResponse, _T]:
         owner_id = _require_owner_id(user_id)
         with self._lock:
             ledger = self._get_or_create_ledger(owner_id)
             snapshot, _ = self._create_transaction_locked(ledger, data, today or get_current_date())
-        return TransactionResponse(**snapshot)
+            tx = TransactionResponse(**snapshot)
+            result = callback(tx)
+        return tx, result
 
     @staticmethod
     def _existing_for_key(ledger: _OwnerLedger, data: TransactionCreate) -> Optional[dict]:
@@ -428,16 +443,20 @@ class InMemoryRepository:
         return [TransactionResponse(**item) for item in items], revision
 
     def get_transaction(self, user_id: str, tx_id: str) -> Optional[TransactionResponse]:
+        return self.run_with_transaction_lock(user_id, tx_id, lambda tx: tx)
+
+    def run_with_transaction_lock(
+        self,
+        user_id: str,
+        tx_id: str,
+        callback: Callable[[Optional[TransactionResponse]], _T],
+    ) -> _T:
         owner_id = _require_owner_id(user_id)
         with self._lock:
             ledger = self._ledgers.get(owner_id)
-            if ledger is None:
-                return None
-            record = ledger.transactions.get(tx_id)
-            snapshot = dict(record) if record else None
-        if snapshot:
-            return TransactionResponse(**snapshot)
-        return None
+            record = ledger.transactions.get(tx_id) if ledger is not None else None
+            tx = TransactionResponse(**dict(record)) if record else None
+            return callback(tx)
 
     def delete_transaction(self, user_id: str, tx_id: str) -> bool:
         owner_id = _require_owner_id(user_id)

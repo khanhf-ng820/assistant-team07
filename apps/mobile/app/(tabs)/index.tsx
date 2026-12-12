@@ -1,5 +1,5 @@
-import { useRouter } from 'expo-router';
-import React from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import React, { useCallback, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../src/auth/AuthContext';
@@ -7,7 +7,9 @@ import { ApiHealthCheck } from '../../src/components/ApiHealthCheck';
 import { PressableScale } from '../../src/components/PressableScale';
 import { MonthCalendar } from '../../src/components/calendar/MonthCalendar';
 import { GreetingHeader } from '../../src/components/dashboard/GreetingHeader';
+import { ItemizedStatsCard } from '../../src/components/dashboard/ItemizedStatsCard';
 import { MonthlyBudgetSummaryCard } from '../../src/components/dashboard/MonthlyBudgetSummaryCard';
+import { PendingCaptureBanner } from '../../src/components/ingest/PendingCaptureBanner';
 import { HabitPrompt } from '../../src/habits/HabitPrompt';
 import { ProactiveAlertBannerList } from '../../src/components/notifications/ProactiveAlertBannerList';
 import { colors, type } from '../../src/theme';
@@ -52,6 +54,18 @@ function SessionStatusBar() {
 
 export default function StatsScreen() {
   const router = useRouter();
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const hasMountedRef = useRef(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!hasMountedRef.current) {
+        hasMountedRef.current = true;
+        return;
+      }
+      setRefreshTrigger((prev) => prev + 1);
+    }, [])
+  );
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -64,6 +78,10 @@ export default function StatsScreen() {
         <GreetingHeader
           userName="Minh"
           onWalletPress={() => router.push('/onboarding')}
+        />
+        <PendingCaptureBanner
+          onPress={() => router.push('/pending-review')}
+          refreshTrigger={refreshTrigger}
         />
         <HabitPrompt />
 
@@ -127,10 +145,24 @@ export default function StatsScreen() {
             </View>
             <Text style={styles.viewDetailChevron}>›</Text>
           </PressableScale>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel="Tự động ghi nhận đơn Shopee"
+            onPress={() => router.push('/auto-capture')}
+            hitSlop={8}
+            style={({ pressed }) => [styles.viewReportsButton, pressed && styles.pressed]}
+            testID="auto-capture-settings-button"
+          >
+            <Text style={styles.viewDetailButtonText}>Tự động ghi nhận đơn Shopee</Text>
+            <Text style={styles.viewDetailChevron}>›</Text>
+          </PressableScale>
         </View>
 
         {/* Monthly Budget Summary Card */}
         <MonthlyBudgetSummaryCard />
+
+        {/* Itemized Shopee Purchases Card ("Bạn đã mua gì?") */}
+        <ItemizedStatsCard refreshTrigger={refreshTrigger} />
 
         {/* Baseline API Health Check & Auth Session Status */}
         <View style={styles.healthCheckContainer}>

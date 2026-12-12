@@ -28,6 +28,13 @@ from app.auth import (
     load_auth_config,
     make_current_identity_dependency,
 )
+from app.email_ingest import (
+    EmailIngestService,
+    EmailParserProtocol,
+    InMemoryForwardingAliasStore,
+    build_email_ingest_router,
+)
+from app.shopee_parser import DeterministicShopeeEmailParser, GeminiEmailParser
 from app.errors import ApiHttpError, register_error_handlers
 from app.receipt_ocr import ReceiptExtractor, build_receipt_router
 from app.habits import HabitSuggestionResponse
@@ -63,7 +70,9 @@ from app.schemas import (
     TransactionResponse,
 )
 from app.settings import (
+    EmailIngestSettings,
     SchedulerSettings,
+    load_email_ingest_settings,
     load_gemini_settings,
     load_report_coach_enabled,
     load_scheduler_settings,
@@ -177,7 +186,7 @@ def create_router(
         try:
             goal = repo.set_active_goal(user_id, payload, today=today)
         except ActiveGoalExistsError as exc:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
         active_orchestrator.on_ledger_mutated(user_id)
         return goal
 
@@ -212,7 +221,7 @@ def create_router(
         try:
             created = repo.create_transaction(identity.user_id, payload)
         except IdempotencyConflictError as exc:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
         except DeletedIdempotencyKeyError as exc:
             raise ApiHttpError(
                 status.HTTP_410_GONE, "IDEMPOTENCY_KEY_DELETED", str(exc)
@@ -463,6 +472,9 @@ def create_app(
     routing_provider: RoutingProvider | None = None,
     transport_advisor: TransportAdvisorProtocol | None = None,
     transport_advisor_timeout_seconds: float = ADVISOR_TIMEOUT_SECONDS,
+    email_webhook_secret: str | None = None,
+    forwarding_domain: str | None = None,
+    email_parser: EmailParserProtocol | None = None,
 ) -> FastAPI:
     resolved_config = auth_config or load_auth_config()
     get_current_identity = make_current_identity_dependency(
@@ -516,6 +528,39 @@ def create_app(
         advisor=transport_advisor,
         advisor_timeout_seconds=transport_advisor_timeout_seconds,
     )
+    resolved_email_settings = load_email_ingest_settings()
+    if email_webhook_secret is not None or forwarding_domain is not None:
+        cleaned_email_secret = (
+            email_webhook_secret.strip()
+            if email_webhook_secret is not None
+            else (
+                resolved_email_settings.webhook_secret.get_secret_value()
+                if resolved_email_settings.webhook_secret is not None
+                else ""
+            )
+        )
+        resolved_domain = (
+            forwarding_domain.strip().lower()
+            if forwarding_domain is not None and forwarding_domain.strip()
+            else resolved_email_settings.forwarding_domain
+        )
+        resolved_email_settings = EmailIngestSettings(
+            webhook_secret=SecretStr(cleaned_email_secret) if cleaned_email_secret else None,
+            forwarding_domain=resolved_domain,
+        )
+    active_email_ingest_service = EmailIngestService(
+        store=InMemoryForwardingAliasStore(domain=resolved_email_settings.forwarding_domain),
+        webhook_secret=resolved_email_settings.webhook_secret,
+        email_parser=email_parser,
+        repo=active_repo,
+        on_transaction_recorded=active_orchestrator.on_transaction_recorded,
+        on_items_attached=active_orchestrator.invalidate_insights,
+    )
+    active_orchestrator.set_itemized_summary_provider(
+        lambda user_id, today: active_email_ingest_service.get_itemized_stats(
+            user_id, period="month", today=today
+        )
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -524,7 +569,8 @@ def create_app(
         want_default_voice = voice_parser is None
         want_default_report = report_coach is None and load_report_coach_enabled()
         want_default_transport = transport_advisor is None and want_default_voice
-        if want_default_voice or want_default_report:
+        want_default_email = email_parser is None and want_default_voice
+        if want_default_voice or want_default_report or want_default_email:
             try:
                 gemini_settings = load_gemini_settings()
                 if gemini_settings is not None:
@@ -553,6 +599,14 @@ def create_app(
                                 timeout_seconds=transport_advisor_timeout_seconds,
                             )
                         )
+                    if want_default_email:
+                        active_email_ingest_service.set_email_parser(
+                            GeminiEmailParser(
+                                client=gemini_client,
+                                model=gemini_settings.model,
+                                timeout_seconds=min(15.0, gemini_settings.timeout_ms / 1000.0),
+                            )
+                        )
             except Exception as exc:
                 logger.error("%s: Gemini configuration failed (%s)", type(exc).__name__, exc)
 
@@ -567,6 +621,10 @@ def create_app(
                         active_report_service.set_coach(None)
                     if want_default_transport:
                         active_transport_service.set_advisor(None)
+                    if want_default_email:
+                        active_email_ingest_service.set_email_parser(
+                            DeterministicShopeeEmailParser()
+                        )
                     try:
                         await gemini_client.aio.aclose()
                     finally:
@@ -609,6 +667,9 @@ def create_app(
     )
     receipt_router = build_receipt_router(get_current_identity, receipt_extractor)
     transport_router = build_transport_router(get_current_identity, active_transport_service)
+    email_ingest_router = build_email_ingest_router(
+        get_current_identity, active_email_ingest_service
+    )
     application.include_router(auth_router, prefix="/api/v1", tags=["auth"])
     application.include_router(auth_router, prefix="/v1", tags=["auth"])
     application.include_router(api_v1_router, prefix="/api/v1", tags=["API v1"])
@@ -617,6 +678,8 @@ def create_app(
     application.include_router(receipt_router, prefix="/v1", tags=["capture"])
     application.include_router(transport_router, prefix="/api/v1", tags=["transport"])
     application.include_router(transport_router, prefix="/v1", tags=["transport"])
+    application.include_router(email_ingest_router, prefix="/api/v1", tags=["ingest"])
+    application.include_router(email_ingest_router, prefix="/v1", tags=["ingest"])
 
     application.add_api_route(
         "/v1/captures/voice",

@@ -103,6 +103,13 @@ _BASE_FINANCIAL_ROUTES = [
     ),
     ("GET", "/transport/autocomplete?q=KHTN", None),
     ("GET", "/transport/place?ref_id=mock-khtn-cs1", None),
+    ("GET", "/ingest/forwarding-alias", None),
+    ("POST", "/ingest/forwarding-alias/regenerate", None),
+    ("DELETE", "/ingest/forwarding-alias/verification", None),
+    ("GET", "/ingest/pending-captures", None),
+    ("POST", "/ingest/pending-captures/cap-1/review", {"action": "IGNORE"}),
+    ("POST", "/ingest/test-order", None),
+    ("GET", "/ingest/itemized-stats", None),
 ]
 
 FINANCIAL_ROUTES = [
@@ -441,3 +448,31 @@ def test_injected_repository_isolates_app_instances_from_default_repository():
         assert _request(app2, "GET", "/api/v1/budget/summary", headers=headers_a).json()["cash"] == 0
     finally:
         default_repository.reset()
+
+
+def test_pending_capture_review_is_isolated_per_student_identity():
+    app = _fail_closed_app()
+    headers_a = {"Authorization": f"Bearer {_make_token('student-a')}"}
+    headers_b = {"Authorization": f"Bearer {_make_token('student-b')}"}
+
+    created = _request(app, "POST", "/api/v1/ingest/test-order", headers=headers_a)
+    assert created.status_code == 201
+    capture_id = created.json()["id"]
+
+    for action in ("CONFIRM", "IGNORE"):
+        res_b = _request(
+            app,
+            "POST",
+            f"/api/v1/ingest/pending-captures/{capture_id}/review",
+            json={"action": action},
+            headers=headers_b,
+        )
+        assert res_b.status_code == 404
+        assert res_b.json()["error"]["code"] == "PENDING_CAPTURE_NOT_FOUND"
+
+    # Student A's capture remains pending and untouched.
+    list_a = _request(app, "GET", "/v1/ingest/pending-captures", headers=headers_a)
+    assert list_a.status_code == 200
+    assert list_a.json()["total_count"] == 1
+    assert list_a.json()["items"][0]["id"] == capture_id
+    assert list_a.json()["items"][0]["status"] == "pending"

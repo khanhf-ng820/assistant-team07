@@ -5,12 +5,19 @@ import {
   type BudgetConfigResponse,
   type BudgetSummaryQuery,
   type BudgetSummaryResponse,
+  type ClearVerificationResponse,
+  type ForwardingAliasResponse,
+  type PendingCaptureListResponse,
+  type PendingCaptureResponse,
+  type PendingCaptureReviewRequest,
+  type PendingCaptureReviewResponse,
   type GoalAllocationRequest,
   type GoalCreate,
   type GoalResponse,
   type GoalUpdate,
   type HabitSuggestionResponse,
   type HealthResponse,
+  type ItemizedStatsResponse,
   type ReceiptOcrDraft,
   type JobName,
   type JobStatusResponse,
@@ -34,10 +41,16 @@ import {
   parseAuthIdentity,
   parseBudgetConfigResponse,
   parseBudgetSummary,
+  parseClearVerificationResponse,
+  parseForwardingAliasResponse,
+  parsePendingCaptureListResponse,
+  parsePendingCaptureResponse,
+  parsePendingCaptureReviewResponse,
   parseGoal,
   parseGoalList,
   parseHabitSuggestion,
   parseHealthResponse,
+  parseItemizedStatsResponse,
   parseReceiptOcrDraft,
   parseJobStatusResponse,
   parseProactiveTriggerListResponse,
@@ -190,6 +203,25 @@ export interface CarentaApiClient {
     refId: string,
     options?: RequestOptions
   ) => Promise<TransportPlaceDetail>;
+  getForwardingAlias: (options?: RequestOptions) => Promise<ForwardingAliasResponse>;
+  regenerateForwardingAlias: (options?: RequestOptions) => Promise<ForwardingAliasResponse>;
+  clearForwardingVerification: (options?: RequestOptions) => Promise<ClearVerificationResponse>;
+  listPendingCaptures: (options?: RequestOptions) => Promise<PendingCaptureListResponse>;
+  reviewPendingCapture: (
+    captureId: string,
+    payload: PendingCaptureReviewRequest,
+    options?: RequestOptions
+  ) => Promise<PendingCaptureReviewResponse>;
+  triggerSampleTestOrder: (options?: RequestOptions) => Promise<PendingCaptureResponse>;
+  getItemizedStats: (
+    query?: {
+      readonly period?: ReportPeriod;
+      readonly today?: string;
+      readonly start_date?: string;
+      readonly end_date?: string;
+    },
+    options?: RequestOptions
+  ) => Promise<ItemizedStatsResponse>;
 }
 
 export type RuntimeAuthMode =
@@ -1188,6 +1220,52 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       requestJson(
         `/api/v1/transport/place${buildQuery({ ref_id: refId })}`,
         parseTransportPlaceDetail,
+        {
+          signal: reqOptions?.signal,
+        }
+      ),
+    getForwardingAlias: (reqOptions) =>
+      requestJson('/api/v1/ingest/forwarding-alias', parseForwardingAliasResponse, {
+        signal: reqOptions?.signal,
+      }),
+    regenerateForwardingAlias: (reqOptions) =>
+      requestJson('/api/v1/ingest/forwarding-alias/regenerate', parseForwardingAliasResponse, {
+        method: 'POST',
+        signal: reqOptions?.signal,
+      }),
+    clearForwardingVerification: (reqOptions) =>
+      requestJson('/api/v1/ingest/forwarding-alias/verification', parseClearVerificationResponse, {
+        method: 'DELETE',
+        signal: reqOptions?.signal,
+      }),
+    listPendingCaptures: (reqOptions) =>
+      requestJson('/api/v1/ingest/pending-captures', parsePendingCaptureListResponse, {
+        signal: reqOptions?.signal,
+      }),
+    reviewPendingCapture: (captureId, payload, reqOptions) =>
+      requestJson(
+        `/api/v1/ingest/pending-captures/${encodeURIComponent(captureId)}/review`,
+        parsePendingCaptureReviewResponse,
+        {
+          method: 'POST',
+          body: payload,
+          signal: reqOptions?.signal,
+        }
+      ),
+    triggerSampleTestOrder: (reqOptions) =>
+      requestJson('/api/v1/ingest/test-order', parsePendingCaptureResponse, {
+        method: 'POST',
+        signal: reqOptions?.signal,
+      }),
+    getItemizedStats: (query, reqOptions) =>
+      requestJson(
+        `/api/v1/ingest/itemized-stats${buildQuery({
+          period: query?.period,
+          today: query?.today,
+          start_date: query?.start_date,
+          end_date: query?.end_date,
+        })}`,
+        parseItemizedStatsResponse,
         {
           signal: reqOptions?.signal,
         }
