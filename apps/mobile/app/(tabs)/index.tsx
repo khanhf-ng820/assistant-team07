@@ -78,6 +78,7 @@ export default function StatsScreen() {
         <GreetingHeader
           userName="Minh"
           onWalletPress={() => router.push('/onboarding')}
+          onProfilePress={() => router.push('/profile')}
         />
         <PendingCaptureBanner
           onPress={() => router.push('/pending-review')}
