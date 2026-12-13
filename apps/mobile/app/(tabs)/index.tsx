@@ -79,6 +79,19 @@ export default function StatsScreen() {
           userName="Minh"
           onWalletPress={() => router.push('/onboarding')}
         />
+        <View style={styles.actionContainer}>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel="Hỏi AI hoặc tìm"
+            onPress={() => router.push('/ai-chat')}
+            hitSlop={8}
+            style={({ pressed }) => [styles.viewReportsButton, pressed && styles.pressed]}
+            testID="open-ai-chat-button"
+          >
+            <Text style={styles.viewDetailButtonText}>✨ Hỏi AI hoặc tìm...</Text>
+            <Text style={styles.viewDetailChevron}>›</Text>
+          </PressableScale>
+        </View>
         <PendingCaptureBanner
           onPress={() => router.push('/pending-review')}
           refreshTrigger={refreshTrigger}
