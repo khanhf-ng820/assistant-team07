@@ -1,9 +1,11 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useLedger } from '../../context/LedgerContext';
-import { colors, type } from '../../theme';
+import { useThemeMode } from '../../context/ThemeContext';
+import { type } from '../../theme';
 import { formatVND } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
+import { ThemeToggleButton } from '../ThemeToggleButton';
 
 interface GreetingHeaderProps {
   userName?: string;
@@ -15,6 +17,7 @@ export function GreetingHeader({
   onWalletPress,
 }: GreetingHeaderProps) {
   const { availableBalance, isBalanceVisible, toggleBalanceVisibility } = useLedger();
+  const { palette } = useThemeMode();
   const isNegativeBalance = availableBalance < 0;
 
   return (
@@ -22,36 +25,60 @@ export function GreetingHeader({
       {/* Top Greeting Bar */}
       <View style={styles.topRow}>
         <View style={styles.greetingTextContainer}>
-          <Text accessibilityRole="header" style={styles.greetingTitle}>
+          <Text
+            accessibilityRole="header"
+            style={[styles.greetingTitle, { color: palette.text }]}
+          >
             Xin chào, {userName}!
           </Text>
-          <Text style={styles.greetingSubtitle}>Từng bước nhỏ. Thêm tự do.</Text>
+          <Text style={[styles.greetingSubtitle, { color: palette.muted }]}>
+            Từng bước nhỏ. Thêm tự do.
+          </Text>
         </View>
 
-        <PressableScale
-          accessibilityRole="button"
-          accessibilityLabel={
-            onWalletPress ? 'Ví tài chính' : 'Ví tài chính — Sắp ra mắt'
-          }
-          accessibilityState={{ disabled: !onWalletPress }}
-          disabled={!onWalletPress}
-          onPress={onWalletPress}
-          hitSlop={8}
-          style={({ pressed }) => [
-            styles.walletButton,
-            !onWalletPress && styles.walletButtonDisabled,
-            pressed && styles.pressed,
-          ]}
-          testID="wallet-button"
-        >
-          <Text style={styles.walletIcon}>👛</Text>
-        </PressableScale>
+        <View style={styles.headerActions}>
+          <ThemeToggleButton variant="icon" />
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel={
+              onWalletPress ? 'Ví tài chính' : 'Ví tài chính — Sắp ra mắt'
+            }
+            accessibilityState={{ disabled: !onWalletPress }}
+            disabled={!onWalletPress}
+            onPress={onWalletPress}
+            hitSlop={8}
+            style={({ pressed }) => [
+              styles.walletButton,
+              {
+                backgroundColor: palette.primaryTint,
+                borderColor: palette.primaryLight,
+              },
+              !onWalletPress && styles.walletButtonDisabled,
+              pressed && styles.pressed,
+            ]}
+            testID="wallet-button"
+          >
+            <Text style={styles.walletIcon}>👛</Text>
+          </PressableScale>
+        </View>
       </View>
 
       {/* Recorded Balance Card (labeled 'Tổng số dư ghi nhận' per carenta-implementation-plan §4 line 119) */}
-      <View style={styles.balanceCard}>
+      <View
+        style={[
+          styles.balanceCard,
+          {
+            backgroundColor: palette.surfaceCard,
+            borderColor: palette.borderSubtle,
+            shadowColor: palette.shadow,
+          },
+        ]}
+        testID="greeting-balance-card"
+      >
         <View style={styles.cardHeaderRow}>
-          <Text style={styles.balanceLabel}>Tổng số dư ghi nhận</Text>
+          <Text style={[styles.balanceLabel, { color: palette.muted }]}>
+            Tổng số dư ghi nhận
+          </Text>
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel={isBalanceVisible ? 'Ẩn số dư' : 'Hiện số dư'}
@@ -65,7 +92,10 @@ export function GreetingHeader({
         </View>
 
         <Text
-          style={[styles.balanceAmount, isNegativeBalance && styles.balanceAmountNegative]}
+          style={[
+            styles.balanceAmount,
+            { color: isNegativeBalance ? palette.dangerText : palette.text },
+          ]}
           testID="balance-amount-display"
           accessibilityLabel={`Số dư: ${isBalanceVisible ? formatVND(availableBalance) : 'Đã ẩn'}`}
         >
@@ -73,17 +103,19 @@ export function GreetingHeader({
         </Text>
 
         {/* Status Message Badge */}
-        <View style={styles.statusBadge}>
+        <View style={[styles.statusBadge, { borderTopColor: palette.borderSubtle }]}>
           <View
             style={[
               styles.checkCircle,
-              isNegativeBalance && styles.checkCircleDanger,
+              {
+                backgroundColor: isNegativeBalance ? palette.dangerSoft : palette.successSoft,
+              },
             ]}
           >
             <Text
               style={[
                 styles.checkIcon,
-                isNegativeBalance && styles.checkIconDanger,
+                { color: isNegativeBalance ? palette.dangerText : palette.successText },
               ]}
             >
               {isNegativeBalance ? '!' : '✓'}
@@ -93,14 +125,16 @@ export function GreetingHeader({
             <Text
               style={[
                 styles.statusTitle,
-                isNegativeBalance && styles.statusTitleDanger,
+                { color: isNegativeBalance ? palette.dangerText : palette.successText },
               ]}
             >
               {isNegativeBalance
                 ? 'Số dư âm — cần đối soát thu chi'
                 : 'Bạn đang chi tiêu rất hợp lý'}
             </Text>
-            <Text style={styles.statusSubtitle}>Cập nhật 2 phút trước</Text>
+            <Text style={[styles.statusSubtitle, { color: palette.subtle }]}>
+              Cập nhật 2 phút trước
+            </Text>
           </View>
         </View>
       </View>
@@ -118,19 +152,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 12,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   greetingTextContainer: {
+    flex: 1,
     gap: 4,
   },
   greetingTitle: {
     ...type.title,
-    color: colors.text,
     fontSize: 26,
     fontWeight: '800',
   },
   greetingSubtitle: {
     ...type.caption,
-    color: colors.muted,
     fontSize: 13,
   },
   walletButton: {
@@ -139,9 +178,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 14,
-    backgroundColor: colors.primaryTint,
     borderWidth: 1,
-    borderColor: colors.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -152,13 +189,10 @@ const styles = StyleSheet.create({
     fontSize: 22,
   },
   balanceCard: {
-    backgroundColor: colors.surface,
     borderRadius: 24,
     padding: 20,
     gap: 12,
     borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    shadowColor: colors.shadow,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.04,
     shadowRadius: 12,
@@ -171,7 +205,6 @@ const styles = StyleSheet.create({
   },
   balanceLabel: {
     ...type.body,
-    color: colors.muted,
     fontSize: 14,
   },
   eyeButton: {
@@ -187,12 +220,8 @@ const styles = StyleSheet.create({
   },
   balanceAmount: {
     ...type.amountHero,
-    color: colors.text,
     fontSize: 32,
     fontWeight: '800',
-  },
-  balanceAmountNegative: {
-    color: colors.danger,
   },
   statusBadge: {
     flexDirection: 'row',
@@ -200,41 +229,27 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingTop: 8,
     borderTopWidth: 1,
-    borderTopColor: colors.background,
   },
   checkCircle: {
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: colors.successSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  checkCircleDanger: {
-    backgroundColor: colors.dangerSoft,
-  },
   checkIcon: {
-    color: colors.successText,
     fontSize: 13,
     fontWeight: '700',
-  },
-  checkIconDanger: {
-    color: colors.dangerText,
   },
   statusTextGroup: {
     gap: 2,
   },
   statusTitle: {
     ...type.captionBold,
-    color: colors.successText,
     fontSize: 12,
-  },
-  statusTitleDanger: {
-    color: colors.dangerText,
   },
   statusSubtitle: {
     ...type.caption,
-    color: colors.subtle,
     fontSize: 11,
   },
   pressed: {

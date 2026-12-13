@@ -4,6 +4,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../src/auth/AuthContext';
+import { ThemeProvider, useThemeMode } from '../src/context/ThemeContext';
 import { Toast } from '../src/components/Toast';
 import { AiConfirmationModal } from '../src/components/ai-confirmation/AiConfirmationModal';
 import { DayTransactionsSheet } from '../src/components/calendar/DayTransactionsSheet';
@@ -19,7 +20,7 @@ import { HabitNotificationLink } from '../src/habits/HabitNotificationLink';
 import { NotificationProvider } from '../src/context/NotificationContext';
 import { TransportProvider } from '../src/context/TransportContext';
 import { VoiceCaptureProvider } from '../src/context/VoiceCaptureContext';
-import { colors, type } from '../src/theme';
+import { type } from '../src/theme';
 
 function RootOverlays() {
   const router = useRouter();
@@ -41,13 +42,22 @@ function RootOverlays() {
   );
 }
 
+function ThemedStatusBar() {
+  const { palette } = useThemeMode();
+  return <StatusBar style={palette.statusBarStyle} />;
+}
+
 function AuthGate() {
   const { status } = useAuth();
+  const { palette } = useThemeMode();
   const router = useRouter();
   if (status === 'restoring') {
     return (
-      <View style={styles.center}>
-        <Text accessibilityLiveRegion="polite" style={styles.restoringText}>
+      <View style={[styles.center, { backgroundColor: palette.background }]}>
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[styles.restoringText, { color: palette.muted }]}
+        >
           Đang khôi phục phiên đăng nhập…
         </Text>
       </View>
@@ -82,11 +92,13 @@ function AuthGate() {
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
-      <StatusBar style="dark" />
-      <AuthProvider>
-        <AuthGate />
-        <HabitNotificationLink />
-      </AuthProvider>
+      <ThemeProvider>
+        <ThemedStatusBar />
+        <AuthProvider>
+          <AuthGate />
+          <HabitNotificationLink />
+        </AuthProvider>
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }
@@ -94,10 +106,9 @@ export default function RootLayout() {
 const styles = StyleSheet.create({
   center: {
     flex: 1,
-    backgroundColor: colors.background,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
   },
-  restoringText: { ...type.body, color: colors.muted },
+  restoringText: { ...type.body },
 });

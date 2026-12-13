@@ -12,13 +12,15 @@ import { MonthlyBudgetSummaryCard } from '../../src/components/dashboard/Monthly
 import { PendingCaptureBanner } from '../../src/components/ingest/PendingCaptureBanner';
 import { HabitPrompt } from '../../src/habits/HabitPrompt';
 import { ProactiveAlertBannerList } from '../../src/components/notifications/ProactiveAlertBannerList';
-import { colors, type } from '../../src/theme';
+import { useThemeMode } from '../../src/context/ThemeContext';
+import { type } from '../../src/theme';
 
 function SessionStatusBar() {
   const { status, student, error, signOut } = useAuth();
+  const { palette } = useThemeMode();
   if (status === 'local_dev') {
     return (
-      <Text style={styles.localNote}>
+      <Text style={[styles.localNote, { color: palette.muted }]}>
         Chế độ LAN cục bộ (chưa cấu hình Supabase)
       </Text>
     );
@@ -27,7 +29,9 @@ function SessionStatusBar() {
     return (
       <View style={styles.sessionContainer}>
         <View style={styles.sessionRow}>
-          <Text style={styles.userText}>{student.email ?? student.id}</Text>
+          <Text style={[styles.userText, { color: palette.text }]}>
+            {student.email ?? student.id}
+          </Text>
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Đăng xuất"
@@ -36,13 +40,16 @@ function SessionStatusBar() {
                 // Auth snapshot surfaces storage clear errors below.
               });
             }}
-            style={styles.logoutButton}
+            style={[styles.logoutButton, { borderColor: palette.border }]}
           >
-            <Text style={styles.logoutText}>Đăng xuất</Text>
+            <Text style={[styles.logoutText, { color: palette.savings }]}>Đăng xuất</Text>
           </PressableScale>
         </View>
         {error ? (
-          <Text accessibilityLiveRegion="polite" style={styles.errorText}>
+          <Text
+            accessibilityLiveRegion="polite"
+            style={[styles.errorText, { color: palette.dangerText }]}
+          >
             {error}
           </Text>
         ) : null}
@@ -54,6 +61,7 @@ function SessionStatusBar() {
 
 export default function StatsScreen() {
   const router = useRouter();
+  const { palette } = useThemeMode();
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const hasMountedRef = useRef(false);
 
@@ -68,7 +76,7 @@ export default function StatsScreen() {
   );
 
   return (
-    <SafeAreaView edges={['top']} style={styles.safeArea}>
+    <SafeAreaView edges={['top']} style={[styles.safeArea, { backgroundColor: palette.background }]}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -101,60 +109,107 @@ export default function StatsScreen() {
             accessibilityLabel="Xem lịch chi tiết"
             onPress={() => router.push('/calendar-detail')}
             hitSlop={8}
-            style={({ pressed }) => [styles.viewDetailButton, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.viewDetailButton,
+              {
+                backgroundColor: palette.primaryTint,
+                borderColor: palette.primaryLight,
+              },
+              pressed && styles.pressed,
+            ]}
             testID="view-detailed-calendar-button"
           >
-            <Text style={styles.viewDetailButtonText}>Xem lịch chi tiết</Text>
-            <Text style={styles.viewDetailChevron}>›</Text>
+            <Text style={[styles.viewDetailButtonText, { color: palette.primary }]}>
+              Xem lịch chi tiết
+            </Text>
+            <Text style={[styles.viewDetailChevron, { color: palette.primary }]}>›</Text>
           </PressableScale>
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Xem báo cáo và gợi ý AI"
             onPress={() => router.push('/reports')}
             hitSlop={8}
-            style={({ pressed }) => [styles.viewReportsButton, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.viewReportsButton,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.border,
+              },
+              pressed && styles.pressed,
+            ]}
             testID="view-reports-button"
           >
-            <Text style={styles.viewDetailButtonText}>Xem báo cáo & gợi ý AI</Text>
-            <Text style={styles.viewDetailChevron}>›</Text>
+            <Text style={[styles.viewDetailButtonText, { color: palette.primary }]}>
+              Xem báo cáo & gợi ý AI
+            </Text>
+            <Text style={[styles.viewDetailChevron, { color: palette.primary }]}>›</Text>
           </PressableScale>
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Xem lịch sử giao dịch"
             onPress={() => router.push('/transactions')}
             hitSlop={8}
-            style={({ pressed }) => [styles.viewReportsButton, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.viewReportsButton,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.border,
+              },
+              pressed && styles.pressed,
+            ]}
             testID="view-transactions-button"
           >
-            <Text style={styles.viewDetailButtonText}>Lịch sử giao dịch</Text>
-            <Text style={styles.viewDetailChevron}>›</Text>
+            <Text style={[styles.viewDetailButtonText, { color: palette.primary }]}>
+              Lịch sử giao dịch
+            </Text>
+            <Text style={[styles.viewDetailChevron, { color: palette.primary }]}>›</Text>
           </PressableScale>
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Tìm đường tiết kiệm"
             onPress={() => router.push('/transport')}
             hitSlop={8}
-            style={({ pressed }) => [styles.transportQuickAction, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.transportQuickAction,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.primaryLight,
+              },
+              pressed && styles.pressed,
+            ]}
             testID="home-transport-quick-action"
           >
             <View style={styles.transportQuickActionTextGroup}>
-              <Text style={styles.transportQuickActionTitle}>Tìm đường tiết kiệm</Text>
-              <Text style={styles.transportQuickActionSubtitle}>
+              <Text style={[styles.transportQuickActionTitle, { color: palette.primary }]}>
+                Tìm đường tiết kiệm
+              </Text>
+              <Text
+                style={[styles.transportQuickActionSubtitle, { color: palette.textSecondary }]}
+              >
                 So sánh chi phí đi lại theo Safe-to-Spend
               </Text>
             </View>
-            <Text style={styles.viewDetailChevron}>›</Text>
+            <Text style={[styles.viewDetailChevron, { color: palette.primary }]}>›</Text>
           </PressableScale>
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Tự động ghi nhận đơn Shopee"
             onPress={() => router.push('/auto-capture')}
             hitSlop={8}
-            style={({ pressed }) => [styles.viewReportsButton, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.viewReportsButton,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.border,
+              },
+              pressed && styles.pressed,
+            ]}
             testID="auto-capture-settings-button"
           >
-            <Text style={styles.viewDetailButtonText}>Tự động ghi nhận đơn Shopee</Text>
-            <Text style={styles.viewDetailChevron}>›</Text>
+            <Text style={[styles.viewDetailButtonText, { color: palette.primary }]}>
+              Tự động ghi nhận đơn Shopee
+            </Text>
+            <Text style={[styles.viewDetailChevron, { color: palette.primary }]}>›</Text>
           </PressableScale>
         </View>
 
@@ -177,7 +232,6 @@ export default function StatsScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: colors.background,
   },
   scrollContent: {
     paddingVertical: 12,
@@ -195,9 +249,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     height: 48,
     borderRadius: 14,
-    backgroundColor: colors.primaryTint,
     borderWidth: 1,
-    borderColor: colors.primaryLight,
     gap: 8,
   },
   viewReportsButton: {
@@ -207,9 +259,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     height: 48,
     borderRadius: 14,
-    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
     gap: 8,
   },
   transportQuickAction: {
@@ -218,9 +268,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     minHeight: 56,
     borderRadius: 14,
-    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.primaryLight,
     paddingHorizontal: 16,
     paddingVertical: 10,
     gap: 12,
@@ -231,23 +279,19 @@ const styles = StyleSheet.create({
   },
   transportQuickActionTitle: {
     ...type.bodyBold,
-    color: colors.primary,
     fontSize: 14,
     fontWeight: '700',
   },
   transportQuickActionSubtitle: {
     ...type.caption,
-    color: colors.textSecondary,
   },
   viewDetailButtonText: {
     ...type.bodyBold,
-    color: colors.primary,
     fontSize: 14,
     fontWeight: '700',
   },
   viewDetailChevron: {
     fontSize: 18,
-    color: colors.primary,
     fontWeight: '700',
     lineHeight: 20,
   },
@@ -256,7 +300,7 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     gap: 10,
   },
-  localNote: { ...type.caption, color: colors.muted },
+  localNote: { ...type.caption },
   sessionContainer: { gap: 8, paddingTop: 4 },
   sessionRow: {
     flexDirection: 'row',
@@ -264,17 +308,16 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
   },
-  userText: { ...type.caption, color: colors.text, flexShrink: 1 },
-  errorText: { ...type.caption, color: colors.danger, fontWeight: '600' },
+  userText: { ...type.caption, flexShrink: 1 },
+  errorText: { ...type.caption, fontWeight: '600' },
   logoutButton: {
     minHeight: 48,
     paddingHorizontal: 14,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: colors.border,
     justifyContent: 'center',
   },
-  logoutText: { ...type.caption, color: colors.savings, fontWeight: '600' },
+  logoutText: { ...type.caption, fontWeight: '600' },
   pressed: {
     opacity: 0.75,
   },

@@ -5,12 +5,14 @@ import { StyleSheet, Text, View } from 'react-native';
 import { CaptureChooser } from '../../src/components/CaptureChooser';
 import { PressableScale } from '../../src/components/PressableScale';
 import { useOptionalCapture } from '../../src/context/CaptureContext';
-import { colors, radius, shadows, spacing, typography } from '../../src/theme';
+import { useThemeMode } from '../../src/context/ThemeContext';
+import { radius, shadows, spacing, typography } from '../../src/theme';
 
 function TemplateTabBar({ state, descriptors, emitter, navigateToTab, insets }: BottomTabBarProps) {
   const router = useRouter();
   const [captureOpen, setCaptureOpen] = useState(false);
   const capture = useOptionalCapture();
+  const { palette } = useThemeMode();
   const isCaptureBusy = capture?.isCaptureBusy ?? false;
 
   const handleOpenChooser = () => {
@@ -32,9 +34,9 @@ function TemplateTabBar({ state, descriptors, emitter, navigateToTab, insets }: 
     const isSelected = state.index === index;
     const color = isSelected
       ? route.name === 'savings'
-        ? colors.savings
-        : colors.primary
-      : colors.muted;
+        ? palette.savings
+        : palette.primary
+      : palette.muted;
     const label = descriptors[route.key]?.options?.title ?? route.name;
 
     return (
@@ -70,6 +72,9 @@ function TemplateTabBar({ state, descriptors, emitter, navigateToTab, insets }: 
         style={[
           styles.bar,
           {
+            backgroundColor: palette.surface,
+            borderTopColor: palette.border,
+            shadowColor: palette.shadow,
             paddingBottom: Math.max(insets.bottom, 8),
           },
         ]}
@@ -92,12 +97,13 @@ function TemplateTabBar({ state, descriptors, emitter, navigateToTab, insets }: 
             style={({ pressed }) => [
               styles.plus,
               shadows.floating,
+              { backgroundColor: palette.primary, shadowColor: palette.shadow },
               isCaptureBusy && styles.plusDisabled,
               pressed && !isCaptureBusy && styles.plusPressed,
             ]}
             onPress={handleOpenChooser}
           >
-            <Text style={styles.plusText}>+</Text>
+            <Text style={[styles.plusText, { color: palette.onPrimary }]}>+</Text>
           </PressableScale>
         </View>
 
@@ -134,9 +140,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: colors.surface,
     borderTopWidth: 1,
-    borderTopColor: colors.border,
     paddingHorizontal: spacing.md,
     ...shadows.md,
   },
@@ -169,7 +173,6 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: radius.full,
-    backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
     transform: [{ translateY: -12 }],
@@ -184,7 +187,6 @@ const styles = StyleSheet.create({
   plusText: {
     fontSize: 32,
     lineHeight: 36,
-    color: colors.surface,
     fontWeight: '400',
     marginTop: -2,
   },
