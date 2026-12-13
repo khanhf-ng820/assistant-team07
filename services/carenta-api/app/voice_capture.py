@@ -955,7 +955,9 @@ class VoiceCaptureService:
                 duration_ms=validated.duration_ms,
             )
             if inspect.isawaitable(raw):
-                raw = await raw
+                resolved_raw = await raw
+            else:
+                resolved_raw = raw
         except TimeoutError as exc:
             raise ApiHttpError(
                 504,
@@ -972,4 +974,4 @@ class VoiceCaptureService:
             if inspect.isawaitable(stored):
                 await stored
 
-        return normalize_voice_draft(raw, now=self._clock())
+        return normalize_voice_draft(resolved_raw, now=self._clock())

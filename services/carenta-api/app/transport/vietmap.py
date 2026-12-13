@@ -48,7 +48,10 @@ class VietMapProvider:
 
     async def _get_json(self, path: str, params: list[tuple[str, str]]) -> Any:
         url = f"{self._settings.base_url}/{path.lstrip('/')}"
-        query = [("apikey", self._settings.api_key.get_secret_value()), *params]
+        query: tuple[tuple[str, str], ...] = (
+            ("apikey", self._settings.api_key.get_secret_value()),
+            *params,
+        )
         timeout = httpx.Timeout(self._settings.timeout_ms / 1000.0)
         try:
             async with httpx.AsyncClient(

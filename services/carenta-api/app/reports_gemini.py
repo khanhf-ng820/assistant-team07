@@ -159,6 +159,8 @@ class GeminiReportCoach:
         report: SpendingReportResponse,
         recent_expenses: list[TransactionResponse],
     ) -> list[CoachingNudgeItem] | None:
+        if self._client is None:
+            return None
         prompt = _build_coach_prompt(report, recent_expenses)
         try:
             async with asyncio.timeout(self._timeout_seconds):
