@@ -173,11 +173,12 @@ class GeminiVoiceParser:
         prompt = _build_voice_prompt(reference_now, duration_ms)
         audio_part = types.Part.from_bytes(data=audio_bytes, mime_type=mime_type)
 
+        contents: list[Any] = [prompt, audio_part]
         try:
             async with asyncio.timeout(self._timeout_seconds):
                 response = await self._client.aio.models.generate_content(
                     model=self._model,
-                    contents=[prompt, audio_part],
+                    contents=contents,
                     config=types.GenerateContentConfig(
                         response_mime_type="application/json",
                         # JSON Schema form: VoiceCaptureDraft forbids extra fields, so its schema

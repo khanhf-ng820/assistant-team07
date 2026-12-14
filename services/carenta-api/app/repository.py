@@ -347,9 +347,12 @@ class InMemoryRepository:
 
         with self._lock:
             ledger = self._get_or_create_ledger(owner_id)
-            items = [ledger.media.get(media_id) for media_id in wanted]
-            if any(item is None for item in items):
-                raise MediaLinkError("MEDIA_NOT_FOUND", "Capture media not found.")
+            resolved_items: list[MediaRecord] = []
+            for media_id in wanted:
+                record = ledger.media.get(media_id)
+                if record is None:
+                    raise MediaLinkError("MEDIA_NOT_FOUND", "Capture media not found.")
+                resolved_items.append(record)
 
             existing = self._existing_for_key(ledger, data)
             if existing is not None:
@@ -360,7 +363,7 @@ class InMemoryRepository:
                     "Idempotency key conflict: payload does not match the original transaction"
                 )
 
-            for item in items:
+            for item in resolved_items:
                 if item.transaction_id is not None:
                     raise MediaLinkError(
                         "MEDIA_ALREADY_LINKED", "Capture media is already attached to an expense."
@@ -371,7 +374,7 @@ class InMemoryRepository:
                     raise MediaLinkError("MEDIA_EXPIRED", "Capture media has expired; capture it again.")
 
             snapshot, _ = self._create_transaction_locked(ledger, data, today)
-            for item in items:
+            for item in resolved_items:
                 ledger.media[item.id] = replace(
                     item,
                     transaction_id=snapshot["id"],
