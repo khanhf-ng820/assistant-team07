@@ -109,9 +109,10 @@ def register_error_handlers(application: FastAPI) -> None:
     ) -> JSONResponse:
         code = _STATUS_CODES.get(exc.status_code, f"HTTP_{exc.status_code}")
         message = exc.detail if isinstance(exc.detail, str) and exc.detail else "Request failed."
+        exc_headers = getattr(exc, "headers", None)
         extra_headers = (
-            {str(k): str(v) for k, v in exc.headers.items()}
-            if getattr(exc, "headers", None)
+            {str(k): str(v) for k, v in exc_headers.items()}
+            if exc_headers
             else None
         )
         return _error_response(
