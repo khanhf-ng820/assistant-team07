@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import hmac
 import html
@@ -19,6 +20,14 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from app.auth import AuthIdentity
 from app.errors import ApiHttpError
+from app.forwarding_alias_store import (
+    ClearVerificationResponse,
+    ForwardingAliasResponse,
+    ForwardingAliasStore,
+    GmailVerificationState,
+    SupabaseForwardingAliasStore,
+    build_forwarding_alias_candidate,
+)
 from app.reports import _period_bounds
 from app.repository import (
     DeletedIdempotencyKeyError,
@@ -56,9 +65,11 @@ __all__ = [
     "EmailWebhookPayload",
     "EmailWebhookResponse",
     "ForwardingAliasResponse",
+    "ForwardingAliasStore",
     "GmailVerificationState",
     "InMemoryForwardingAliasStore",
     "InMemoryPendingCaptureStore",
+    "SupabaseForwardingAliasStore",
     "ITEM_CATEGORY_LABELS",
     "ItemCategory",
     "ItemizedCategoryBreakdown",
@@ -92,23 +103,6 @@ _GMAIL_STANDALONE_CODE_RE = re.compile(r"\b(\d{8,10})\b")
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 PendingCaptureStatus = Literal["pending", "confirmed", "attached", "ignored"]
-
-
-class GmailVerificationState(BaseModel):
-    code: str | None = None
-    link: str | None = None
-    received_at: str | None = None
-
-
-class ForwardingAliasResponse(BaseModel):
-    alias_email: str
-    created_at: str
-    verification: GmailVerificationState | None = None
-
-
-class ClearVerificationResponse(BaseModel):
-    cleared: bool
-    alias_email: str
 
 
 class EmailWebhookPayload(BaseModel):
@@ -388,8 +382,7 @@ class InMemoryForwardingAliasStore:
 
     def _generate_unique_record(self, owner_id: str, now: dt.datetime) -> _AliasRecord:
         while True:
-            local_part = f"carenta-{secrets.token_hex(8)}"
-            alias_email = f"{local_part}@{self._domain}".lower()
+            local_part, alias_email = build_forwarding_alias_candidate(self._domain)
             if alias_email not in self._active_by_email:
                 return _AliasRecord(
                     owner_id=owner_id,
@@ -1068,7 +1061,7 @@ class EmailIngestService:
     def __init__(
         self,
         *,
-        store: InMemoryForwardingAliasStore,
+        store: ForwardingAliasStore,
         webhook_secret: SecretStr | None,
         email_parser: EmailParserProtocol | None = None,
         pending_store: InMemoryPendingCaptureStore | None = None,
@@ -1217,7 +1210,7 @@ class EmailIngestService:
         )
 
     async def create_sample_test_order(self, owner_id: str) -> PendingCaptureResponse:
-        alias = self._store.get_or_create_alias(owner_id)
+        alias = await asyncio.to_thread(self._store.get_or_create_alias, owner_id)
         unique_suffix = secrets.token_hex(6)
         sample = build_sample_shopee_email_payload(
             alias_email=alias.alias_email,
@@ -1250,7 +1243,7 @@ class EmailIngestService:
 
         alias_email = normalize_email_address(payload.to)
         message_id = normalize_message_id(payload.message_id)
-        owner_id = self._store.resolve_active_owner(payload.to)
+        owner_id = await asyncio.to_thread(self._store.resolve_active_owner, payload.to)
         if owner_id is None:
             self._pending_store.record_event(
                 owner_id=None,
@@ -1296,7 +1289,12 @@ class EmailIngestService:
                 )
                 if code is None and link is None:
                     return _ignore("gmail_verification_empty")
-                stored = self._store.store_verification(payload.to, code=code, link=link)
+                stored = await asyncio.to_thread(
+                    self._store.store_verification,
+                    payload.to,
+                    code=code,
+                    link=link,
+                )
                 if not stored:
                     return _ignore("alias_revoked")
                 self._pending_store.record_event(

@@ -31,7 +31,9 @@ from app.auth import (
 from app.email_ingest import (
     EmailIngestService,
     EmailParserProtocol,
+    ForwardingAliasStore,
     InMemoryForwardingAliasStore,
+    SupabaseForwardingAliasStore,
     build_email_ingest_router,
 )
 from app.shopee_parser import DeterministicShopeeEmailParser, GeminiEmailParser
@@ -76,6 +78,8 @@ from app.settings import (
     load_gemini_settings,
     load_report_coach_enabled,
     load_scheduler_settings,
+    has_supabase_db_keys,
+    load_supabase_settings,
     load_vietmap_settings,
 )
 from app.transport import (
@@ -475,6 +479,7 @@ def create_app(
     email_webhook_secret: str | None = None,
     forwarding_domain: str | None = None,
     email_parser: EmailParserProtocol | None = None,
+    forwarding_alias_store: ForwardingAliasStore | None = None,
 ) -> FastAPI:
     resolved_config = auth_config or load_auth_config()
     get_current_identity = make_current_identity_dependency(
@@ -548,8 +553,26 @@ def create_app(
             webhook_secret=SecretStr(cleaned_email_secret) if cleaned_email_secret else None,
             forwarding_domain=resolved_domain,
         )
+    resolved_forwarding_store: ForwardingAliasStore
+    if forwarding_alias_store is not None:
+        resolved_forwarding_store = forwarding_alias_store
+    elif has_supabase_db_keys():
+        supabase_settings = load_supabase_settings()
+        if supabase_settings is not None:
+            resolved_forwarding_store = SupabaseForwardingAliasStore(
+                supabase_settings,
+                domain=resolved_email_settings.forwarding_domain,
+            )
+        else:
+            resolved_forwarding_store = InMemoryForwardingAliasStore(
+                domain=resolved_email_settings.forwarding_domain
+            )
+    else:
+        resolved_forwarding_store = InMemoryForwardingAliasStore(
+            domain=resolved_email_settings.forwarding_domain
+        )
     active_email_ingest_service = EmailIngestService(
-        store=InMemoryForwardingAliasStore(domain=resolved_email_settings.forwarding_domain),
+        store=resolved_forwarding_store,
         webhook_secret=resolved_email_settings.webhook_secret,
         email_parser=email_parser,
         repo=active_repo,
