@@ -1,8 +1,40 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
 import { StyleSheet } from 'react-native';
+import { GreetingHeader } from '../src/components/dashboard/GreetingHeader';
 import { NotificationInboxScreen } from '../src/components/notifications/NotificationInboxScreen';
 import { LedgerProvider } from '../src/context/LedgerContext';
+import {
+  buildNotificationInboxItems,
+  countUnreadNotifications,
+  filterNotificationItems,
+  groupNotificationItems,
+  type NotificationInboxItem,
+} from '../src/notifications/notificationInbox';
+import { darkColors } from '../src/theme';
+
+function parseHex(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function getRelativeLuminance([r, g, b]: [number, number, number]): number {
+  const linearize = (ch: number) => {
+    const s = ch / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
+}
+
+function getContrastRatio(fgHex: string, bgHex: string): number {
+  const fgLum = getRelativeLuminance(parseHex(fgHex));
+  const bgLum = getRelativeLuminance(parseHex(bgHex));
+  return (Math.max(fgLum, bgLum) + 0.05) / (Math.min(fgLum, bgLum) + 0.05);
+}
 
 describe('NotificationInboxScreen (Issue #158)', () => {
   it('renders grouped HÔM NAY and HÔM QUA sections with unread indicators', async () => {
@@ -18,7 +50,7 @@ describe('NotificationInboxScreen (Issue #158)', () => {
     expect(screen.getByText('Trợ lý AI')).toBeVisible();
     expect(screen.getByText('Cảnh báo chi tiêu')).toBeVisible();
     expect(screen.getByText('Mục tiêu Heo đất')).toBeVisible();
-    expect(screen.getByText('Ghi chú tự động')).toBeVisible();
+    expect(screen.getByText('Bản nháp giao dịch')).toBeVisible();
     expect(screen.getByText('Nhắc nhở')).toBeVisible();
     expect(screen.getByTestId('notification-unread-dot-notif-ai-summary')).toBeTruthy();
     expect(screen.getByTestId('notification-unread-dot-notif-budget-alert')).toBeTruthy();
@@ -31,20 +63,28 @@ describe('NotificationInboxScreen (Issue #158)', () => {
       </LedgerProvider>
     );
 
+    const allTab = screen.getByTestId('notifications-filter-all');
+    expect(allTab.props.accessibilityRole).toBe('tab');
+    expect(allTab.props.accessibilityState).toEqual({ selected: true });
+
     await fireEvent.press(screen.getByTestId('notifications-filter-unread'));
+    expect(screen.getByTestId('notifications-filter-unread').props.accessibilityState).toEqual({
+      selected: true,
+    });
     expect(screen.getByText('Trợ lý AI')).toBeVisible();
     expect(screen.getByText('Cảnh báo chi tiêu')).toBeVisible();
-    expect(screen.queryByText('Ghi chú tự động')).toBeNull();
+    expect(screen.queryByText('Bản nháp giao dịch')).toBeNull();
 
     await fireEvent.press(screen.getByTestId('notifications-filter-transaction'));
     expect(screen.getByText('Cảnh báo chi tiêu')).toBeVisible();
-    expect(screen.getByText('Ghi chú tự động')).toBeVisible();
+    expect(screen.getByText('Bản nháp giao dịch')).toBeVisible();
     expect(screen.queryByText('Mục tiêu Heo đất')).toBeNull();
 
     await fireEvent.press(screen.getByTestId('notifications-filter-ai'));
     expect(screen.getByText('Trợ lý AI')).toBeVisible();
     expect(screen.getByText('Mục tiêu Heo đất')).toBeVisible();
-    expect(screen.queryByText('Ghi chú tự động')).toBeNull();
+    expect(screen.getByText('Nhắc nhở')).toBeVisible();
+    expect(screen.queryByText('Bản nháp giao dịch')).toBeNull();
   });
 
   it('marks an item read on press and calls onNavigate', async () => {
@@ -62,7 +102,7 @@ describe('NotificationInboxScreen (Issue #158)', () => {
     expect(onNavigate).toHaveBeenCalledWith('/reports');
   });
 
-  it('marks all notifications read and shows empty state on Chưa đọc filter', async () => {
+  it('marks all notifications read and shows empty state when unread filter has none', async () => {
     await render(
       <LedgerProvider>
         <NotificationInboxScreen />
@@ -70,13 +110,26 @@ describe('NotificationInboxScreen (Issue #158)', () => {
     );
 
     await fireEvent.press(screen.getByTestId('notifications-mark-all-read'));
-    expect(screen.getByTestId('notifications-mark-all-read')).toBeDisabled();
+    const markAll = screen.getByTestId('notifications-mark-all-read');
+    expect(markAll).toBeDisabled();
+    expect(markAll.props.accessibilityState).toEqual({ disabled: true });
 
     await fireEvent.press(screen.getByTestId('notifications-filter-unread'));
     expect(screen.getByTestId('notifications-empty-state')).toBeVisible();
   });
 
-  it('meets >= 48dp minimum touch targets for header controls and filter tabs', async () => {
+  it('renders empty state when initialItems is empty', async () => {
+    await render(<NotificationInboxScreen initialItems={[]} />);
+    expect(screen.getByTestId('notifications-empty-state')).toBeVisible();
+  });
+
+  it('meets >= 48dp minimum touch targets and WCAG 2.1 AA darkColors contrast', async () => {
+    expect(getContrastRatio(darkColors.text, darkColors.background)).toBeGreaterThanOrEqual(4.5);
+    expect(getContrastRatio(darkColors.text, darkColors.surface)).toBeGreaterThanOrEqual(4.5);
+    expect(getContrastRatio(darkColors.textSecondary, darkColors.surface)).toBeGreaterThanOrEqual(4.5);
+    expect(getContrastRatio(darkColors.muted, darkColors.surface)).toBeGreaterThanOrEqual(4.5);
+    expect(getContrastRatio(darkColors.accent, darkColors.surface)).toBeGreaterThanOrEqual(4.5);
+
     await render(
       <LedgerProvider>
         <NotificationInboxScreen />
@@ -95,5 +148,67 @@ describe('NotificationInboxScreen (Issue #158)', () => {
       expect(style.minHeight).toBeGreaterThanOrEqual(48);
       expect(style.minWidth).toBeGreaterThanOrEqual(48);
     }
+  });
+
+  it('triggers onNotificationsPress from GreetingHeader notification bell', async () => {
+    const onNotificationsPress = jest.fn();
+    await render(
+      <LedgerProvider>
+        <GreetingHeader onNotificationsPress={onNotificationsPress} />
+      </LedgerProvider>
+    );
+
+    const bell = screen.getByTestId('notifications-button');
+    const style = StyleSheet.flatten(bell.props.style);
+    expect(style.minWidth).toBeGreaterThanOrEqual(48);
+    expect(style.minHeight).toBeGreaterThanOrEqual(48);
+
+    await fireEvent.press(bell);
+    expect(onNotificationsPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('unit-tests pure inbox builders, draft wording, filters, earlier grouping, and unread counter', () => {
+    const items = buildNotificationInboxItems({
+      availableBalance: 2_500_000,
+      todaySpentVnd: 120_000,
+      transactions: [
+        {
+          id: 'tx-1',
+          categoryId: 'food',
+          amount: 45_000,
+          note: 'Cơm tấm',
+          date: '2026-12-13',
+          time: '12:00',
+          createdAt: '2026-12-13T12:00:00Z',
+        },
+      ],
+    });
+
+    const summary = items.find((item) => item.id === 'notif-ai-summary');
+    expect(summary?.body).toContain('120.000 ₫');
+    expect(summary?.body).toContain('2.500.000 ₫');
+
+    const draft = items.find((item) => item.id === 'notif-tx-auto');
+    expect(draft?.body).toContain('chờ bạn xác nhận');
+    expect(draft?.body).not.toContain('đã được AI ghi nhận');
+
+    expect(countUnreadNotifications(items)).toBe(2);
+    expect(filterNotificationItems(items, 'ai').map((item) => item.id)).toEqual([
+      'notif-ai-summary',
+      'notif-goal-piggy',
+      'notif-evening-reminder',
+    ]);
+
+    const extraEarlier: NotificationInboxItem = {
+      id: 'notif-old',
+      category: 'ai',
+      title: 'Tổng kết tuần trước',
+      timestampLabel: '01/12',
+      body: 'Bạn tiết kiệm được 150.000 ₫.',
+      group: 'earlier',
+      isUnread: false,
+    };
+    const grouped = groupNotificationItems([...items, extraEarlier]);
+    expect(grouped.map((section) => section.label)).toEqual(['HÔM NAY', 'HÔM QUA', 'TRƯỚC ĐÓ']);
   });
 });

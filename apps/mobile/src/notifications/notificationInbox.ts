@@ -35,7 +35,8 @@ export function buildNotificationInboxItems(params: {
   transactions: readonly Transaction[];
 }): NotificationInboxItem[] {
   const latestTx = params.transactions[0];
-  const latestAmount = latestTx ? formatVND(latestTx.amount) : formatVND(params.todaySpentVnd);
+  const todaySpentText = formatVND(params.todaySpentVnd);
+  const latestAmount = latestTx ? formatVND(latestTx.amount) : todaySpentText;
   const balanceText = formatVND(params.availableBalance);
   const latestNote = latestTx?.note ?? 'Grab Bike';
 
@@ -45,7 +46,7 @@ export function buildNotificationInboxItems(params: {
       category: 'ai',
       title: 'Trợ lý AI',
       timestampLabel: '08:30',
-      body: `Bạn đã chi ${latestAmount} hôm nay, còn ${balanceText} trong ngân sách tháng.`,
+      body: `Bạn đã chi ${todaySpentText} hôm nay, còn ${balanceText} trong ngân sách tháng.`,
       group: 'today',
       isUnread: true,
       targetRoute: '/reports',
@@ -73,9 +74,9 @@ export function buildNotificationInboxItems(params: {
     {
       id: 'notif-tx-auto',
       category: 'transaction',
-      title: 'Ghi chú tự động',
+      title: 'Bản nháp giao dịch',
       timestampLabel: '18:45',
-      body: `Giao dịch "${latestNote}" trị giá ${latestAmount} đã được AI ghi nhận vào sổ chi tiêu.`,
+      body: `Bản nháp "${latestNote}" trị giá ${latestAmount} đang chờ bạn xác nhận trước khi lưu vào sổ chi tiêu.`,
       group: 'yesterday',
       isUnread: false,
       targetRoute: '/transactions',
@@ -93,6 +94,7 @@ export function buildNotificationInboxItems(params: {
   ];
 }
 
+/** Filters inbox items by tab: `'transaction'` includes alerts; `'ai'` includes goal updates and reminders. */
 export function filterNotificationItems(
   items: readonly NotificationInboxItem[],
   filter: NotificationFilterTab
@@ -106,7 +108,9 @@ export function filterNotificationItems(
   if (filter === 'transaction') {
     return items.filter((item) => item.category === 'transaction' || item.category === 'alert');
   }
-  return items.filter((item) => item.category === 'ai' || item.category === 'goal');
+  return items.filter(
+    (item) => item.category === 'ai' || item.category === 'goal' || item.category === 'reminder'
+  );
 }
 
 export function groupNotificationItems(

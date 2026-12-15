@@ -82,7 +82,7 @@ export const darkColors = {
   onAccent: '#141416',
   text: '#FFFFFF',
   textSecondary: '#9CA3AF',
-  muted: '#6B7280',
+  muted: '#9CA3AF',
   danger: '#EF4444',
   dangerText: '#F87171',
   dangerSoft: 'rgba(239, 68, 68, 0.16)',

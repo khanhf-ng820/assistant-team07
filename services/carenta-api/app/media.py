@@ -190,7 +190,7 @@ def _sanitize_jpeg(data: bytes) -> tuple[bytes, int, int]:
                 raise _corrupt("image")
             height, width = struct.unpack(">HH", data[pos + 5 : pos + 9])
         if marker == 0xDA:  # start of scan: copy entropy-coded data up to the next marker
-            if width is None:
+            if width is None or height is None:
                 raise _corrupt("image")
             out += segment
             pos = _end_of_scan(data, end)
@@ -257,7 +257,7 @@ def _sanitize_png(data: bytes) -> tuple[bytes, int, int]:
         if ctype not in _PNG_DROP_CHUNKS:
             out += data[pos:end]
         if ctype == b"IEND":
-            if not has_idat:
+            if not has_idat or width is None or height is None:
                 raise _corrupt("image")
             return bytes(out), width, height
         pos = end
