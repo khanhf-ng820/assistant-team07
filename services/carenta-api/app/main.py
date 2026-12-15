@@ -31,7 +31,12 @@ from app.auth import (
 from app.email_ingest import (
     EmailIngestService,
     EmailParserProtocol,
+    ForwardingAliasStore,
     InMemoryForwardingAliasStore,
+    InMemoryPendingCaptureStore,
+    PendingCaptureStore,
+    SupabaseForwardingAliasStore,
+    SupabasePendingCaptureStore,
     build_email_ingest_router,
 )
 from app.shopee_parser import DeterministicShopeeEmailParser, GeminiEmailParser
@@ -76,6 +81,8 @@ from app.settings import (
     load_gemini_settings,
     load_report_coach_enabled,
     load_scheduler_settings,
+    has_supabase_db_keys,
+    load_supabase_settings,
     load_vietmap_settings,
 )
 from app.transport import (
@@ -475,6 +482,8 @@ def create_app(
     email_webhook_secret: str | None = None,
     forwarding_domain: str | None = None,
     email_parser: EmailParserProtocol | None = None,
+    forwarding_alias_store: ForwardingAliasStore | None = None,
+    pending_capture_store: PendingCaptureStore | None = None,
 ) -> FastAPI:
     resolved_config = auth_config or load_auth_config()
     get_current_identity = make_current_identity_dependency(
@@ -548,10 +557,34 @@ def create_app(
             webhook_secret=SecretStr(cleaned_email_secret) if cleaned_email_secret else None,
             forwarding_domain=resolved_domain,
         )
+    resolved_forwarding_store: ForwardingAliasStore
+    resolved_pending_store: PendingCaptureStore
+    supabase_settings = load_supabase_settings() if has_supabase_db_keys() else None
+
+    if forwarding_alias_store is not None:
+        resolved_forwarding_store = forwarding_alias_store
+    elif supabase_settings is not None:
+        resolved_forwarding_store = SupabaseForwardingAliasStore(
+            supabase_settings,
+            domain=resolved_email_settings.forwarding_domain,
+        )
+    else:
+        resolved_forwarding_store = InMemoryForwardingAliasStore(
+            domain=resolved_email_settings.forwarding_domain
+        )
+
+    if pending_capture_store is not None:
+        resolved_pending_store = pending_capture_store
+    elif supabase_settings is not None:
+        resolved_pending_store = SupabasePendingCaptureStore(supabase_settings)
+    else:
+        resolved_pending_store = InMemoryPendingCaptureStore()
+
     active_email_ingest_service = EmailIngestService(
-        store=InMemoryForwardingAliasStore(domain=resolved_email_settings.forwarding_domain),
+        store=resolved_forwarding_store,
         webhook_secret=resolved_email_settings.webhook_secret,
         email_parser=email_parser,
+        pending_store=resolved_pending_store,
         repo=active_repo,
         on_transaction_recorded=active_orchestrator.on_transaction_recorded,
         on_items_attached=active_orchestrator.invalidate_insights,

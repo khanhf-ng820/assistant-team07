@@ -13,6 +13,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
+- **Check out an existing PR branch**: run `git fetch origin <branch>` first and verify `HEAD` matches `origin/<branch>` before editing or reproducing CI failures (PR branches may have been rebased or force-updated remotely).
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 

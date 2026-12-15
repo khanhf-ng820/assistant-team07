@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+staged_files="$(git diff --cached --name-only --diff-filter=ACMR)"
+if [[ -z "$staged_files" ]]; then
+  exit 0
+fi
+
+# 1. Never stage PDFs (AGENTS.md contribution constraint)
+pdf_files="$(printf '%s\n' "$staged_files" | grep -i '\.pdf$' || true)"
+if [[ -n "$pdf_files" ]]; then
+  echo "ERROR: PDF files must never be staged or committed:" >&2
+  printf '  %s\n' "$pdf_files" >&2
+  exit 1
+fi
+
+# 2. Scoped workspace checks
+if printf '%s\n' "$staged_files" | grep -q '^services/carenta-api/'; then
+  echo "[pre-commit] Running carenta-api ruff + mypy + OpenAPI contracts..."
+  uv run --project services/carenta-api ruff check --config services/carenta-api/pyproject.toml services/carenta-api
+  uv run --project services/carenta-api mypy --config-file services/carenta-api/pyproject.toml services/carenta-api/app
+  uv run --project services/carenta-api python scripts/check_openapi_contracts.py
+fi
+
+if printf '%s\n' "$staged_files" | grep -q '^apps/mobile/'; then
+  echo "[pre-commit] Running apps/mobile typecheck + lint..."
+  (cd apps/mobile && npm run typecheck && npm run lint)
+fi
+
+if printf '%s\n' "$staged_files" | grep -q '^services/carenta-email-worker/'; then
+  echo "[pre-commit] Running carenta-email-worker typecheck..."
+  (cd services/carenta-email-worker && npm run typecheck)
+fi

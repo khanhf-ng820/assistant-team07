@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+zero_sha="0000000000000000000000000000000000000000"
+changed_files=""
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [[ -z "${local_sha:-}" || "$local_sha" == "$zero_sha" ]]; then
+    continue
+  fi
+
+  if git rev-parse --verify --quiet origin/main >/dev/null && git merge-base origin/main "$local_sha" >/dev/null 2>&1; then
+    diff_files="$(git diff --name-only "origin/main...$local_sha")"
+  elif [[ "$remote_sha" == "$zero_sha" ]]; then
+    diff_files="$(git diff-tree --no-commit-id --name-only -r "$local_sha")"
+  else
+    diff_files="$(git diff --name-only "$remote_sha..$local_sha")"
+  fi
+
+  if [[ -n "$diff_files" ]]; then
+    changed_files+="$diff_files"$'\n'
+  fi
+done
+
+changed_files="$(printf '%s' "$changed_files" | sed '/^$/d' | sort -u)"
+if [[ -z "$changed_files" ]]; then
+  exit 0
+fi
+
+if printf '%s\n' "$changed_files" | grep -qE '^(services/carenta-api/|scripts/check_openapi_contracts\.py$)'; then
+  echo "[pre-push] Running carenta-api ruff + mypy + OpenAPI contracts..."
+  uv run --project services/carenta-api ruff check --config services/carenta-api/pyproject.toml services/carenta-api
+  uv run --project services/carenta-api mypy --config-file services/carenta-api/pyproject.toml services/carenta-api/app
+  uv run --project services/carenta-api python scripts/check_openapi_contracts.py
+fi
+
+if printf '%s\n' "$changed_files" | grep -q '^apps/mobile/'; then
+  echo "[pre-push] Running apps/mobile typecheck + lint..."
+  (cd apps/mobile && npm run typecheck && npm run lint)
+fi
+
+if printf '%s\n' "$changed_files" | grep -q '^services/carenta-email-worker/'; then
+  echo "[pre-push] Running carenta-email-worker typecheck..."
+  (cd services/carenta-email-worker && npm run typecheck)
+fi

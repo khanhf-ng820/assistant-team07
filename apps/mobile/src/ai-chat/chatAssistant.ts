@@ -1,4 +1,5 @@
 import { type OnboardingProfile } from '../onboarding/financialOnboarding';
+import { parseLocalDate, todayInVietnam } from '../savings/goal';
 import {
   CATEGORIES,
   CategoryId,
@@ -10,6 +11,7 @@ export interface ChatCategoryBar {
   readonly categoryId: CategoryId;
   readonly label: string;
   readonly amountVnd: number;
+  readonly sharePct: number;
   readonly ratio: number;
   readonly shortAmount: string;
 }
@@ -29,6 +31,7 @@ export interface ChatLedgerSnapshot {
   readonly dailyBudgetLimit: number;
   readonly todaySpentVnd: number;
   readonly onboardingProfile: OnboardingProfile | null;
+  readonly todayIso?: string;
 }
 
 export const QUICK_CHAT_PROMPTS: readonly string[] = [
@@ -39,7 +42,7 @@ export const QUICK_CHAT_PROMPTS: readonly string[] = [
 ];
 
 export function formatShortVnd(amountVnd: number): string {
-  if (amountVnd >= 1_000_000) {
+  if (amountVnd >= 999_500) {
     const tr = (amountVnd / 1_000_000).toFixed(1).replace(/\.0$/, '');
     return `${tr}tr`;
   }
@@ -56,6 +59,25 @@ export function buildWelcomeMessage(userName = 'Minh Anh'): AiChatMessage {
     text: `Chào ${userName}! Mình có thể giúp bạn xem chi tiêu, nhắc ngân sách hoặc gợi ý tiết kiệm. Bạn cần gì hôm nay?`,
     timestampLabel: '09:41',
   };
+}
+
+export function filterCurrentWeekTransactions(
+  transactions: readonly Transaction[],
+  todayIso: string
+): Transaction[] {
+  const todayDay = parseLocalDate(todayIso);
+  if (todayDay === null) {
+    return [...transactions];
+  }
+  const utcDayOfWeek = new Date(todayDay * 86_400_000).getUTCDay();
+  const daysSinceMonday = (utcDayOfWeek + 6) % 7;
+  const weekStartDay = todayDay - daysSinceMonday;
+  const weekEndDay = weekStartDay + 6;
+
+  return transactions.filter((tx) => {
+    const txDay = parseLocalDate(tx.date);
+    return txDay !== null && txDay >= weekStartDay && txDay <= weekEndDay;
+  });
 }
 
 export function computeTopCategoryBars(
@@ -82,51 +104,63 @@ export function computeTopCategoryBars(
   return Array.from(totals.entries())
     .sort((a, b) => b[1] - a[1])
     .slice(0, limit)
-    .map(([categoryId, amountVnd]) => ({
-      categoryId,
-      label: CATEGORIES[categoryId]?.name ?? 'Khác',
-      amountVnd,
-      ratio: Math.min(1, Math.max(0.05, amountVnd / grandTotal)),
-      shortAmount: formatShortVnd(amountVnd),
-    }));
+    .map(([categoryId, amountVnd]) => {
+      const rawShare = amountVnd / grandTotal;
+      return {
+        categoryId,
+        label: CATEGORIES[categoryId]?.name ?? 'Khác',
+        amountVnd,
+        sharePct: Math.round(rawShare * 100),
+        ratio: Math.min(1, Math.max(0.05, rawShare)),
+        shortAmount: formatShortVnd(amountVnd),
+      };
+    });
 }
 
 export function buildAiChatReply(
   question: string,
   snapshot: ChatLedgerSnapshot,
-  replyId = `ai-reply-${Date.now()}`
+  replyId = 'ai-reply-default'
 ): AiChatMessage {
   const normalized = question.trim().toLowerCase();
-  const topBars = computeTopCategoryBars(snapshot.transactions, 3);
+  const todayIso = snapshot.todayIso ?? todayInVietnam();
+  const isWeeklyQuery = normalized.includes('tuần');
+  const scopedTransactions = isWeeklyQuery
+    ? filterCurrentWeekTransactions(snapshot.transactions, todayIso)
+    : snapshot.transactions;
+  const scopedTopBars = computeTopCategoryBars(scopedTransactions, 3);
+  const overallTopBars = computeTopCategoryBars(snapshot.transactions, 3);
 
   if (
     normalized.includes('nhiều nhất') ||
-    normalized.includes('tuần') ||
+    isWeeklyQuery ||
     normalized.includes('danh mục') ||
     normalized.includes('phân tích')
   ) {
-    if (topBars.length === 0) {
+    if (scopedTopBars.length === 0) {
       return {
         id: replyId,
         sender: 'assistant',
-        text: 'Hiện chưa có khoản chi tiêu nào được ghi nhận để phân tích theo danh mục. Bạn có thể bấm nút + để thêm giao dịch đầu tiên.',
+        text: isWeeklyQuery
+          ? 'Tuần này bạn chưa có khoản chi tiêu nào được ghi nhận để phân tích theo danh mục. Bạn có thể bấm nút + để thêm giao dịch đầu tiên.'
+          : 'Hiện chưa có khoản chi tiêu nào được ghi nhận để phân tích theo danh mục. Bạn có thể bấm nút + để thêm giao dịch đầu tiên.',
         timestampLabel: 'Vừa xong',
       };
     }
 
-    const first = topBars[0];
-    const second = topBars[1];
-    const sharePct = Math.round(first.ratio * 100);
+    const first = scopedTopBars[0];
+    const second = scopedTopBars[1];
     const secondNote = second
       ? ` Đứng thứ hai là ${second.label}: ${formatVND(second.amountVnd)}.`
       : '';
+    const scopeLabel = isWeeklyQuery ? 'Trong tuần này' : 'Trong sổ chi tiêu gần đây';
 
     return {
       id: replyId,
       sender: 'assistant',
-      text: `Trong sổ chi tiêu gần đây, bạn chi nhiều nhất cho ${first.label}: ${formatVND(first.amountVnd)} (${sharePct}% tổng chi).${secondNote}`,
+      text: `${scopeLabel}, bạn chi nhiều nhất cho ${first.label}: ${formatVND(first.amountVnd)} (${first.sharePct}% tổng chi).${secondNote}`,
       timestampLabel: 'Vừa xong',
-      breakdown: topBars,
+      breakdown: scopedTopBars,
     };
   }
 
@@ -148,7 +182,7 @@ export function buildAiChatReply(
     return {
       id: replyId,
       sender: 'assistant',
-      text: `Số dư khả dụng hiện tại là ${formatVND(snapshot.availableBalance)} và hạn mức chi mỗi ngày là ${formatVND(snapshot.dailyBudgetLimit)}.`,
+      text: `Safe-to-Spend hiện tại là ${formatVND(snapshot.availableBalance)} và hạn mức chi mỗi ngày là ${formatVND(snapshot.dailyBudgetLimit)}.`,
       timestampLabel: 'Vừa xong',
     };
   }
@@ -162,14 +196,14 @@ export function buildAiChatReply(
       sender: 'assistant',
       text: `Gợi ý cho bạn: giảm 15.000đ–20.000đ mỗi ngày từ nhóm chi tiêu linh hoạt để cộng thêm vào Heo đất.${goalHint}`,
       timestampLabel: 'Vừa xong',
-      breakdown: topBars.length > 0 ? topBars : undefined,
+      breakdown: overallTopBars.length > 0 ? overallTopBars : undefined,
     };
   }
 
   return {
     id: replyId,
     sender: 'assistant',
-    text: `Mình đã ghi nhận câu hỏi "${question.trim()}". Tổng số dư khả dụng hiện là ${formatVND(snapshot.availableBalance)}, chi hôm nay ${formatVND(snapshot.todaySpentVnd)}. Bạn có thể chọn các gợi ý bên dưới để xem chi tiết hơn.`,
+    text: `Mình đã ghi nhận câu hỏi "${question.trim()}". Safe-to-Spend hiện là ${formatVND(snapshot.availableBalance)}, chi hôm nay ${formatVND(snapshot.todaySpentVnd)}. Bạn có thể chọn các gợi ý bên dưới để xem chi tiết hơn.`,
     timestampLabel: 'Vừa xong',
   };
 }

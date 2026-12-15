@@ -17,6 +17,7 @@ import {
   type ChatLedgerSnapshot,
 } from '../../ai-chat/chatAssistant';
 import { useOptionalLedger } from '../../context/LedgerContext';
+import { todayInVietnam } from '../../savings/goal';
 import { darkColors, radius, spacing, typography } from '../../theme';
 import { PressableScale } from '../PressableScale';
 import { AiChatMessageBubble } from './AiChatMessageBubble';
@@ -32,19 +33,21 @@ export function AiChatboxScreen({
 }: AiChatboxScreenProps) {
   const ledger = useOptionalLedger();
   const nextIdRef = useRef(1);
+  const todayIso = todayInVietnam();
 
-  const ledgerSnapshot = useMemo<ChatLedgerSnapshot>(() => {
-    const todaySpentVnd = ledger
-      ? ledger.getSummaryForDate(ledger.selectedDate).totalSpent
-      : 45_000;
+  const ledgerSnapshot = useMemo<ChatLedgerSnapshot | null>(() => {
+    if (!ledger) {
+      return null;
+    }
     return {
-      transactions: ledger?.transactions ?? [],
-      availableBalance: ledger?.availableBalance ?? 4_500_000,
-      dailyBudgetLimit: ledger?.dailyBudgetLimit ?? 280_000,
-      todaySpentVnd,
-      onboardingProfile: ledger?.onboardingProfile ?? null,
+      transactions: ledger.transactions,
+      availableBalance: ledger.availableBalance,
+      dailyBudgetLimit: ledger.dailyBudgetLimit,
+      todaySpentVnd: ledger.getSummaryForDate(todayIso).totalSpent,
+      onboardingProfile: ledger.onboardingProfile,
+      todayIso,
     };
-  }, [ledger]);
+  }, [ledger, todayIso]);
 
   const [messages, setMessages] = useState<readonly AiChatMessage[]>(() => [
     buildWelcomeMessage(userName),
@@ -53,7 +56,7 @@ export function AiChatboxScreen({
 
   const submitQuestion = (rawQuestion: string) => {
     const trimmed = rawQuestion.trim();
-    if (!trimmed) {
+    if (!trimmed || !ledgerSnapshot) {
       return;
     }
 
@@ -71,7 +74,7 @@ export function AiChatboxScreen({
     setDraftInput('');
   };
 
-  const canSend = draftInput.trim().length > 0;
+  const canSend = Boolean(ledgerSnapshot) && draftInput.trim().length > 0;
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
@@ -105,78 +108,89 @@ export function AiChatboxScreen({
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.flexContainer}
       >
-        <ScrollView
-          contentContainerStyle={styles.messagesContent}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-        >
-          <View style={styles.datePill}>
-            <Text style={styles.datePillText}>Hôm nay</Text>
-          </View>
-
-          {messages.map((msg) => (
-            <AiChatMessageBubble key={msg.id} message={msg} />
-          ))}
-        </ScrollView>
-
-        {/* Quick Prompts Strip */}
-        <View style={styles.quickPromptsBar}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.quickPromptsContent}
-          >
-            {QUICK_CHAT_PROMPTS.map((prompt, index) => (
-              <PressableScale
-                key={prompt}
-                testID={`ai-chat-prompt-${index}`}
-                accessibilityRole="button"
-                accessibilityLabel={prompt}
-                onPress={() => submitQuestion(prompt)}
-                style={styles.promptChip}
-              >
-                <Text style={styles.promptChipText}>{prompt}</Text>
-              </PressableScale>
-            ))}
-          </ScrollView>
-        </View>
-
-        {/* Bottom Composer */}
-        <View style={styles.composerBar}>
-          <TextInput
-            testID="ai-chat-input"
-            accessibilityLabel="Nhập câu hỏi cho AI"
-            value={draftInput}
-            onChangeText={setDraftInput}
-            placeholder="Nhập câu hỏi cho AI..."
-            placeholderTextColor={darkColors.textSecondary}
-            returnKeyType="send"
-            onSubmitEditing={() => submitQuestion(draftInput)}
-            style={styles.input}
-          />
-          <PressableScale
-            testID="ai-chat-send-button"
-            accessibilityRole="button"
-            accessibilityLabel="Gửi câu hỏi"
-            accessibilityState={{ disabled: !canSend }}
-            disabled={!canSend}
-            onPress={() => submitQuestion(draftInput)}
-            style={({ pressed }) => [
-              styles.sendButton,
-              !canSend && styles.sendButtonDisabled,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text
-              style={[
-                styles.sendButtonText,
-                !canSend && styles.sendButtonTextDisabled,
-              ]}
-            >
-              Gửi
+        {!ledgerSnapshot ? (
+          <View style={styles.unavailableContainer} testID="ai-chat-ledger-unavailable">
+            <Text style={styles.unavailableTitle}>Chưa có dữ liệu sổ chi tiêu</Text>
+            <Text style={styles.unavailableSubtitle}>
+              Vui lòng mở Trợ lý AI từ màn hình chính sau khi phiên làm việc sẵn sàng để phân tích chi tiêu của bạn.
             </Text>
-          </PressableScale>
-        </View>
+          </View>
+        ) : (
+          <>
+            <ScrollView
+              contentContainerStyle={styles.messagesContent}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              <View style={styles.datePill}>
+                <Text style={styles.datePillText}>Hôm nay</Text>
+              </View>
+
+              {messages.map((msg) => (
+                <AiChatMessageBubble key={msg.id} message={msg} />
+              ))}
+            </ScrollView>
+
+            {/* Quick Prompts Strip */}
+            <View style={styles.quickPromptsBar}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.quickPromptsContent}
+              >
+                {QUICK_CHAT_PROMPTS.map((prompt, index) => (
+                  <PressableScale
+                    key={prompt}
+                    testID={`ai-chat-prompt-${index}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={prompt}
+                    onPress={() => submitQuestion(prompt)}
+                    style={styles.promptChip}
+                  >
+                    <Text style={styles.promptChipText}>{prompt}</Text>
+                  </PressableScale>
+                ))}
+              </ScrollView>
+            </View>
+
+            {/* Bottom Composer */}
+            <View style={styles.composerBar}>
+              <TextInput
+                testID="ai-chat-input"
+                accessibilityLabel="Nhập câu hỏi cho AI"
+                value={draftInput}
+                onChangeText={setDraftInput}
+                placeholder="Nhập câu hỏi cho AI..."
+                placeholderTextColor={darkColors.textSecondary}
+                returnKeyType="send"
+                onSubmitEditing={() => submitQuestion(draftInput)}
+                style={styles.input}
+              />
+              <PressableScale
+                testID="ai-chat-send-button"
+                accessibilityRole="button"
+                accessibilityLabel="Gửi câu hỏi"
+                accessibilityState={{ disabled: !canSend }}
+                disabled={!canSend}
+                onPress={() => submitQuestion(draftInput)}
+                style={({ pressed }) => [
+                  styles.sendButton,
+                  !canSend && styles.sendButtonDisabled,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.sendButtonText,
+                    !canSend && styles.sendButtonTextDisabled,
+                  ]}
+                >
+                  Gửi
+                </Text>
+              </PressableScale>
+            </View>
+          </>
+        )}
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -319,6 +333,23 @@ const styles = StyleSheet.create({
   },
   sendButtonTextDisabled: {
     color: darkColors.textSecondary,
+  },
+  unavailableContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xl,
+    gap: spacing.sm,
+  },
+  unavailableTitle: {
+    ...typography.heading,
+    color: darkColors.text,
+    textAlign: 'center',
+  },
+  unavailableSubtitle: {
+    ...typography.body,
+    color: darkColors.textSecondary,
+    textAlign: 'center',
   },
   pressed: {
     opacity: 0.75,

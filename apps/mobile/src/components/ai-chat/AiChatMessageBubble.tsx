@@ -12,7 +12,7 @@ export function AiChatMessageBubble({ message }: AiChatMessageBubbleProps) {
 
   return (
     <View
-      testID={`ai-chat-bubble-${message.sender}`}
+      testID={`ai-chat-bubble-${message.id}`}
       style={[styles.wrapper, isUser ? styles.wrapperUser : styles.wrapperAssistant]}
     >
       <View
