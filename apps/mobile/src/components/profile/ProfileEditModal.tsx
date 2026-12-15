@@ -21,6 +21,42 @@ export interface ProfileEditModalProps {
   onClose: () => void;
 }
 
+interface ProfileFieldProps {
+  testID: string;
+  label: string;
+  accessibilityLabel: string;
+  value: string;
+  placeholder: string;
+  keyboardType?: 'default' | 'numeric';
+  onChangeText: (text: string) => void;
+}
+
+function ProfileField({
+  testID,
+  label,
+  accessibilityLabel,
+  value,
+  placeholder,
+  keyboardType = 'default',
+  onChangeText,
+}: ProfileFieldProps) {
+  return (
+    <View style={styles.fieldGroup}>
+      <Text style={styles.label}>{label}</Text>
+      <TextInput
+        testID={testID}
+        accessibilityLabel={accessibilityLabel}
+        value={value}
+        onChangeText={onChangeText}
+        keyboardType={keyboardType}
+        placeholder={placeholder}
+        placeholderTextColor={darkColors.textSecondary}
+        style={styles.input}
+      />
+    </View>
+  );
+}
+
 function ProfileEditForm({
   profile,
   onSave,
@@ -36,6 +72,11 @@ function ProfileEditForm({
     profile.primaryIncomeSource
   );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const handleFieldChange = (setter: (val: string) => void) => (text: string) => {
+    setErrorMessage(null);
+    setter(text);
+  };
 
   const handleSubmit = () => {
     const result = validateStudentProfile({
@@ -65,86 +106,47 @@ function ProfileEditForm({
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Họ và tên</Text>
-          <TextInput
-            testID="profile-edit-fullname"
-            accessibilityLabel="Họ và tên"
-            value={fullName}
-            onChangeText={(text) => {
-              setErrorMessage(null);
-              setFullName(text);
-            }}
-            placeholder="Nguyễn Minh Anh"
-            placeholderTextColor={darkColors.textSecondary}
-            style={styles.input}
-          />
-        </View>
-
-        <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Ngày sinh (DD/MM/YYYY)</Text>
-          <TextInput
-            testID="profile-edit-birthdate"
-            accessibilityLabel="Ngày sinh"
-            value={birthDate}
-            onChangeText={(text) => {
-              setErrorMessage(null);
-              setBirthDate(text);
-            }}
-            placeholder="12/05/2003"
-            placeholderTextColor={darkColors.textSecondary}
-            style={styles.input}
-          />
-        </View>
-
-        <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Công việc</Text>
-          <TextInput
-            testID="profile-edit-occupation"
-            accessibilityLabel="Công việc"
-            value={occupation}
-            onChangeText={(text) => {
-              setErrorMessage(null);
-              setOccupation(text);
-            }}
-            placeholder="Sinh viên · Part-time thu ngân"
-            placeholderTextColor={darkColors.textSecondary}
-            style={styles.input}
-          />
-        </View>
-
-        <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Thu nhập hàng tháng (VND)</Text>
-          <TextInput
-            testID="profile-edit-income"
-            accessibilityLabel="Thu nhập hàng tháng"
-            value={monthlyIncomeText}
-            onChangeText={(text) => {
-              setErrorMessage(null);
-              setMonthlyIncomeText(text);
-            }}
-            keyboardType="numeric"
-            placeholder="5500000"
-            placeholderTextColor={darkColors.textSecondary}
-            style={styles.input}
-          />
-        </View>
-
-        <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Nguồn thu chính</Text>
-          <TextInput
-            testID="profile-edit-source"
-            accessibilityLabel="Nguồn thu chính"
-            value={primaryIncomeSource}
-            onChangeText={(text) => {
-              setErrorMessage(null);
-              setPrimaryIncomeSource(text);
-            }}
-            placeholder="Học bổng + làm thêm"
-            placeholderTextColor={darkColors.textSecondary}
-            style={styles.input}
-          />
-        </View>
+        <ProfileField
+          testID="profile-edit-fullname"
+          label="Họ và tên"
+          accessibilityLabel="Họ và tên"
+          value={fullName}
+          placeholder="Nguyễn Minh Anh"
+          onChangeText={handleFieldChange(setFullName)}
+        />
+        <ProfileField
+          testID="profile-edit-birthdate"
+          label="Ngày sinh (DD/MM/YYYY)"
+          accessibilityLabel="Ngày sinh"
+          value={birthDate}
+          placeholder="12/05/2003"
+          onChangeText={handleFieldChange(setBirthDate)}
+        />
+        <ProfileField
+          testID="profile-edit-occupation"
+          label="Công việc"
+          accessibilityLabel="Công việc"
+          value={occupation}
+          placeholder="Sinh viên · Part-time thu ngân"
+          onChangeText={handleFieldChange(setOccupation)}
+        />
+        <ProfileField
+          testID="profile-edit-income"
+          label="Thu nhập hàng tháng (VND)"
+          accessibilityLabel="Thu nhập hàng tháng"
+          value={monthlyIncomeText}
+          placeholder="5500000"
+          keyboardType="numeric"
+          onChangeText={handleFieldChange(setMonthlyIncomeText)}
+        />
+        <ProfileField
+          testID="profile-edit-source"
+          label="Nguồn thu chính"
+          accessibilityLabel="Nguồn thu chính"
+          value={primaryIncomeSource}
+          placeholder="Học bổng + làm thêm"
+          onChangeText={handleFieldChange(setPrimaryIncomeSource)}
+        />
 
         {errorMessage ? (
           <View
@@ -200,7 +202,6 @@ export function ProfileEditModal({
       <View style={styles.backdrop}>
         {visible ? (
           <ProfileEditForm
-            key={`${profile.fullName}-${profile.birthDate}-${profile.monthlyIncomeVnd}`}
             profile={profile}
             onSave={onSave}
             onClose={onClose}
@@ -214,7 +215,7 @@ export function ProfileEditModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    backgroundColor: darkColors.overlay,
     justifyContent: 'flex-end',
   },
   sheet: {

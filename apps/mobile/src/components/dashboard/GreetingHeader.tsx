@@ -38,12 +38,12 @@ export function GreetingHeader({
               onPress={onProfilePress}
               hitSlop={8}
               style={({ pressed }) => [
-                styles.walletButton,
+                styles.headerIconButton,
                 pressed && styles.pressed,
               ]}
               testID="profile-button"
             >
-              <Text style={styles.walletIcon}>👤</Text>
+              <Text style={styles.headerIcon}>👤</Text>
             </PressableScale>
           ) : null}
 
@@ -57,13 +57,13 @@ export function GreetingHeader({
             onPress={onWalletPress}
             hitSlop={8}
             style={({ pressed }) => [
-              styles.walletButton,
-              !onWalletPress && styles.walletButtonDisabled,
+              styles.headerIconButton,
+              !onWalletPress && styles.headerIconButtonDisabled,
               pressed && styles.pressed,
             ]}
             testID="wallet-button"
           >
-            <Text style={styles.walletIcon}>👛</Text>
+            <Text style={styles.headerIcon}>👛</Text>
           </PressableScale>
         </View>
       </View>
@@ -159,7 +159,7 @@ const styles = StyleSheet.create({
     color: colors.muted,
     fontSize: 13,
   },
-  walletButton: {
+  headerIconButton: {
     minWidth: 48,
     minHeight: 48,
     width: 48,
@@ -171,10 +171,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  walletButtonDisabled: {
+  headerIconButtonDisabled: {
     opacity: 0.7,
   },
-  walletIcon: {
+  headerIcon: {
     fontSize: 22,
   },
   balanceCard: {

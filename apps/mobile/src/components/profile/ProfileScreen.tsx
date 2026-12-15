@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useOptionalAuth } from '../../auth/AuthContext';
 import { useOptionalLedger } from '../../context/LedgerContext';
+import { useOptionalNotifications } from '../../context/NotificationContext';
 import {
   computeGoalProgressPercent,
   DEFAULT_STUDENT_PROFILE,
@@ -15,11 +16,12 @@ import { formatVND } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
 import { ProfileEditModal } from './ProfileEditModal';
 
-export type ProfileSettingsRoute = '/auto-capture' | '/notifications' | '/onboarding';
+export type ProfileSettingsRoute = '/auto-capture' | '/onboarding';
 
 export interface ProfileScreenProps {
   onBack?: () => void;
   onNavigate?: (route: ProfileSettingsRoute) => void;
+  onOpenNotifications?: () => void;
   initialProfile?: StudentProfileData;
 }
 
@@ -30,15 +32,18 @@ const DEFAULT_GOAL_SAVED_VND = 8_160_000;
 export function ProfileScreen({
   onBack,
   onNavigate,
+  onOpenNotifications,
   initialProfile,
 }: ProfileScreenProps) {
   const auth = useOptionalAuth();
   const ledger = useOptionalLedger();
+  const notifications = useOptionalNotifications();
 
   const [profile, setProfile] = useState<StudentProfileData>(
     initialProfile ?? DEFAULT_STUDENT_PROFILE
   );
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
 
   const initials = useMemo(() => deriveProfileInitials(profile.fullName), [profile.fullName]);
 
@@ -47,18 +52,34 @@ export function ProfileScreen({
   const goalSavedVnd =
     ledger?.onboardingProfile?.goal.initialSavedVnd ?? DEFAULT_GOAL_SAVED_VND;
   const monthlyBudgetVnd =
-    ledger?.onboardingProfile?.monthlyAllowanceVnd ?? ledger?.availableBalance ?? 4_500_000;
+    ledger?.onboardingProfile?.monthlyAllowanceVnd ??
+    ledger?.monthlySummary?.budgetLimit ??
+    0;
+  const monthlySpentVnd = ledger?.monthlySummary?.totalSpent ?? 0;
 
   const goalProgressPct = computeGoalProgressPercent(goalSavedVnd, goalTargetVnd);
   const goalProgressText = formatGoalProgressLabel(goalSavedVnd, goalTargetVnd);
+  const budgetProgressPct = computeGoalProgressPercent(monthlySpentVnd, monthlyBudgetVnd);
+  const budgetProgressText =
+    monthlyBudgetVnd > 0
+      ? `Đã chi ${formatVND(monthlySpentVnd)} / ${formatVND(monthlyBudgetVnd)} (${budgetProgressPct}%)`
+      : 'Chưa thiết lập ngân sách tháng';
 
   const handleSignOut = () => {
-    if (auth) {
-      void auth.signOut().catch(() => {
-        // AuthContext surfaces sign-out storage errors.
-      });
+    if (!auth) {
+      return;
     }
+    setSignOutError(null);
+    void auth.signOut().catch((err: unknown) => {
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Không thể đăng xuất lúc này. Vui lòng thử lại.';
+      setSignOutError(message);
+    });
   };
+
+  const displayedSignOutError = signOutError ?? auth?.error ?? null;
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
@@ -147,6 +168,17 @@ export function ProfileScreen({
             value={formatVND(monthlyBudgetVnd)}
             accent
           />
+          <View style={styles.progressBlock}>
+            <View style={styles.progressHeader}>
+              <Text style={styles.rowLabel}>Tiến độ ngân sách</Text>
+              <Text testID="profile-budget-progress-text" style={styles.progressValue}>
+                {budgetProgressText}
+              </Text>
+            </View>
+            <View style={styles.progressTrack}>
+              <View style={[styles.progressFill, { width: `${budgetProgressPct}%` }]} />
+            </View>
+          </View>
         </View>
 
         {/* Settings Card */}
@@ -161,7 +193,13 @@ export function ProfileScreen({
           <SettingsRow
             testID="profile-settings-notifications"
             label="Thông báo"
-            onPress={() => onNavigate?.('/notifications')}
+            onPress={() => {
+              if (onOpenNotifications) {
+                onOpenNotifications();
+              } else {
+                notifications?.openSettingsModal();
+              }
+            }}
           />
           <View style={styles.divider} />
           <SettingsRow
@@ -170,6 +208,17 @@ export function ProfileScreen({
             onPress={() => onNavigate?.('/onboarding')}
           />
         </View>
+
+        {displayedSignOutError ? (
+          <View
+            testID="profile-signout-error"
+            accessibilityRole="alert"
+            accessibilityLiveRegion="polite"
+            style={styles.signOutErrorBanner}
+          >
+            <Text style={styles.signOutErrorText}>{displayedSignOutError}</Text>
+          </View>
+        ) : null}
 
         {/* Logout */}
         <PressableScale
@@ -405,6 +454,18 @@ const styles = StyleSheet.create({
   logoutText: {
     ...typography.bodyBold,
     color: darkColors.text,
+  },
+  signOutErrorBanner: {
+    borderRadius: radius.md,
+    backgroundColor: darkColors.dangerSoft,
+    borderWidth: 1,
+    borderColor: darkColors.danger,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  signOutErrorText: {
+    ...typography.captionBold,
+    color: darkColors.dangerText,
   },
   pressed: {
     opacity: 0.75,

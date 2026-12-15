@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 import jwt
 from fastapi import Header
@@ -35,7 +35,7 @@ class AuthConfig:
 
 
 class JwkProvider(Protocol):
-    def get_signing_key_from_jwt(self, token: str): ...
+    def get_signing_key_from_jwt(self, token: str) -> Any: ...
 
 
 class TokenVerifier(Protocol):
@@ -104,7 +104,7 @@ class SupabaseTokenVerifier:
             raise ApiHttpError(401, "AUTH_INVALID_TOKEN", "Invalid authentication token.")
 
         issuer = self._issuer()
-        decode_kwargs: dict[str, object] = {
+        decode_kwargs: dict[str, Any] = {
             "audience": self._config.audience,
             "options": {"require": ["exp", "sub"]},
         }

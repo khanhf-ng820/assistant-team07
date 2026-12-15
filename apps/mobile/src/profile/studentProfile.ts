@@ -75,7 +75,11 @@ export function validateStudentProfile(draft: {
     return { ok: false, error: 'Ngày sinh phải đúng định dạng DD/MM/YYYY (ví dụ: 12/05/2003).' };
   }
 
-  const digits = draft.monthlyIncomeText.replace(/[^\d]/g, '');
+  const rawIncome = draft.monthlyIncomeText.trim();
+  if (!/^\d[\d.,\s]*$/.test(rawIncome)) {
+    return { ok: false, error: 'Thu nhập hàng tháng chỉ được nhập chữ số dương (ví dụ: 5500000).' };
+  }
+  const digits = rawIncome.replace(/[.,\s]/g, '');
   const monthlyIncomeVnd = digits.length > 0 ? Number(digits) : 0;
   if (!Number.isSafeInteger(monthlyIncomeVnd) || monthlyIncomeVnd <= 0) {
     return { ok: false, error: 'Thu nhập hàng tháng phải lớn hơn 0 VND.' };
