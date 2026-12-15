@@ -1,0 +1,5 @@
+# Supabase PostgREST Persistence Boundary
+
+Status: accepted
+
+`services/carenta-api` persists server-owned operational tables (starting with `public.forwarding_aliases`) by calling Supabase PostgREST (`/rest/v1/...`) directly over `httpx` with `SUPABASE_SERVICE_ROLE_KEY` rather than adding `supabase-py` or a direct Postgres driver, keeping runtime dependencies minimal and making the persistence boundary deterministically testable via `httpx.MockTransport`. Multi-row atomic transitions—such as revoking an active Forwarding Alias and inserting a replacement under the `forwarding_aliases_one_active_per_owner` partial unique index—run inside `service_role`-only `SECURITY DEFINER` Postgres RPCs rather than multi-step client transactions. When Supabase DB keys (`SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY`) are absent—both Local Dev Mode and JWT-only auth mode—`create_app` falls back to in-memory stores; when configured, store failures fail closed with `503` rather than silently returning `None` or falling back to in-memory state.
