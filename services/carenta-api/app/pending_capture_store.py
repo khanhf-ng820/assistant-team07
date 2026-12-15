@@ -600,12 +600,19 @@ class SupabasePendingCaptureStore:
         prefer: str | None = None,
     ) -> httpx.Response:
         url = f"{self._base_url}/rest/v1/{path.lstrip('/')}"
+        query_params = (
+            httpx.QueryParams(tuple(params))
+            if isinstance(params, list)
+            else httpx.QueryParams(params)
+            if params is not None
+            else None
+        )
         try:
             with httpx.Client(transport=self._transport, timeout=self._timeout) as client:
                 return client.request(
                     method,
                     url,
-                    params=httpx.QueryParams(params) if params is not None else None,
+                    params=query_params,
                     json=json_payload,
                     headers=self._headers(prefer=prefer, json_body=json_payload is not None),
                 )
