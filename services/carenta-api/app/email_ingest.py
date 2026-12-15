@@ -28,18 +28,38 @@ from app.forwarding_alias_store import (
     SupabaseForwardingAliasStore,
     build_forwarding_alias_candidate,
 )
-from app.reports import _period_bounds
+from app.pending_capture_store import (
+    ITEM_CATEGORY_LABELS,
+    DuplicateCandidateSummary,
+    EmailWebhookResponse,
+    InboundEmailEventRecord,
+    ItemizedCategoryBreakdown,
+    ItemizedStatsResponse,
+    OrderItemResponse,
+    PendingCaptureListResponse,
+    PendingCaptureResponse,
+    PendingCaptureReviewAction,
+    PendingCaptureReviewRequest,
+    PendingCaptureReviewResponse,
+    PendingCaptureStatus,
+    PendingCaptureStore,
+    SupabasePendingCaptureStore,
+    TopPurchasedItem,
+    build_itemized_stats_response,
+    duplicate_date_window,
+    matches_duplicate_transaction,
+    resolve_itemized_date_range,
+    select_best_duplicate_candidate,
+)
 from app.repository import (
     DeletedIdempotencyKeyError,
     IdempotencyConflictError,
     InMemoryRepository,
-    get_current_date,
 )
-from app.schemas import BudgetSummaryResponse, ReportPeriod, TransactionCreate, TransactionResponse
+from app.schemas import ReportPeriod, TransactionCreate, TransactionResponse
 from app.settings import DEFAULT_FORWARDING_DOMAIN
 from app.validation import MAX_AMOUNT_VND, FinancialInputError
 from app.shopee_parser import (
-    ITEM_TAXONOMY,
     LOCAL_TZ,
     MAX_HTML_BODY_CHARS,
     DeterministicShopeeEmailParser,
@@ -69,7 +89,9 @@ __all__ = [
     "GmailVerificationState",
     "InMemoryForwardingAliasStore",
     "InMemoryPendingCaptureStore",
+    "PendingCaptureStore",
     "SupabaseForwardingAliasStore",
+    "SupabasePendingCaptureStore",
     "ITEM_CATEGORY_LABELS",
     "ItemCategory",
     "ItemizedCategoryBreakdown",
@@ -102,8 +124,6 @@ _GMAIL_CODE_RE = re.compile(
 _GMAIL_STANDALONE_CODE_RE = re.compile(r"\b(\d{8,10})\b")
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 
-PendingCaptureStatus = Literal["pending", "confirmed", "attached", "ignored"]
-
 
 class EmailWebhookPayload(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
@@ -115,115 +135,6 @@ class EmailWebhookPayload(BaseModel):
     message_id: str | None = None
     html_body: str | None = None
     text_body: str | None = None
-
-
-class EmailWebhookResponse(BaseModel):
-    status: str
-    reason: str | None = None
-    pending_capture_id: str | None = None
-
-
-class OrderItemResponse(BaseModel):
-    id: str
-    name: str
-    quantity: int
-    unit_price: int
-    line_total: int
-    item_category: ItemCategory
-    transaction_id: str | None = None
-
-
-class DuplicateCandidateSummary(BaseModel):
-    id: str
-    amount: int
-    category: str
-    date: str
-    note: str | None = None
-
-
-class PendingCaptureResponse(BaseModel):
-    id: str
-    source: Literal["shopee_email", "sample_test"]
-    platform: str
-    external_order_id: str | None = None
-    merchant: str
-    order_date: str
-    total_paid: int
-    shipping_fee: int
-    discount_total: int
-    payment_method: PaymentMethod
-    needs_review: bool
-    review_reason: str | None = None
-    status: PendingCaptureStatus
-    confirmed_transaction_id: str | None = None
-    matched_transaction_id: str | None = None
-    duplicate_candidate: DuplicateCandidateSummary | None = None
-    order_items: list[OrderItemResponse]
-    created_at: str
-
-
-class PendingCaptureListResponse(BaseModel):
-    items: list[PendingCaptureResponse]
-    total_count: int
-    total_amount: int
-
-
-PendingCaptureReviewAction = Literal["CONFIRM", "IGNORE", "ATTACH"]
-
-
-class PendingCaptureReviewRequest(BaseModel):
-    action: PendingCaptureReviewAction
-    amount: int | None = Field(default=None, gt=0, le=MAX_AMOUNT_VND, strict=True)
-    category: str | None = Field(default=None, min_length=1, max_length=50)
-    date: dt.date | None = None
-    note: str | None = Field(default=None, max_length=255)
-    confirm_large_amount: bool = Field(default=False, strict=True)
-    item_categories: dict[str, ItemCategory] = Field(default_factory=dict)
-    target_transaction_id: str | None = None
-
-
-class PendingCaptureReviewResponse(BaseModel):
-    pending_capture: PendingCaptureResponse
-    transaction: TransactionResponse | None = None
-    budget_summary: BudgetSummaryResponse | None = None
-
-
-ITEM_CATEGORY_LABELS: dict[ItemCategory, str] = {
-    "study": "Học tập",
-    "snacks_drinks": "Ăn vặt & Đồ uống",
-    "fashion": "Thời trang",
-    "tech_accessories": "Phụ kiện & Công nghệ",
-    "personal_care": "Chăm sóc cá nhân",
-    "dorm_living": "Đồ dùng phòng trọ",
-    "other": "Khác",
-}
-
-
-class ItemizedCategoryBreakdown(BaseModel):
-    category: ItemCategory
-    label: str
-    amount: int
-    item_count: int
-    percentage: float
-
-
-class TopPurchasedItem(BaseModel):
-    name: str
-    item_category: ItemCategory
-    quantity: int
-    total_amount: int
-    order_count: int
-
-
-class ItemizedStatsResponse(BaseModel):
-    period: ReportPeriod
-    start_date: str
-    end_date: str
-    total_amount: int
-    total_items: int
-    order_count: int
-    categories: list[ItemizedCategoryBreakdown]
-    top_items: list[TopPurchasedItem]
 
 
 @dataclass
@@ -259,28 +170,6 @@ class _AliasRecord:
             created_at=self.created_at.isoformat(),
             verification=verification,
         )
-
-
-@dataclass(frozen=True)
-class InboundEmailEventRecord:
-    """Audit/dedup record; intentionally contains NO raw HTML or text email body."""
-
-    id: str
-    owner_id: str | None
-    alias_email: str
-    message_id: str | None
-    external_order_id: str | None
-    status: str
-    reason: str | None
-    received_at: dt.datetime
-
-
-@dataclass
-class _TopItemAccumulator:
-    name: str
-    quantity: int
-    total_amount: int
-    orders: set[str]
 
 
 def normalize_message_id(raw: str | None) -> str | None:
@@ -475,28 +364,6 @@ class InMemoryForwardingAliasStore:
             return True
 
 
-def _duplicate_date_window(order_date: dt.date) -> tuple[dt.date, dt.date]:
-    window_start = dt.date.min if order_date == dt.date.min else order_date - dt.timedelta(days=1)
-    window_end = dt.date.max if order_date == dt.date.max else order_date + dt.timedelta(days=1)
-    return window_start, window_end
-
-
-def _matches_duplicate_transaction(
-    capture: PendingCaptureResponse,
-    tx: TransactionResponse,
-    *,
-    claimed_transaction_ids: set[str] | None = None,
-) -> bool:
-    """Return True if tx is an unclaimed expense matching capture's total_paid within ±1 calendar day."""
-    if claimed_transaction_ids and tx.id in claimed_transaction_ids:
-        return False
-    if tx.kind != "expense" or tx.amount != capture.total_paid:
-        return False
-    order_date = dt.date.fromisoformat(capture.order_date)
-    window_start, window_end = _duplicate_date_window(order_date)
-    return window_start <= tx.date <= window_end
-
-
 def _find_duplicate_candidate(
     owner_id: str,
     capture: PendingCaptureResponse,
@@ -506,28 +373,15 @@ def _find_duplicate_candidate(
 ) -> DuplicateCandidateSummary | None:
     """Find an owner-scoped unclaimed confirmed expense with the exact same VND amount within ±1 calendar day."""
     order_date = dt.date.fromisoformat(capture.order_date)
-    window_start, window_end = _duplicate_date_window(order_date)
-    candidates = [
-        tx
-        for tx in repo.list_transactions(
-            owner_id,
-            start_date=window_start,
-            end_date=window_end,
-            kind="expense",
-        )
-        if _matches_duplicate_transaction(
-            capture, tx, claimed_transaction_ids=claimed_transaction_ids
-        )
-    ]
-    if not candidates:
-        return None
-    best = min(candidates, key=lambda tx: abs((tx.date - order_date).days))
-    return DuplicateCandidateSummary(
-        id=best.id,
-        amount=best.amount,
-        category=best.category,
-        date=best.date.isoformat(),
-        note=best.note,
+    window_start, window_end = duplicate_date_window(order_date)
+    txs = repo.list_transactions(
+        owner_id,
+        start_date=window_start,
+        end_date=window_end,
+        kind="expense",
+    )
+    return select_best_duplicate_candidate(
+        capture, txs, claimed_transaction_ids=claimed_transaction_ids
     )
 
 
@@ -704,6 +558,83 @@ class InMemoryPendingCaptureStore:
         pending, _ = self.list_pending_with_claimed_ids(owner_id)
         return pending
 
+    def list_pending_captures(
+        self, owner_id: str, *, repo: InMemoryRepository
+    ) -> PendingCaptureListResponse:
+        pending, claimed_tx_ids = self.list_pending_with_claimed_ids(owner_id)
+        enriched = [
+            _with_duplicate_candidate(
+                owner_id,
+                item,
+                repo,
+                claimed_transaction_ids=claimed_tx_ids,
+            )
+            for item in pending.items
+        ]
+        return PendingCaptureListResponse(
+            items=enriched,
+            total_count=pending.total_count,
+            total_amount=pending.total_amount,
+        )
+
+    def persist_ingested_capture(
+        self,
+        *,
+        owner_id: str,
+        alias_email: str,
+        source: Literal["shopee_email", "sample_test"],
+        platform: str,
+        parsed: ParsedShopeeEmail,
+        needs_review: bool,
+        review_reason: str | None,
+        message_id: str | None,
+        repo: InMemoryRepository,
+    ) -> tuple[PendingCaptureResponse | None, EmailWebhookResponse]:
+        created, existing_id = self.create_pending_capture(
+            owner_id=owner_id,
+            source=source,
+            platform=platform,
+            parsed=parsed,
+            needs_review=needs_review,
+            review_reason=review_reason,
+            message_id=message_id,
+        )
+        if created is None:
+            self.record_event(
+                owner_id=owner_id,
+                alias_email=alias_email,
+                message_id=message_id,
+                external_order_id=parsed.external_order_id,
+                status="deduplicated",
+                reason="duplicate_external_order_id",
+            )
+            return None, EmailWebhookResponse(
+                status="deduplicated",
+                reason="duplicate_external_order_id",
+                pending_capture_id=existing_id,
+            )
+
+        claimed_tx_ids = self.list_claimed_transaction_ids(owner_id)
+        enriched = _with_duplicate_candidate(
+            owner_id,
+            created,
+            repo,
+            claimed_transaction_ids=claimed_tx_ids,
+        )
+        self.record_event(
+            owner_id=owner_id,
+            alias_email=alias_email,
+            message_id=message_id,
+            external_order_id=enriched.external_order_id,
+            status="pending_capture_created",
+            reason=review_reason,
+        )
+        return enriched, EmailWebhookResponse(
+            status="pending_capture_created",
+            reason=review_reason,
+            pending_capture_id=enriched.id,
+        )
+
     def list_pending_with_claimed_ids(
         self, owner_id: str
     ) -> tuple[PendingCaptureListResponse, set[str]]:
@@ -792,7 +723,7 @@ class InMemoryPendingCaptureStore:
                             "TARGET_TRANSACTION_ALREADY_CLAIMED",
                             "Target transaction is already linked to another captured order.",
                         )
-                    if not _matches_duplicate_transaction(
+                    if not matches_duplicate_transaction(
                         capture, target_tx, claimed_transaction_ids=claimed_tx_ids
                     ):
                         raise ApiHttpError(
@@ -936,122 +867,36 @@ class InMemoryPendingCaptureStore:
         end_date: dt.date | None = None,
         top_limit: int = 5,
     ) -> ItemizedStatsResponse:
-        if (start_date is None) != (end_date is None):
-            raise ApiHttpError(
-                422,
-                "INVALID_DATE_RANGE",
-                "Both start_date and end_date are required together.",
-            )
-        if start_date is not None and end_date is not None:
-            if start_date > end_date:
-                raise ApiHttpError(
-                    422,
-                    "INVALID_DATE_RANGE",
-                    "start_date must be on or before end_date.",
-                )
-            range_start, range_end = start_date, end_date
-        else:
-            ref_date = today or get_current_date()
-            range_start, range_end, _, _ = _period_bounds(period, ref_date)
-
+        range_start, range_end = resolve_itemized_date_range(
+            period=period,
+            today=today,
+            start_date=start_date,
+            end_date=end_date,
+        )
         with self._lock:
             captures = list(self._captures_by_owner.get(owner_id, []))
 
-        cat_amounts: dict[ItemCategory, int] = {cat: 0 for cat in ITEM_TAXONOMY}
-        cat_counts: dict[ItemCategory, int] = {cat: 0 for cat in ITEM_TAXONOMY}
-        top_agg: dict[tuple[str, ItemCategory], _TopItemAccumulator] = {}
-        order_ids_included: set[str] = set()
-        total_amount = 0
-        total_items = 0
-
+        tx_dates_by_id: dict[str, dt.date] = {}
         for capture in captures:
             if capture.status not in ("confirmed", "attached"):
                 continue
-
-            tx_id = capture.confirmed_transaction_id
-            if tx_id is None:
-                tx_id = next(
-                    (it.transaction_id for it in capture.order_items if it.transaction_id),
-                    None,
-                )
-            if tx_id is None:
+            tx_id = capture.confirmed_transaction_id or next(
+                (it.transaction_id for it in capture.order_items if it.transaction_id),
+                None,
+            )
+            if tx_id is None or tx_id in tx_dates_by_id:
                 continue
-
             linked_tx = repo.get_transaction(owner_id, tx_id)
-            if linked_tx is None:
-                continue
-            effective_date = linked_tx.date
-            if not (range_start <= effective_date <= range_end):
-                continue
+            if linked_tx is not None:
+                tx_dates_by_id[tx_id] = linked_tx.date
 
-            order_ids_included.add(capture.id)
-            for item in capture.order_items:
-                item_tx_id = item.transaction_id or capture.confirmed_transaction_id
-                if item_tx_id is None:
-                    continue
-                cat = item.item_category
-                cat_amounts[cat] += item.line_total
-                cat_counts[cat] += item.quantity
-                total_amount += item.line_total
-                total_items += item.quantity
-
-                agg_key = (item.name.strip().lower(), cat)
-                entry = top_agg.get(agg_key)
-                if entry is None:
-                    top_agg[agg_key] = _TopItemAccumulator(
-                        name=item.name.strip(),
-                        quantity=item.quantity,
-                        total_amount=item.line_total,
-                        orders={capture.id},
-                    )
-                else:
-                    entry.quantity += item.quantity
-                    entry.total_amount += item.line_total
-                    entry.orders.add(capture.id)
-
-        categories: list[ItemizedCategoryBreakdown] = []
-        for cat in ITEM_TAXONOMY:
-            amt = cat_amounts[cat]
-            pct = round((amt / total_amount) * 100.0, 1) if total_amount > 0 else 0.0
-            categories.append(
-                ItemizedCategoryBreakdown(
-                    category=cat,
-                    label=ITEM_CATEGORY_LABELS[cat],
-                    amount=amt,
-                    item_count=cat_counts[cat],
-                    percentage=pct,
-                )
-            )
-
-        sorted_top = sorted(
-            top_agg.items(),
-            key=lambda pair: (
-                -pair[1].total_amount,
-                -pair[1].quantity,
-                pair[1].name.lower(),
-            ),
-        )[: max(1, top_limit)]
-
-        top_items = [
-            TopPurchasedItem(
-                name=entry.name,
-                item_category=key[1],
-                quantity=entry.quantity,
-                total_amount=entry.total_amount,
-                order_count=len(entry.orders),
-            )
-            for key, entry in sorted_top
-        ]
-
-        return ItemizedStatsResponse(
+        return build_itemized_stats_response(
+            captures=captures,
+            tx_dates_by_id=tx_dates_by_id,
             period=period,
-            start_date=range_start.isoformat(),
-            end_date=range_end.isoformat(),
-            total_amount=total_amount,
-            total_items=total_items,
-            order_count=len(order_ids_included),
-            categories=categories,
-            top_items=top_items,
+            range_start=range_start,
+            range_end=range_end,
+            top_limit=top_limit,
         )
 
 
@@ -1064,7 +909,7 @@ class EmailIngestService:
         store: ForwardingAliasStore,
         webhook_secret: SecretStr | None,
         email_parser: EmailParserProtocol | None = None,
-        pending_store: InMemoryPendingCaptureStore | None = None,
+        pending_store: PendingCaptureStore | None = None,
         repo: InMemoryRepository | None = None,
         on_transaction_recorded: Callable[[str, TransactionResponse], None] | None = None,
         on_items_attached: Callable[[str], None] | None = None,
@@ -1072,7 +917,7 @@ class EmailIngestService:
         self._store = store
         self._webhook_secret = webhook_secret
         self._email_parser: EmailParserProtocol = email_parser or DeterministicShopeeEmailParser()
-        self._pending_store = pending_store or InMemoryPendingCaptureStore()
+        self._pending_store: PendingCaptureStore = pending_store or InMemoryPendingCaptureStore()
         self._repo = repo or InMemoryRepository()
         self._on_transaction_recorded = on_transaction_recorded
         self._on_items_attached = on_items_attached
@@ -1081,7 +926,7 @@ class EmailIngestService:
         self._email_parser = parser
 
     @property
-    def pending_store(self) -> InMemoryPendingCaptureStore:
+    def pending_store(self) -> PendingCaptureStore:
         return self._pending_store
 
     def get_forwarding_alias(self, owner_id: str) -> ForwardingAliasResponse:
@@ -1094,21 +939,7 @@ class EmailIngestService:
         return self._store.clear_verification(owner_id)
 
     def list_pending_captures(self, owner_id: str) -> PendingCaptureListResponse:
-        pending, claimed_tx_ids = self._pending_store.list_pending_with_claimed_ids(owner_id)
-        enriched = [
-            _with_duplicate_candidate(
-                owner_id,
-                item,
-                self._repo,
-                claimed_transaction_ids=claimed_tx_ids,
-            )
-            for item in pending.items
-        ]
-        return PendingCaptureListResponse(
-            items=enriched,
-            total_count=pending.total_count,
-            total_amount=pending.total_amount,
-        )
+        return self._pending_store.list_pending_captures(owner_id, repo=self._repo)
 
     def review_pending_capture(
         self, owner_id: str, capture_id: str, payload: PendingCaptureReviewRequest
@@ -1164,49 +995,17 @@ class EmailIngestService:
         parsed = await self._email_parser.parse(redacted_input)
         needs_review, review_reason = evaluate_math_cross_check(parsed)
 
-        created, existing_id = self._pending_store.create_pending_capture(
+        return await asyncio.to_thread(
+            self._pending_store.persist_ingested_capture,
             owner_id=owner_id,
+            alias_email=alias_email,
             source=source,
             platform="shopee_vn",
             parsed=parsed,
             needs_review=needs_review,
             review_reason=review_reason,
             message_id=message_id,
-        )
-        if created is None:
-            self._pending_store.record_event(
-                owner_id=owner_id,
-                alias_email=alias_email,
-                message_id=message_id,
-                external_order_id=parsed.external_order_id,
-                status="deduplicated",
-                reason="duplicate_external_order_id",
-            )
-            return None, EmailWebhookResponse(
-                status="deduplicated",
-                reason="duplicate_external_order_id",
-                pending_capture_id=existing_id,
-            )
-
-        claimed_tx_ids = self._pending_store.list_claimed_transaction_ids(owner_id)
-        enriched = _with_duplicate_candidate(
-            owner_id,
-            created,
-            self._repo,
-            claimed_transaction_ids=claimed_tx_ids,
-        )
-        self._pending_store.record_event(
-            owner_id=owner_id,
-            alias_email=alias_email,
-            message_id=message_id,
-            external_order_id=enriched.external_order_id,
-            status="pending_capture_created",
-            reason=review_reason,
-        )
-        return enriched, EmailWebhookResponse(
-            status="pending_capture_created",
-            reason=review_reason,
-            pending_capture_id=enriched.id,
+            repo=self._repo,
         )
 
     async def create_sample_test_order(self, owner_id: str) -> PendingCaptureResponse:
@@ -1245,7 +1044,8 @@ class EmailIngestService:
         message_id = normalize_message_id(payload.message_id)
         owner_id = await asyncio.to_thread(self._store.resolve_active_owner, payload.to)
         if owner_id is None:
-            self._pending_store.record_event(
+            await asyncio.to_thread(
+                self._pending_store.record_event,
                 owner_id=None,
                 alias_email=alias_email,
                 message_id=message_id,
@@ -1255,7 +1055,9 @@ class EmailIngestService:
             )
             return EmailWebhookResponse(status="ignored", reason="unknown_alias")
 
-        reservation = self._pending_store.try_reserve_message_id(owner_id, message_id)
+        reservation = await asyncio.to_thread(
+            self._pending_store.try_reserve_message_id, owner_id, message_id
+        )
         if reservation == "committed":
             return EmailWebhookResponse(
                 status="deduplicated",
@@ -1268,8 +1070,9 @@ class EmailIngestService:
                 "Inbound email is currently being processed; retry shortly.",
             )
 
-        def _ignore(reason: str) -> EmailWebhookResponse:
-            self._pending_store.record_event(
+        async def _ignore(reason: str) -> EmailWebhookResponse:
+            await asyncio.to_thread(
+                self._pending_store.record_event,
                 owner_id=owner_id,
                 alias_email=alias_email,
                 message_id=message_id,
@@ -1288,7 +1091,7 @@ class EmailIngestService:
                     payload.text_body,
                 )
                 if code is None and link is None:
-                    return _ignore("gmail_verification_empty")
+                    return await _ignore("gmail_verification_empty")
                 stored = await asyncio.to_thread(
                     self._store.store_verification,
                     payload.to,
@@ -1296,8 +1099,9 @@ class EmailIngestService:
                     link=link,
                 )
                 if not stored:
-                    return _ignore("alias_revoked")
-                self._pending_store.record_event(
+                    return await _ignore("alias_revoked")
+                await asyncio.to_thread(
+                    self._pending_store.record_event,
                     owner_id=owner_id,
                     alias_email=alias_email,
                     message_id=message_id,
@@ -1313,7 +1117,7 @@ class EmailIngestService:
                 html_body=payload.html_body,
                 text_body=payload.text_body,
             ):
-                return _ignore("non_shopee_non_verification")
+                return await _ignore("non_shopee_non_verification")
 
             _, response = await self._ingest_shopee_email(
                 owner_id=owner_id,
@@ -1327,7 +1131,9 @@ class EmailIngestService:
             )
             return response
         finally:
-            self._pending_store.release_message_id(owner_id, message_id)
+            await asyncio.to_thread(
+                self._pending_store.release_message_id, owner_id, message_id
+            )
 
 
 def build_email_ingest_router(
