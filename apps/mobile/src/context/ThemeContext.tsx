@@ -11,22 +11,14 @@ export interface ThemeStorage {
 
 const defaultThemeStorage: ThemeStorage = {
   async getMode() {
-    try {
-      const value = await SecureStore.getItemAsync(THEME_MODE_STORAGE_KEY);
-      if (value === 'light' || value === 'dark') {
-        return value;
-      }
-      return null;
-    } catch {
-      return null;
+    const value = await SecureStore.getItemAsync(THEME_MODE_STORAGE_KEY);
+    if (value === 'light' || value === 'dark') {
+      return value;
     }
+    return null;
   },
   async setMode(mode: ThemeMode) {
-    try {
-      await SecureStore.setItemAsync(THEME_MODE_STORAGE_KEY, mode);
-    } catch {
-      // Non-fatal on environments without persistent secure storage (e.g., Web/ephemeral tests).
-    }
+    await SecureStore.setItemAsync(THEME_MODE_STORAGE_KEY, mode);
   },
 };
 
@@ -61,7 +53,12 @@ export function ThemeProvider({
   storage = defaultThemeStorage,
 }: ThemeProviderProps) {
   const [mode, setModeState] = useState<ThemeMode>(initialMode);
+  const modeRef = useRef<ThemeMode>(initialMode);
   const hasUserOverrideRef = useRef(false);
+
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -69,10 +66,11 @@ export function ThemeProvider({
       try {
         const saved = await storage.getMode();
         if (!cancelled && !hasUserOverrideRef.current && (saved === 'light' || saved === 'dark')) {
+          modeRef.current = saved;
           setModeState(saved);
         }
       } catch {
-        // Keep current palette if storage read fails.
+        // Keep current palette if storage read fails (e.g., Web/ephemeral tests).
       }
     }
     void restorePersistedTheme();
@@ -93,6 +91,7 @@ export function ThemeProvider({
   const setMode = useCallback(
     (nextMode: ThemeMode) => {
       hasUserOverrideRef.current = true;
+      modeRef.current = nextMode;
       setModeState(nextMode);
       persistMode(nextMode);
     },
@@ -101,11 +100,10 @@ export function ThemeProvider({
 
   const toggleMode = useCallback(() => {
     hasUserOverrideRef.current = true;
-    setModeState((prev) => {
-      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
-      persistMode(next);
-      return next;
-    });
+    const next: ThemeMode = modeRef.current === 'dark' ? 'light' : 'dark';
+    modeRef.current = next;
+    setModeState(next);
+    persistMode(next);
   }, [persistMode]);
 
   const value = useMemo<ThemeContextValue>(() => {

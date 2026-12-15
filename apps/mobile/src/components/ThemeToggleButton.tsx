@@ -18,14 +18,19 @@ export function ThemeToggleButton({
 }: ThemeToggleButtonProps) {
   const { isDark, palette, toggleMode } = useThemeMode();
 
+  const sharedSwitchProps = {
+    accessibilityRole: 'switch' as const,
+    accessibilityLabel: 'Chế độ giao diện tối',
+    accessibilityHint: 'Chạm để chuyển đổi giữa giao diện sáng và tối',
+    accessibilityState: { checked: isDark },
+    onPress: toggleMode,
+    testID,
+  };
+
   if (variant === 'row') {
     return (
       <PressableScale
-        accessibilityRole="switch"
-        accessibilityLabel="Chế độ giao diện tối"
-        accessibilityHint="Chạm để chuyển đổi giữa giao diện sáng và tối"
-        accessibilityState={{ checked: isDark }}
-        onPress={toggleMode}
+        {...sharedSwitchProps}
         hitSlop={4}
         style={({ pressed }) => [
           styles.rowContainer,
@@ -36,7 +41,6 @@ export function ThemeToggleButton({
           pressed && styles.pressed,
           style,
         ]}
-        testID={testID}
       >
         <View style={styles.rowLeft}>
           <View
@@ -78,11 +82,7 @@ export function ThemeToggleButton({
 
   return (
     <PressableScale
-      accessibilityRole="switch"
-      accessibilityLabel="Chế độ giao diện tối"
-      accessibilityHint="Chạm để chuyển đổi giữa giao diện sáng và tối"
-      accessibilityState={{ checked: isDark }}
-      onPress={toggleMode}
+      {...sharedSwitchProps}
       hitSlop={8}
       style={({ pressed }) => [
         styles.iconButton,
@@ -93,7 +93,6 @@ export function ThemeToggleButton({
         pressed && styles.pressed,
         style,
       ]}
-      testID={testID}
     >
       <Text style={styles.iconGlyph}>{isDark ? '☀️' : '🌙'}</Text>
     </PressableScale>

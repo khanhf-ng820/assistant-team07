@@ -189,40 +189,21 @@ export default function TransactionsHistoryScreen() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.filterRow}
         >
-          <PressableScale
-            accessibilityRole="button"
-            accessibilityState={{ selected: selectedCategory === 'all' }}
-            onPress={() => setSelectedCategory('all')}
-            style={[
-              styles.filterChip,
-              {
-                backgroundColor:
-                  selectedCategory === 'all' ? palette.primaryTint : palette.surfaceAlt,
-                borderColor:
-                  selectedCategory === 'all' ? palette.primary : palette.borderSubtle,
-              },
-            ]}
-            testID="filter-category-all"
-          >
-            <Text
-              style={[
-                styles.filterChipText,
-                {
-                  color: selectedCategory === 'all' ? palette.primaryDark : palette.muted,
-                },
-              ]}
-            >
-              Tất cả
-            </Text>
-          </PressableScale>
-          {Object.values(CATEGORIES).map((cat) => {
-            const active = selectedCategory === cat.id;
+          {[
+            { id: 'all' as const, label: 'Tất cả', testID: 'filter-category-all' },
+            ...Object.values(CATEGORIES).map((cat) => ({
+              id: cat.id,
+              label: `${cat.iconSymbol} ${cat.name}`,
+              testID: `filter-category-${cat.id}`,
+            })),
+          ].map((chip) => {
+            const active = selectedCategory === chip.id;
             return (
               <PressableScale
-                key={cat.id}
+                key={chip.id}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
-                onPress={() => setSelectedCategory(cat.id)}
+                onPress={() => setSelectedCategory(chip.id)}
                 style={[
                   styles.filterChip,
                   {
@@ -230,7 +211,7 @@ export default function TransactionsHistoryScreen() {
                     borderColor: active ? palette.primary : palette.borderSubtle,
                   },
                 ]}
-                testID={`filter-category-${cat.id}`}
+                testID={chip.testID}
               >
                 <Text
                   style={[
@@ -238,7 +219,7 @@ export default function TransactionsHistoryScreen() {
                     { color: active ? palette.primaryDark : palette.muted },
                   ]}
                 >
-                  {cat.iconSymbol} {cat.name}
+                  {chip.label}
                 </Text>
               </PressableScale>
             );

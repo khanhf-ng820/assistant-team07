@@ -82,7 +82,7 @@ export const darkColors = {
   onAccent: '#141416',
   text: '#FFFFFF',
   textSecondary: '#9CA3AF',
-  muted: '#6B7280',
+  muted: '#9CA3AF',
   danger: '#EF4444',
   dangerText: '#F87171',
   dangerSoft: 'rgba(239, 68, 68, 0.16)',
@@ -184,8 +184,8 @@ export const darkPalette: ThemePalette = {
   surfaceSubtle: darkColors.surfaceElevated,
   text: darkColors.text,
   textSecondary: darkColors.textSecondary,
-  muted: darkColors.textSecondary,
-  subtle: darkColors.textSecondary,
+  muted: darkColors.muted,
+  subtle: darkColors.muted,
   border: darkColors.border,
   borderSubtle: darkColors.border,
   borderStrong: '#4B5563',
@@ -333,6 +333,7 @@ export const type = typography;
 
 export const theme = {
   colors,
+  darkColors,
   spacing,
   radius,
   shadows,

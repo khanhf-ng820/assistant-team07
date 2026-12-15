@@ -17,10 +17,40 @@ jobs:
         run: uv sync --project services/carenta-api --locked --python 3.12
       - name: Lint FastAPI service
         run: uv run --project services/carenta-api ruff check --config services/carenta-api/pyproject.toml services/carenta-api
+      - name: Typecheck FastAPI service
+        run: uv run --project services/carenta-api mypy --config-file services/carenta-api/pyproject.toml services/carenta-api/app
       - name: Run FastAPI test suite
         run: uv run --project services/carenta-api python -m pytest -c services/carenta-api/pyproject.toml services/carenta-api/tests -q
       - name: Verify OpenAPI vs mobile contract fields
         run: uv run --project services/carenta-api python scripts/check_openapi_contracts.py
+
+  carenta-supabase-migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure psql client is installed
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y postgresql-client
+          fi
+      - name: Apply Supabase migrations and verify RLS/RPC grants
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+        run: ./scripts/verify_supabase_migrations.sh
 
   carenta-mobile:
     runs-on: ubuntu-latest

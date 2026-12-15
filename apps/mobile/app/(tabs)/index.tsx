@@ -64,6 +64,33 @@ export default function StatsScreen() {
   const { palette } = useThemeMode();
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const hasMountedRef = useRef(false);
+  const secondaryActionSurface = {
+    backgroundColor: palette.surface,
+    borderColor: palette.border,
+  };
+  const renderSecondaryAction = (params: {
+    label: string;
+    accessibilityLabel: string;
+    route: '/reports' | '/transactions' | '/auto-capture';
+    testID: string;
+  }) => (
+    <PressableScale
+      key={params.testID}
+      accessibilityRole="button"
+      accessibilityLabel={params.accessibilityLabel}
+      onPress={() => router.push(params.route)}
+      hitSlop={8}
+      style={({ pressed }) => [
+        styles.viewReportsButton,
+        secondaryActionSurface,
+        pressed && styles.pressed,
+      ]}
+      testID={params.testID}
+    >
+      <Text style={[styles.viewDetailButtonText, { color: palette.primary }]}>{params.label}</Text>
+      <Text style={[styles.viewDetailChevron, { color: palette.primary }]}>›</Text>
+    </PressableScale>
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -124,46 +151,18 @@ export default function StatsScreen() {
             </Text>
             <Text style={[styles.viewDetailChevron, { color: palette.primary }]}>›</Text>
           </PressableScale>
-          <PressableScale
-            accessibilityRole="button"
-            accessibilityLabel="Xem báo cáo và gợi ý AI"
-            onPress={() => router.push('/reports')}
-            hitSlop={8}
-            style={({ pressed }) => [
-              styles.viewReportsButton,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.border,
-              },
-              pressed && styles.pressed,
-            ]}
-            testID="view-reports-button"
-          >
-            <Text style={[styles.viewDetailButtonText, { color: palette.primary }]}>
-              Xem báo cáo & gợi ý AI
-            </Text>
-            <Text style={[styles.viewDetailChevron, { color: palette.primary }]}>›</Text>
-          </PressableScale>
-          <PressableScale
-            accessibilityRole="button"
-            accessibilityLabel="Xem lịch sử giao dịch"
-            onPress={() => router.push('/transactions')}
-            hitSlop={8}
-            style={({ pressed }) => [
-              styles.viewReportsButton,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.border,
-              },
-              pressed && styles.pressed,
-            ]}
-            testID="view-transactions-button"
-          >
-            <Text style={[styles.viewDetailButtonText, { color: palette.primary }]}>
-              Lịch sử giao dịch
-            </Text>
-            <Text style={[styles.viewDetailChevron, { color: palette.primary }]}>›</Text>
-          </PressableScale>
+          {renderSecondaryAction({
+            label: 'Xem báo cáo & gợi ý AI',
+            accessibilityLabel: 'Xem báo cáo và gợi ý AI',
+            route: '/reports',
+            testID: 'view-reports-button',
+          })}
+          {renderSecondaryAction({
+            label: 'Lịch sử giao dịch',
+            accessibilityLabel: 'Xem lịch sử giao dịch',
+            route: '/transactions',
+            testID: 'view-transactions-button',
+          })}
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Tìm đường tiết kiệm"
@@ -191,26 +190,12 @@ export default function StatsScreen() {
             </View>
             <Text style={[styles.viewDetailChevron, { color: palette.primary }]}>›</Text>
           </PressableScale>
-          <PressableScale
-            accessibilityRole="button"
-            accessibilityLabel="Tự động ghi nhận đơn Shopee"
-            onPress={() => router.push('/auto-capture')}
-            hitSlop={8}
-            style={({ pressed }) => [
-              styles.viewReportsButton,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.border,
-              },
-              pressed && styles.pressed,
-            ]}
-            testID="auto-capture-settings-button"
-          >
-            <Text style={[styles.viewDetailButtonText, { color: palette.primary }]}>
-              Tự động ghi nhận đơn Shopee
-            </Text>
-            <Text style={[styles.viewDetailChevron, { color: palette.primary }]}>›</Text>
-          </PressableScale>
+          {renderSecondaryAction({
+            label: 'Tự động ghi nhận đơn Shopee',
+            accessibilityLabel: 'Tự động ghi nhận đơn Shopee',
+            route: '/auto-capture',
+            testID: 'auto-capture-settings-button',
+          })}
         </View>
 
         {/* Monthly Budget Summary Card */}

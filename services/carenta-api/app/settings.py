@@ -101,6 +101,15 @@ class GeminiSettings:
     timeout_ms: int = DEFAULT_GEMINI_TIMEOUT_MS
 
 
+def has_supabase_db_keys(environ: Mapping[str, str] | None = None) -> bool:
+    """Return True when any Supabase DB/admin key is configured (excluding JWT-only SUPABASE_URL)."""
+    env = os.environ if environ is None else environ
+    return bool(
+        env.get("SUPABASE_ANON_KEY", "").strip()
+        or env.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    )
+
+
 def load_supabase_settings(environ: Mapping[str, str] | None = None) -> SupabaseSettings | None:
     """Return full Supabase DB/admin settings, or ``None`` when unconfigured.
 

@@ -214,9 +214,9 @@ Shared human-in-the-loop review card for OCR and Voice drafts (`src/types/aiDraf
 ## 7. Light & Dark Theme System (`ThemeProvider` & `ThemeToggleButton`)
 
 - **Palette Contract (`src/theme.ts`):**
-  - Preserves canonical Light Mode `colors` as the default fallback so standalone components render identically without a provider.
-  - Defines `darkColors` (`#141416` obsidian canvas, `#222428` elevated slate card, `#2A2D33` raised chips/surfaces, `#32353B` dividers, `#4ADE80` primary green accent) paired with `getThemePalette(mode)` to guarantee WCAG 2.1 AA contrast (`>= 4.5:1`) for all normal text, muted labels, and badges in both Light and Dark Mode.
+  - Preserves canonical Light Mode `colors` untouched for backward compatibility while `lightPalette` applies intentional WCAG 2.1 AA overrides on semantic text/accent tokens (`lightPalette.savings: '#BE123C'` vs `colors.savings` `#F43F5E`, `lightPalette.dangerText: '#B91C1C'` vs `colors.dangerText` `#DC2626`, `lightPalette.subtle: '#475569'` vs `colors.subtle` `#94A3B8`) so every body/badge foreground clears `>= 4.5:1`.
+  - Defines `darkColors` (`#141416` obsidian canvas, `#222428` elevated slate card, `#2A2D33` raised chips/surfaces, `#32353B` dividers, `#4ADE80` primary green accent, `#9CA3AF` AA-compliant `muted`/`textSecondary` text) paired with `getThemePalette(mode)` and exported via aggregate `theme.darkColors`.
 - **Persistence & Context (`src/context/ThemeContext.tsx`):**
-  - `ThemeProvider` wraps the root shell in `app/_layout.tsx`, synchronizes `StatusBar` (`dark` vs `light`), and persists preferences via `expo-secure-store` (`carenta.ui.theme_mode.v1`) with race-safe hydration and graceful fallback on unsupported environments.
+  - `ThemeProvider` wraps the root shell in `app/_layout.tsx`, synchronizes `StatusBar` (`dark` vs `light`), and persists preferences via `expo-secure-store` (`carenta.ui.theme_mode.v1`) with pure state updates (`modeRef`), race-safe hydration, and single-boundary storage error fallback.
 - **Accessible Toggle (`<ThemeToggleButton>`):**
-  - Available in `'icon'` (header quick switch in `GreetingHeader`) and `'row'` (settings list row) variants, enforcing `>= 48×48dp` hit targets, `accessibilityRole="switch"`, and live `accessibilityState={{ checked }}`.
+  - Available in `'icon'` (header quick switch in `GreetingHeader`) and `'row'` (settings list row) variants, sharing a single switch accessibility prop set (`>= 48×48dp` hit targets, `accessibilityRole="switch"`, and live `accessibilityState={{ checked }}`).

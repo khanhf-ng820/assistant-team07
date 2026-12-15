@@ -8,10 +8,11 @@ import { GreetingHeader } from '../src/components/dashboard/GreetingHeader';
 import { LedgerProvider } from '../src/context/LedgerContext';
 import {
   ThemeProvider,
+  useOptionalThemeMode,
   useThemeMode,
   type ThemeStorage,
 } from '../src/context/ThemeContext';
-import { darkPalette, getThemePalette, lightPalette, type ThemeMode } from '../src/theme';
+import { darkColors, darkPalette, getThemePalette, lightPalette, theme, type ThemeMode } from '../src/theme';
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({
@@ -215,5 +216,46 @@ describe('Light & Dark Theme System (Issue #166)', () => {
     await waitFor(() => {
       expect(screen.getByTestId('theme-mode-probe')).toHaveTextContent('dark');
     });
+  });
+
+  it('returns null from useOptionalThemeMode outside ThemeProvider and active mode inside', async () => {
+    function OptionalProbe() {
+      const ctx = useOptionalThemeMode();
+      return <Text testID="optional-theme-probe">{ctx ? ctx.mode : 'missing'}</Text>;
+    }
+
+    await render(<OptionalProbe />);
+    expect(screen.getByTestId('optional-theme-probe')).toHaveTextContent('missing');
+
+    await render(
+      <ThemeProvider initialMode="dark">
+        <OptionalProbe />
+      </ThemeProvider>
+    );
+    expect(screen.getByTestId('optional-theme-probe')).toHaveTextContent('dark');
+  });
+
+  it('persists toggleMode exactly once under React.StrictMode and exposes AA darkColors in theme', async () => {
+    const storage: ThemeStorage = {
+      getMode: jest.fn(async () => null),
+      setMode: jest.fn(async () => {}),
+    };
+
+    expect(theme.darkColors).toBe(darkColors);
+    expect(getContrastRatio(darkColors.muted, darkColors.surfaceElevated)).toBeGreaterThanOrEqual(4.5);
+
+    await render(
+      <React.StrictMode>
+        <ThemeProvider storage={storage}>
+          <ThemeModeProbe />
+          <ThemeToggleButton />
+        </ThemeProvider>
+      </React.StrictMode>
+    );
+
+    await fireEvent.press(screen.getByTestId('theme-toggle-button'));
+    expect(screen.getByTestId('theme-mode-probe')).toHaveTextContent('dark');
+    expect(storage.setMode).toHaveBeenCalledTimes(1);
+    expect(storage.setMode).toHaveBeenCalledWith('dark');
   });
 });
