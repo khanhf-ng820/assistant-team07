@@ -6,7 +6,7 @@ import datetime as dt
 import inspect
 import threading
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
     from app.email_ingest import ItemizedStatsResponse
@@ -327,7 +327,8 @@ class AssistantOrchestrator:
                     for p in sig.parameters.values()
                 )
                 if accepts_itemized:
-                    candidate = self._provider.generate_insight(
+                    generate_insight: Any = self._provider.generate_insight
+                    candidate = generate_insight(
                         user_id=user_id,
                         budget_summary=budget_summary,
                         ledger_revision=ledger_revision,

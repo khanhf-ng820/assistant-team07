@@ -1,8 +1,13 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useOptionalLedger } from '../../context/LedgerContext';
+import {
+  DAILY_BUDGET_LIMIT,
+  INITIAL_AVAILABLE_BALANCE,
+} from '../../fixtures/initialLedger';
+import { todayInVietnam } from '../../savings/goal';
 import { darkColors, radius, spacing, typography } from '../../theme';
-import { CATEGORIES, formatVND, type Transaction } from '../../types/transaction';
+import { CATEGORIES, formatVND } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
 
 export interface HomeAiHubSectionProps {
@@ -13,7 +18,6 @@ export interface HomeAiHubSectionProps {
   onTransportPress?: () => void;
   onSeeAllTipsPress?: () => void;
   onSeeAllTransactionsPress?: () => void;
-  transactionsOverride?: readonly Transaction[];
 }
 
 export function HomeAiHubSection({
@@ -24,30 +28,47 @@ export function HomeAiHubSection({
   onTransportPress,
   onSeeAllTipsPress,
   onSeeAllTransactionsPress,
-  transactionsOverride,
 }: HomeAiHubSectionProps) {
   const ledger = useOptionalLedger();
 
-  const availableBalance = ledger?.availableBalance ?? 4_500_000;
-  const dailyBudgetLimit = ledger?.dailyBudgetLimit ?? 280_000;
-  const todaySpentVnd = ledger
-    ? ledger.getSummaryForDate(ledger.selectedDate).totalSpent
-    : 45_000;
-  const piggyBankVnd =
-    ledger?.onboardingProfile?.goal.initialSavedVnd ?? 1_250_000;
+  const availableBalance = ledger?.availableBalance ?? INITIAL_AVAILABLE_BALANCE;
+  const isBalanceVisible = ledger?.isBalanceVisible ?? true;
+  const dailyBudgetLimit = ledger?.dailyBudgetLimit ?? DAILY_BUDGET_LIMIT;
+  const todayIso = todayInVietnam();
+  const todaySpentVnd = ledger ? ledger.getSummaryForDate(todayIso).totalSpent : 0;
+  const onboardingGoal = ledger?.onboardingProfile?.goal ?? null;
+  const piggyBankVnd = onboardingGoal?.initialSavedVnd ?? 0;
 
   const recentTransactions = useMemo(() => {
-    const source = transactionsOverride ?? ledger?.transactions ?? [];
-    return source.slice(0, 3);
-  }, [transactionsOverride, ledger?.transactions]);
+    const source = ledger?.historyTransactions ?? ledger?.transactions ?? [];
+    return [...source]
+      .sort((a, b) => {
+        if (a.date !== b.date) {
+          return b.date.localeCompare(a.date);
+        }
+        return b.createdAt.localeCompare(a.createdAt);
+      })
+      .slice(0, 3);
+  }, [ledger?.historyTransactions, ledger?.transactions]);
 
   const tipCopy = useMemo(() => {
-    const remainingToday = dailyBudgetLimit - todaySpentVnd;
+    const remainingToday =
+      ledger && ledger.selectedDate === todayIso
+        ? ledger.remainingTodayBudget
+        : dailyBudgetLimit - todaySpentVnd;
+
     if (remainingToday < 0) {
       return `Hôm nay bạn đã vượt hạn mức ${formatVND(Math.abs(remainingToday))}. Hãy ưu tiên các khoản thiết yếu trong phần còn lại của ngày.`;
     }
-    return `Còn ${formatVND(remainingToday)} cho chi tiêu hôm nay. Giữ nhịp hiện tại giúp bạn tiến gần mục tiêu Heo đất 68%.`;
-  }, [dailyBudgetLimit, todaySpentVnd]);
+    if (onboardingGoal && onboardingGoal.targetVnd > 0) {
+      const goalPct = Math.min(
+        100,
+        Math.round((Math.max(0, piggyBankVnd) / onboardingGoal.targetVnd) * 100)
+      );
+      return `Còn ${formatVND(remainingToday)} cho chi tiêu hôm nay. Giữ nhịp hiện tại giúp bạn tiến gần mục tiêu "${onboardingGoal.title}" (${goalPct}%).`;
+    }
+    return `Còn ${formatVND(remainingToday)} cho chi tiêu hôm nay. Hãy thiết lập mục tiêu Heo đất để AI theo dõi tiến độ tiết kiệm.`;
+  }, [dailyBudgetLimit, ledger, onboardingGoal, piggyBankVnd, todayIso, todaySpentVnd]);
 
   const quickActions: readonly {
     key: string;
@@ -119,7 +140,7 @@ export function HomeAiHubSection({
             style={[styles.metricValue, styles.metricAccent]}
             numberOfLines={1}
           >
-            {formatVND(availableBalance)}
+            {isBalanceVisible ? formatVND(availableBalance) : '•••••••• ₫'}
           </Text>
         </View>
         <View style={styles.metricCard}>
