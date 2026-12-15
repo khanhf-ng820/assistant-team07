@@ -303,6 +303,26 @@ class InMemoryRepository:
         ledger.revision += 1
         return dict(record), True
 
+    def mirror_transaction(self, user_id: str, tx: TransactionResponse) -> None:
+        """Best-effort mirror of an externally committed transaction into the in-memory ledger."""
+        owner_id = _require_owner_id(user_id)
+        with self._lock:
+            ledger = self._get_or_create_ledger(owner_id)
+            if tx.id in ledger.transactions:
+                return
+            ledger.transactions[tx.id] = {
+                "id": tx.id,
+                "amount": tx.amount,
+                "kind": tx.kind,
+                "category": tx.category,
+                "date": tx.date,
+                "note": tx.note,
+                "idempotency_key": tx.idempotency_key,
+                "created_at": tx.created_at,
+            }
+            ledger.idempotency_map[tx.idempotency_key] = tx.id
+            ledger.revision += 1
+
     # --- Capture media (#52) ---
 
     def register_media(self, record: MediaRecord) -> MediaRecord:
