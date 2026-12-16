@@ -79,9 +79,11 @@ export default function StatsScreen() {
         <GreetingHeader
           userName="Minh"
           onWalletPress={() => router.push('/onboarding')}
+          onNotificationsPress={() => router.push('/notifications')}
+          onProfilePress={() => router.push('/profile')}
         />
         <HomeAiHubSection
-          onAskAiPress={() => router.push('/reports')}
+          onAskAiPress={() => router.push('/ai-chat')}
           onScanReceiptPress={() => router.push('/capture/ocr')}
           onVoicePress={() => router.push('/capture/voice')}
           onManualPress={() => router.push('/capture/manual')}
