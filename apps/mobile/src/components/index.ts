@@ -6,6 +6,7 @@ export * from './Header';
 export * from './PlaceholderScreen';
 export * from './PressableScale';
 export * from './Toast';
+export * from './dashboard/HomeAiHubSection';
 export * from './onboarding/FinancialOnboardingScreen';
 export * from './onboarding/GoalDeadlinePickerModal';
 export * from './ai-chat/AiChatMessageBubble';

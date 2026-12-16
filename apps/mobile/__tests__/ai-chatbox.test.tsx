@@ -157,7 +157,7 @@ describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
     }
   });
 
-  it('navigates from Home open-ai-chat-button trigger to /ai-chat route', async () => {
+  it('navigates from Home hub-ask-ai-button trigger to /ai-chat route', async () => {
     await renderRouter(
       {
         _layout: RootLayout,
@@ -169,7 +169,7 @@ describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
       { initialUrl: '/' }
     );
 
-    await fireEvent.press(screen.getByTestId('open-ai-chat-button'));
+    await fireEvent.press(screen.getByTestId('hub-ask-ai-button'));
 
     await waitFor(() => {
       expect(screen.getByRole('header', { name: 'Trợ lý tài chính AI' })).toBeVisible();
