@@ -8,11 +8,15 @@ import { PressableScale } from '../PressableScale';
 interface GreetingHeaderProps {
   userName?: string;
   onWalletPress?: () => void;
+  onNotificationsPress?: () => void;
+  onProfilePress?: () => void;
 }
 
 export function GreetingHeader({
   userName = 'Minh',
   onWalletPress,
+  onNotificationsPress,
+  onProfilePress,
 }: GreetingHeaderProps) {
   const { availableBalance, isBalanceVisible, toggleBalanceVisibility } = useLedger();
   const isNegativeBalance = availableBalance < 0;
@@ -28,24 +32,58 @@ export function GreetingHeader({
           <Text style={styles.greetingSubtitle}>Từng bước nhỏ. Thêm tự do.</Text>
         </View>
 
-        <PressableScale
-          accessibilityRole="button"
-          accessibilityLabel={
-            onWalletPress ? 'Ví tài chính' : 'Ví tài chính — Sắp ra mắt'
-          }
-          accessibilityState={{ disabled: !onWalletPress }}
-          disabled={!onWalletPress}
-          onPress={onWalletPress}
-          hitSlop={8}
-          style={({ pressed }) => [
-            styles.walletButton,
-            !onWalletPress && styles.walletButtonDisabled,
-            pressed && styles.pressed,
-          ]}
-          testID="wallet-button"
-        >
-          <Text style={styles.walletIcon}>👛</Text>
-        </PressableScale>
+        <View style={styles.headerActions}>
+          {onNotificationsPress ? (
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel="Thông báo"
+              onPress={onNotificationsPress}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.headerIconButton,
+                pressed && styles.pressed,
+              ]}
+              testID="notifications-button"
+            >
+              <Text style={styles.headerIcon}>🔔</Text>
+            </PressableScale>
+          ) : null}
+
+          {onProfilePress ? (
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel="Thông tin cá nhân"
+              onPress={onProfilePress}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.headerIconButton,
+                pressed && styles.pressed,
+              ]}
+              testID="profile-button"
+            >
+              <Text style={styles.headerIcon}>👤</Text>
+            </PressableScale>
+          ) : null}
+
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel={
+              onWalletPress ? 'Ví tài chính' : 'Ví tài chính — Sắp ra mắt'
+            }
+            accessibilityState={{ disabled: !onWalletPress }}
+            disabled={!onWalletPress}
+            onPress={onWalletPress}
+            hitSlop={8}
+            style={({ pressed }) => [
+              styles.headerIconButton,
+              !onWalletPress && styles.headerIconButtonDisabled,
+              pressed && styles.pressed,
+            ]}
+            testID="wallet-button"
+          >
+            <Text style={styles.headerIcon}>👛</Text>
+          </PressableScale>
+        </View>
       </View>
 
       {/* Recorded Balance Card (labeled 'Tổng số dư ghi nhận' per carenta-implementation-plan §4 line 119) */}
@@ -120,7 +158,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   greetingTextContainer: {
+    flex: 1,
     gap: 4,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   greetingTitle: {
     ...type.title,
@@ -133,7 +177,7 @@ const styles = StyleSheet.create({
     color: colors.muted,
     fontSize: 13,
   },
-  walletButton: {
+  headerIconButton: {
     minWidth: 48,
     minHeight: 48,
     width: 48,
@@ -145,10 +189,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  walletButtonDisabled: {
+  headerIconButtonDisabled: {
     opacity: 0.7,
   },
-  walletIcon: {
+  headerIcon: {
     fontSize: 22,
   },
   balanceCard: {

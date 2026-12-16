@@ -90,6 +90,7 @@ export const darkColors = {
   amberSoft: 'rgba(245, 158, 11, 0.16)',
   info: '#3B82F6',
   infoSoft: 'rgba(59, 130, 246, 0.16)',
+  overlay: 'rgba(0, 0, 0, 0.7)',
 };
 
 export const spacing = {

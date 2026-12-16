@@ -78,6 +78,8 @@ export default function StatsScreen() {
         <GreetingHeader
           userName="Minh"
           onWalletPress={() => router.push('/onboarding')}
+          onNotificationsPress={() => router.push('/notifications')}
+          onProfilePress={() => router.push('/profile')}
         />
         <View style={styles.actionContainer}>
           <PressableScale
