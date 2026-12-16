@@ -10,11 +10,15 @@ import { ThemeToggleButton } from '../ThemeToggleButton';
 interface GreetingHeaderProps {
   userName?: string;
   onWalletPress?: () => void;
+  onNotificationsPress?: () => void;
+  onProfilePress?: () => void;
 }
 
 export function GreetingHeader({
   userName = 'Minh',
   onWalletPress,
+  onNotificationsPress,
+  onProfilePress,
 }: GreetingHeaderProps) {
   const { availableBalance, isBalanceVisible, toggleBalanceVisibility } = useLedger();
   const { palette } = useThemeMode();
@@ -38,6 +42,46 @@ export function GreetingHeader({
 
         <View style={styles.headerActions}>
           <ThemeToggleButton variant="icon" />
+          {onNotificationsPress ? (
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel="Thông báo"
+              onPress={onNotificationsPress}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.headerIconButton,
+                {
+                  backgroundColor: palette.primaryTint,
+                  borderColor: palette.primaryLight,
+                },
+                pressed && styles.pressed,
+              ]}
+              testID="notifications-button"
+            >
+              <Text style={styles.headerIcon}>🔔</Text>
+            </PressableScale>
+          ) : null}
+
+          {onProfilePress ? (
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel="Thông tin cá nhân"
+              onPress={onProfilePress}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.headerIconButton,
+                {
+                  backgroundColor: palette.primaryTint,
+                  borderColor: palette.primaryLight,
+                },
+                pressed && styles.pressed,
+              ]}
+              testID="profile-button"
+            >
+              <Text style={styles.headerIcon}>👤</Text>
+            </PressableScale>
+          ) : null}
+
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel={
@@ -48,17 +92,17 @@ export function GreetingHeader({
             onPress={onWalletPress}
             hitSlop={8}
             style={({ pressed }) => [
-              styles.walletButton,
+              styles.headerIconButton,
               {
                 backgroundColor: palette.primaryTint,
                 borderColor: palette.primaryLight,
               },
-              !onWalletPress && styles.walletButtonDisabled,
+              !onWalletPress && styles.headerIconButtonDisabled,
               pressed && styles.pressed,
             ]}
             testID="wallet-button"
           >
-            <Text style={styles.walletIcon}>👛</Text>
+            <Text style={styles.headerIcon}>👛</Text>
           </PressableScale>
         </View>
       </View>
@@ -154,14 +198,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
   },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
   greetingTextContainer: {
     flex: 1,
     gap: 4,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   greetingTitle: {
     ...type.title,
@@ -172,7 +216,7 @@ const styles = StyleSheet.create({
     ...type.caption,
     fontSize: 13,
   },
-  walletButton: {
+  headerIconButton: {
     minWidth: 48,
     minHeight: 48,
     width: 48,
@@ -182,10 +226,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  walletButtonDisabled: {
+  headerIconButtonDisabled: {
     opacity: 0.7,
   },
-  walletIcon: {
+  headerIcon: {
     fontSize: 22,
   },
   balanceCard: {

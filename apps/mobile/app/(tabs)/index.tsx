@@ -7,6 +7,7 @@ import { ApiHealthCheck } from '../../src/components/ApiHealthCheck';
 import { PressableScale } from '../../src/components/PressableScale';
 import { MonthCalendar } from '../../src/components/calendar/MonthCalendar';
 import { GreetingHeader } from '../../src/components/dashboard/GreetingHeader';
+import { HomeAiHubSection } from '../../src/components/dashboard/HomeAiHubSection';
 import { ItemizedStatsCard } from '../../src/components/dashboard/ItemizedStatsCard';
 import { MonthlyBudgetSummaryCard } from '../../src/components/dashboard/MonthlyBudgetSummaryCard';
 import { PendingCaptureBanner } from '../../src/components/ingest/PendingCaptureBanner';
@@ -113,6 +114,17 @@ export default function StatsScreen() {
         <GreetingHeader
           userName="Minh"
           onWalletPress={() => router.push('/onboarding')}
+          onNotificationsPress={() => router.push('/notifications')}
+          onProfilePress={() => router.push('/profile')}
+        />
+        <HomeAiHubSection
+          onAskAiPress={() => router.push('/ai-chat')}
+          onScanReceiptPress={() => router.push('/capture/ocr')}
+          onVoicePress={() => router.push('/capture/voice')}
+          onManualPress={() => router.push('/capture/manual')}
+          onTransportPress={() => router.push('/transport')}
+          onSeeAllTipsPress={() => router.push('/reports')}
+          onSeeAllTransactionsPress={() => router.push('/transactions')}
         />
         <PendingCaptureBanner
           onPress={() => router.push('/pending-review')}
