@@ -72,6 +72,26 @@ export const colors = {
   error: '#EF4444', // Alias for danger
 };
 
+export const darkColors = {
+  background: '#141416',
+  surface: '#222428',
+  surfaceElevated: '#2A2D33',
+  border: '#32353B',
+  accent: '#4ADE80',
+  accentSoft: 'rgba(74, 222, 128, 0.16)',
+  onAccent: '#141416',
+  text: '#FFFFFF',
+  textSecondary: '#9CA3AF',
+  muted: '#9CA3AF',
+  danger: '#EF4444',
+  dangerText: '#F87171',
+  dangerSoft: 'rgba(239, 68, 68, 0.16)',
+  amber: '#F59E0B',
+  amberSoft: 'rgba(245, 158, 11, 0.16)',
+  info: '#3B82F6',
+  infoSoft: 'rgba(59, 130, 246, 0.16)',
+};
+
 export const spacing = {
   xs: 4,
   sm: 8,
