@@ -9,12 +9,14 @@ interface GreetingHeaderProps {
   userName?: string;
   onWalletPress?: () => void;
   onNotificationsPress?: () => void;
+  onProfilePress?: () => void;
 }
 
 export function GreetingHeader({
   userName = 'Minh',
   onWalletPress,
   onNotificationsPress,
+  onProfilePress,
 }: GreetingHeaderProps) {
   const { availableBalance, isBalanceVisible, toggleBalanceVisibility } = useLedger();
   const isNegativeBalance = availableBalance < 0;
@@ -44,6 +46,22 @@ export function GreetingHeader({
               testID="notifications-button"
             >
               <Text style={styles.headerIcon}>🔔</Text>
+            </PressableScale>
+          ) : null}
+
+          {onProfilePress ? (
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel="Thông tin cá nhân"
+              onPress={onProfilePress}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.headerIconButton,
+                pressed && styles.pressed,
+              ]}
+              testID="profile-button"
+            >
+              <Text style={styles.headerIcon}>👤</Text>
             </PressableScale>
           ) : null}
 
