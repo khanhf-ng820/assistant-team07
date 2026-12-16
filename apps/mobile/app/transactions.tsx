@@ -11,7 +11,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PressableScale } from '../src/components/PressableScale';
 import { useLedger } from '../src/context/LedgerContext';
-import { colors, type } from '../src/theme';
+import { useThemeMode } from '../src/context/ThemeContext';
+import { type } from '../src/theme';
 import {
   CATEGORIES,
   CategoryId,
@@ -22,6 +23,7 @@ import {
 
 export default function TransactionsHistoryScreen() {
   const router = useRouter();
+  const { palette } = useThemeMode();
   const { transactions, historyTransactions, deleteTransaction } = useLedger();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<CategoryId | 'all'>('all');
@@ -113,8 +115,20 @@ export default function TransactionsHistoryScreen() {
   };
 
   return (
-    <SafeAreaView edges={['top']} style={styles.safeArea}>
-      <View style={styles.topBar}>
+    <SafeAreaView
+      edges={['top']}
+      style={[styles.safeArea, { backgroundColor: palette.background }]}
+      testID="transactions-safe-area"
+    >
+      <View
+        style={[
+          styles.topBar,
+          {
+            backgroundColor: palette.surface,
+            borderBottomColor: palette.borderSubtle,
+          },
+        ]}
+      >
         <PressableScale
           accessibilityRole="button"
           accessibilityLabel="Quay lại"
@@ -122,22 +136,38 @@ export default function TransactionsHistoryScreen() {
           style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
           testID="transactions-back-button"
         >
-          <Text style={styles.backText}>‹ Quay lại</Text>
+          <Text style={[styles.backText, { color: palette.primary }]}>‹ Quay lại</Text>
         </PressableScale>
-        <Text accessibilityRole="header" style={styles.screenTitle}>
+        <Text accessibilityRole="header" style={[styles.screenTitle, { color: palette.text }]}>
           Lịch sử giao dịch
         </Text>
         <View style={styles.spacer} />
       </View>
 
-      <View style={styles.controlsSection}>
-        <View style={styles.searchBox}>
+      <View
+        style={[
+          styles.controlsSection,
+          {
+            backgroundColor: palette.surface,
+            borderBottomColor: palette.borderSubtle,
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.searchBox,
+            {
+              backgroundColor: palette.background,
+              borderColor: palette.border,
+            },
+          ]}
+        >
           <TextInput
             value={searchQuery}
             onChangeText={setSearchQuery}
             placeholder="Tìm theo ghi chú hoặc danh mục..."
-            placeholderTextColor={colors.subtle}
-            style={styles.searchInput}
+            placeholderTextColor={palette.subtle}
+            style={[styles.searchInput, { color: palette.text }]}
             accessibilityLabel="Tìm kiếm giao dịch"
             testID="transactions-search-input"
           />
@@ -149,7 +179,7 @@ export default function TransactionsHistoryScreen() {
               style={styles.clearSearchBtn}
               testID="transactions-clear-search"
             >
-              <Text style={styles.clearSearchText}>✕</Text>
+              <Text style={[styles.clearSearchText, { color: palette.muted }]}>✕</Text>
             </PressableScale>
           ) : null}
         </View>
@@ -159,35 +189,37 @@ export default function TransactionsHistoryScreen() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.filterRow}
         >
-          <PressableScale
-            accessibilityRole="button"
-            accessibilityState={{ selected: selectedCategory === 'all' }}
-            onPress={() => setSelectedCategory('all')}
-            style={[styles.filterChip, selectedCategory === 'all' && styles.filterChipActive]}
-            testID="filter-category-all"
-          >
-            <Text
-              style={[
-                styles.filterChipText,
-                selectedCategory === 'all' && styles.filterChipTextActive,
-              ]}
-            >
-              Tất cả
-            </Text>
-          </PressableScale>
-          {Object.values(CATEGORIES).map((cat) => {
-            const active = selectedCategory === cat.id;
+          {[
+            { id: 'all' as const, label: 'Tất cả', testID: 'filter-category-all' },
+            ...Object.values(CATEGORIES).map((cat) => ({
+              id: cat.id,
+              label: `${cat.iconSymbol} ${cat.name}`,
+              testID: `filter-category-${cat.id}`,
+            })),
+          ].map((chip) => {
+            const active = selectedCategory === chip.id;
             return (
               <PressableScale
-                key={cat.id}
+                key={chip.id}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
-                onPress={() => setSelectedCategory(cat.id)}
-                style={[styles.filterChip, active && styles.filterChipActive]}
-                testID={`filter-category-${cat.id}`}
+                onPress={() => setSelectedCategory(chip.id)}
+                style={[
+                  styles.filterChip,
+                  {
+                    backgroundColor: active ? palette.primaryTint : palette.surfaceAlt,
+                    borderColor: active ? palette.primary : palette.borderSubtle,
+                  },
+                ]}
+                testID={chip.testID}
               >
-                <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
-                  {cat.iconSymbol} {cat.name}
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    { color: active ? palette.primaryDark : palette.muted },
+                  ]}
+                >
+                  {chip.label}
                 </Text>
               </PressableScale>
             );
@@ -195,8 +227,10 @@ export default function TransactionsHistoryScreen() {
         </ScrollView>
 
         <View style={styles.summaryBar} testID="transactions-summary-bar">
-          <Text style={styles.summaryCount}>{filteredTransactions.length} giao dịch</Text>
-          <Text style={styles.summaryTotal}>
+          <Text style={[styles.summaryCount, { color: palette.muted }]}>
+            {filteredTransactions.length} giao dịch
+          </Text>
+          <Text style={[styles.summaryTotal, { color: palette.primaryDark }]}>
             {totalFilteredIncome > 0
               ? `Thu +${formatVND(totalFilteredIncome)} · Chi ${formatVND(totalFilteredExpense)}`
               : formatVND(totalFilteredExpense)}
@@ -211,8 +245,10 @@ export default function TransactionsHistoryScreen() {
       >
         {groupedByDate.length === 0 ? (
           <View style={styles.emptyState} testID="transactions-empty-state">
-            <Text style={styles.emptyTitle}>Chưa có giao dịch phù hợp</Text>
-            <Text style={styles.emptySubtitle}>
+            <Text style={[styles.emptyTitle, { color: palette.text }]}>
+              Chưa có giao dịch phù hợp
+            </Text>
+            <Text style={[styles.emptySubtitle, { color: palette.muted }]}>
               Thử đổi bộ lọc hoặc ghi nhận một khoản chi mới.
             </Text>
           </View>
@@ -220,8 +256,10 @@ export default function TransactionsHistoryScreen() {
           groupedByDate.map((group) => (
             <View key={group.date} style={styles.dateGroup}>
               <View style={styles.dateHeader}>
-                <Text style={styles.dateHeaderText}>{formatVietnameseDate(group.date)}</Text>
-                <Text style={styles.dateTotalText}>
+                <Text style={[styles.dateHeaderText, { color: palette.muted }]}>
+                  {formatVietnameseDate(group.date)}
+                </Text>
+                <Text style={[styles.dateTotalText, { color: palette.text }]}>
                   {group.incomeTotal > 0 && group.expenseTotal === 0
                     ? `+${formatVND(group.incomeTotal)}`
                     : group.incomeTotal > 0
@@ -235,7 +273,13 @@ export default function TransactionsHistoryScreen() {
                 return (
                   <View
                     key={tx.id}
-                    style={styles.txCard}
+                    style={[
+                      styles.txCard,
+                      {
+                        backgroundColor: palette.surface,
+                        borderColor: palette.borderSubtle,
+                      },
+                    ]}
                     testID={`history-transaction-${tx.id}`}
                   >
                     <View
@@ -247,25 +291,36 @@ export default function TransactionsHistoryScreen() {
                       <Text style={styles.categoryIconSymbol}>{category.iconSymbol}</Text>
                     </View>
                     <View style={styles.txInfoCol}>
-                      <Text style={styles.txTitle}>{tx.note || category.name}</Text>
+                      <Text style={[styles.txTitle, { color: palette.text }]}>
+                        {tx.note || category.name}
+                      </Text>
                       <View style={styles.txMetaRow}>
                         {isIncome ? (
                           <View
-                            style={styles.incomePill}
+                            style={[styles.incomePill, { backgroundColor: palette.successSoft }]}
                             testID={`history-income-badge-${tx.id}`}
                           >
-                            <Text style={styles.incomePillText}>Thu nhập</Text>
+                            <Text style={[styles.incomePillText, { color: palette.successText }]}>
+                              Thu nhập
+                            </Text>
                           </View>
                         ) : null}
-                        <View style={styles.badgePill}>
-                          <Text style={styles.badgeText}>{category.badgeLabel}</Text>
+                        <View style={[styles.badgePill, { backgroundColor: palette.primaryTint }]}>
+                          <Text style={[styles.badgeText, { color: palette.primaryDark }]}>
+                            {category.badgeLabel}
+                          </Text>
                         </View>
-                        <Text style={styles.txTimeText}>{tx.time}</Text>
+                        <Text style={[styles.txTimeText, { color: palette.subtle }]}>
+                          {tx.time}
+                        </Text>
                       </View>
                     </View>
                     <View style={styles.txRightCol}>
                       <Text
-                        style={[styles.txAmountText, isIncome && styles.incomeAmountText]}
+                        style={[
+                          styles.txAmountText,
+                          { color: isIncome ? palette.successText : palette.text },
+                        ]}
                       >
                         {isIncome ? `+${formatVND(tx.amount)}` : formatVND(tx.amount)}
                       </Text>
@@ -273,10 +328,16 @@ export default function TransactionsHistoryScreen() {
                         accessibilityRole="button"
                         accessibilityLabel={`Xóa giao dịch ${tx.note || category.name}`}
                         onPress={() => handleConfirmDelete(tx)}
-                        style={({ pressed }) => [styles.deleteButton, pressed && styles.pressed]}
+                        style={({ pressed }) => [
+                          styles.deleteButton,
+                          { backgroundColor: palette.dangerSoft },
+                          pressed && styles.pressed,
+                        ]}
                         testID={`history-delete-${tx.id}`}
                       >
-                        <Text style={styles.deleteButtonText}>Xóa</Text>
+                        <Text style={[styles.deleteButtonText, { color: palette.dangerText }]}>
+                          Xóa
+                        </Text>
                       </PressableScale>
                     </View>
                   </View>
@@ -291,7 +352,7 @@ export default function TransactionsHistoryScreen() {
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: colors.background },
+  safeArea: { flex: 1 },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -299,36 +360,29 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: colors.borderSubtle,
-    backgroundColor: colors.surface,
   },
   backButton: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 4 },
-  backText: { ...type.bodyBold, color: colors.primary, fontSize: 15 },
-  screenTitle: { ...type.bodyBold, color: colors.text, fontSize: 16, fontWeight: '700' },
+  backText: { ...type.bodyBold, fontSize: 15 },
+  screenTitle: { ...type.bodyBold, fontSize: 16, fontWeight: '700' },
   spacer: { width: 64 },
   controlsSection: {
-    backgroundColor: colors.surface,
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 12,
     gap: 10,
     borderBottomWidth: 1,
-    borderBottomColor: colors.borderSubtle,
   },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.background,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: colors.border,
     paddingHorizontal: 12,
     minHeight: 46,
   },
   searchInput: {
     flex: 1,
     ...type.body,
-    color: colors.text,
     fontSize: 14,
     paddingVertical: 8,
   },
@@ -338,32 +392,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  clearSearchText: { color: colors.muted, fontSize: 14, fontWeight: '700' },
+  clearSearchText: { fontSize: 14, fontWeight: '700' },
   filterRow: { gap: 8, paddingVertical: 2 },
   filterChip: {
     minHeight: 38,
     paddingHorizontal: 12,
     borderRadius: 18,
-    backgroundColor: colors.surfaceAlt,
     borderWidth: 1,
-    borderColor: colors.borderSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  filterChipActive: {
-    backgroundColor: colors.primaryTint,
-    borderColor: colors.primary,
-  },
-  filterChipText: { ...type.captionBold, color: colors.muted, fontSize: 12 },
-  filterChipTextActive: { color: colors.primaryDark },
+  filterChipText: { ...type.captionBold, fontSize: 12 },
   summaryBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingTop: 4,
   },
-  summaryCount: { ...type.captionBold, color: colors.muted, fontSize: 12 },
-  summaryTotal: { ...type.bodyBold, color: colors.primaryDark, fontSize: 14 },
+  summaryCount: { ...type.captionBold, fontSize: 12 },
+  summaryTotal: { ...type.bodyBold, fontSize: 14 },
   listContent: { padding: 16, gap: 18, paddingBottom: 36 },
   dateGroup: { gap: 8 },
   dateHeader: {
@@ -372,16 +419,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 4,
   },
-  dateHeaderText: { ...type.captionBold, color: colors.muted, fontSize: 13 },
-  dateTotalText: { ...type.captionBold, color: colors.text, fontSize: 13 },
+  dateHeaderText: { ...type.captionBold, fontSize: 13 },
+  dateTotalText: { ...type.captionBold, fontSize: 13 },
   txCard: {
     flexDirection: 'row',
     alignItems: 'center',
     padding: 12,
     borderRadius: 16,
-    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.borderSubtle,
     gap: 12,
   },
   categoryIconBox: {
@@ -393,38 +438,33 @@ const styles = StyleSheet.create({
   },
   categoryIconSymbol: { fontSize: 19 },
   txInfoCol: { flex: 1, gap: 4 },
-  txTitle: { ...type.bodyBold, color: colors.text, fontSize: 14 },
+  txTitle: { ...type.bodyBold, fontSize: 14 },
   txMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   badgePill: {
-    backgroundColor: colors.primaryTint,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
   },
-  badgeText: { ...type.captionBold, color: colors.primaryDark, fontSize: 11 },
+  badgeText: { ...type.captionBold, fontSize: 11 },
   incomePill: {
-    backgroundColor: colors.successSoft,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
   },
-  incomePillText: { ...type.captionBold, color: colors.successText, fontSize: 11 },
-  txTimeText: { ...type.caption, color: colors.subtle, fontSize: 12 },
+  incomePillText: { ...type.captionBold, fontSize: 11 },
+  txTimeText: { ...type.caption, fontSize: 12 },
   txRightCol: { alignItems: 'flex-end', gap: 6 },
-  txAmountText: { ...type.bodyBold, color: colors.text, fontSize: 14, fontWeight: '700' },
-  incomeAmountText: { color: colors.successText },
+  txAmountText: { ...type.bodyBold, fontSize: 14, fontWeight: '700' },
   deleteButton: {
     minWidth: 48,
     minHeight: 36,
     paddingHorizontal: 10,
     borderRadius: 10,
-    backgroundColor: colors.dangerSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
   deleteButtonText: {
     ...type.captionBold,
-    color: colors.dangerText,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -433,7 +473,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  emptyTitle: { ...type.bodyBold, color: colors.text, fontSize: 15 },
-  emptySubtitle: { ...type.caption, color: colors.muted, textAlign: 'center' },
+  emptyTitle: { ...type.bodyBold, fontSize: 15 },
+  emptySubtitle: { ...type.caption, textAlign: 'center' },
   pressed: { opacity: 0.75 },
 });

@@ -7,7 +7,8 @@ import {
   ViewProps,
   ViewStyle,
 } from 'react-native';
-import { colors, radius, shadows, spacing } from '../theme';
+import { useThemeMode } from '../context/ThemeContext';
+import { radius, shadows, spacing } from '../theme';
 
 export interface CardProps extends ViewProps {
   children?: React.ReactNode;
@@ -29,14 +30,15 @@ export function Card({
   testID,
   ...rest
 }: CardProps) {
+  const { palette } = useThemeMode();
   const padValue = typeof padding === 'number' ? padding : (spacing[padding] ?? spacing.lg);
 
   const cardStyle: ViewStyle = {
-    backgroundColor: colors.surfaceCard,
+    backgroundColor: palette.surfaceCard,
     borderRadius: radius.xl,
     padding: padValue,
-    ...(variant === 'elevated' ? shadows.sm : {}),
-    ...(variant === 'outlined' ? { borderWidth: 1, borderColor: colors.border } : {}),
+    ...(variant === 'elevated' ? { ...shadows.sm, shadowColor: palette.shadow } : {}),
+    ...(variant === 'outlined' ? { borderWidth: 1, borderColor: palette.border } : {}),
   };
 
   if (onPress) {
