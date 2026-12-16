@@ -1,0 +1,137 @@
+import { formatVND, Transaction } from '../types/transaction';
+
+export type NotificationInboxCategory = 'ai' | 'transaction' | 'alert' | 'goal' | 'reminder';
+
+export type NotificationFilterTab = 'all' | 'unread' | 'transaction' | 'ai';
+
+export type NotificationGroup = 'today' | 'yesterday' | 'earlier';
+
+export interface NotificationInboxItem {
+  readonly id: string;
+  readonly category: NotificationInboxCategory;
+  readonly title: string;
+  readonly timestampLabel: string;
+  readonly body: string;
+  readonly group: NotificationGroup;
+  readonly isUnread: boolean;
+  readonly targetRoute?: '/reports' | '/transactions' | '/savings' | '/capture/manual';
+}
+
+export interface NotificationInboxGroupSection {
+  readonly key: NotificationGroup;
+  readonly label: string;
+  readonly items: readonly NotificationInboxItem[];
+}
+
+export const NOTIFICATION_GROUP_LABELS: Record<NotificationGroup, string> = {
+  today: 'HÔM NAY',
+  yesterday: 'HÔM QUA',
+  earlier: 'TRƯỚC ĐÓ',
+};
+
+export function buildNotificationInboxItems(params: {
+  availableBalance: number;
+  todaySpentVnd: number;
+  transactions: readonly Transaction[];
+}): NotificationInboxItem[] {
+  const latestTx = params.transactions[0];
+  const todaySpentText = formatVND(params.todaySpentVnd);
+  const latestAmount = latestTx ? formatVND(latestTx.amount) : todaySpentText;
+  const balanceText = formatVND(params.availableBalance);
+  const latestNote = latestTx?.note ?? 'Grab Bike';
+
+  return [
+    {
+      id: 'notif-ai-summary',
+      category: 'ai',
+      title: 'Trợ lý AI',
+      timestampLabel: '08:30',
+      body: `Bạn đã chi ${todaySpentText} hôm nay, còn ${balanceText} trong ngân sách tháng.`,
+      group: 'today',
+      isUnread: true,
+      targetRoute: '/reports',
+    },
+    {
+      id: 'notif-budget-alert',
+      category: 'alert',
+      title: 'Cảnh báo chi tiêu',
+      timestampLabel: '07:15',
+      body: 'Ăn uống tuần này đã vượt 80% hạn mức ngân sách dự kiến của bạn. Cần điều chỉnh nhịp chi tiêu nhé.',
+      group: 'today',
+      isUnread: true,
+      targetRoute: '/reports',
+    },
+    {
+      id: 'notif-goal-piggy',
+      category: 'goal',
+      title: 'Mục tiêu Heo đất',
+      timestampLabel: 'Vừa xong',
+      body: 'Heo đất đã đạt 68% mục tiêu mua Laptop. Cố gắng tiết kiệm thêm 2 ngày nữa nhé!',
+      group: 'today',
+      isUnread: false,
+      targetRoute: '/savings',
+    },
+    {
+      id: 'notif-tx-auto',
+      category: 'transaction',
+      title: 'Bản nháp giao dịch',
+      timestampLabel: '18:45',
+      body: `Bản nháp "${latestNote}" trị giá ${latestAmount} đang chờ bạn xác nhận trước khi lưu vào sổ chi tiêu.`,
+      group: 'yesterday',
+      isUnread: false,
+      targetRoute: '/transactions',
+    },
+    {
+      id: 'notif-evening-reminder',
+      category: 'reminder',
+      title: 'Nhắc nhở',
+      timestampLabel: '21:00',
+      body: 'Bạn chưa ghi lại chi tiêu cho buổi tối hôm qua. Chạm để bổ sung nhanh.',
+      group: 'yesterday',
+      isUnread: false,
+      targetRoute: '/capture/manual',
+    },
+  ];
+}
+
+/** Filters inbox items by tab: `'transaction'` includes alerts; `'ai'` includes goal updates and reminders. */
+export function filterNotificationItems(
+  items: readonly NotificationInboxItem[],
+  filter: NotificationFilterTab
+): NotificationInboxItem[] {
+  if (filter === 'all') {
+    return [...items];
+  }
+  if (filter === 'unread') {
+    return items.filter((item) => item.isUnread);
+  }
+  if (filter === 'transaction') {
+    return items.filter((item) => item.category === 'transaction' || item.category === 'alert');
+  }
+  return items.filter(
+    (item) => item.category === 'ai' || item.category === 'goal' || item.category === 'reminder'
+  );
+}
+
+export function groupNotificationItems(
+  items: readonly NotificationInboxItem[]
+): NotificationInboxGroupSection[] {
+  const order: NotificationGroup[] = ['today', 'yesterday', 'earlier'];
+  const sections: NotificationInboxGroupSection[] = [];
+
+  for (const key of order) {
+    const grouped = items.filter((item) => item.group === key);
+    if (grouped.length > 0) {
+      sections.push({
+        key,
+        label: NOTIFICATION_GROUP_LABELS[key],
+        items: grouped,
+      });
+    }
+  }
+  return sections;
+}
+
+export function countUnreadNotifications(items: readonly NotificationInboxItem[]): number {
+  return items.reduce((count, item) => count + (item.isUnread ? 1 : 0), 0);
+}

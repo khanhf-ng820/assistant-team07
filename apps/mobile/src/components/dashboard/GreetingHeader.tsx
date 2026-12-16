@@ -8,12 +8,14 @@ import { PressableScale } from '../PressableScale';
 interface GreetingHeaderProps {
   userName?: string;
   onWalletPress?: () => void;
+  onNotificationsPress?: () => void;
   onProfilePress?: () => void;
 }
 
 export function GreetingHeader({
   userName = 'Minh',
   onWalletPress,
+  onNotificationsPress,
   onProfilePress,
 }: GreetingHeaderProps) {
   const { availableBalance, isBalanceVisible, toggleBalanceVisibility } = useLedger();
@@ -31,6 +33,22 @@ export function GreetingHeader({
         </View>
 
         <View style={styles.headerActions}>
+          {onNotificationsPress ? (
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel="Thông báo"
+              onPress={onNotificationsPress}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.headerIconButton,
+                pressed && styles.pressed,
+              ]}
+              testID="notifications-button"
+            >
+              <Text style={styles.headerIcon}>🔔</Text>
+            </PressableScale>
+          ) : null}
+
           {onProfilePress ? (
             <PressableScale
               accessibilityRole="button"

@@ -8,6 +8,7 @@ export * from './PressableScale';
 export * from './Toast';
 export * from './onboarding/FinancialOnboardingScreen';
 export * from './onboarding/GoalDeadlinePickerModal';
+export * from './notifications/NotificationInboxScreen';
 export * from './profile/ProfileEditModal';
 export * from './profile/ProfileScreen';
 export * from './ai-confirmation/AIConfirmationCard';
