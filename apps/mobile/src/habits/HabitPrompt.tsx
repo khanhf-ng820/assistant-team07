@@ -5,8 +5,9 @@ import type { HabitSuggestion } from '../api/contracts';
 import { isApiError } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 import { useLedger } from '../context/LedgerContext';
+import { type ComponentColors, useComponentColors, useThemedStyles } from '../context/ThemeContext';
 import { formatVnd } from '../format';
-import { colors, type } from '../theme';
+import { type } from '../theme';
 import { CATEGORIES, type CategoryId, formatVietnameseDate } from '../types/transaction';
 import {
   cancelHabitReminder, readHabitReminders, scheduleHabitReminder, setHabitReminders,
@@ -19,6 +20,8 @@ export function HabitPrompt() {
 }
 
 function HabitCard({ owner }: { owner: string }) {
+  const styles = useThemedStyles(makeStyles);
+  const colors = useComponentColors();
   const { apiClient } = useAuth();
   const pathname = usePathname();
   const { addConfirmedExpense, openManualEntry, transactions } = useLedger();
@@ -140,7 +143,7 @@ function HabitCard({ owner }: { owner: string }) {
   const category = categoryId ? CATEGORIES[categoryId].name : suggestion?.category;
 
   return (
-    <View style={styles.card}>
+    <View testID="habit-prompt-card" style={styles.card}>
       {suggestion ? (
         <>
           <Text style={styles.heading}>Gợi ý khoản chi hôm nay</Text>
@@ -192,6 +195,8 @@ function HabitCard({ owner }: { owner: string }) {
           <Switch
             accessibilityLabel="Nhắc gợi ý thói quen"
             disabled={changingReminders}
+            trackColor={{ false: colors.borderStrong, true: colors.primary }}
+            thumbColor={colors.surface}
             value={reminders}
             onValueChange={(enabled) => void toggleReminders(enabled)}
           />
@@ -214,7 +219,7 @@ function HabitCard({ owner }: { owner: string }) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   card: {
     gap: 8, marginHorizontal: 20, paddingHorizontal: 16, paddingVertical: 12,
     borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: colors.surface,
