@@ -5,6 +5,9 @@ import {
   type BudgetConfigResponse,
   type BudgetSummaryQuery,
   type BudgetSummaryResponse,
+  type ChatConsentRequest,
+  type ChatMessageRequest,
+  type ChatTurnResponse,
   type ClearVerificationResponse,
   type ForwardingAliasResponse,
   type PendingCaptureListResponse,
@@ -41,6 +44,7 @@ import {
   parseAuthIdentity,
   parseBudgetConfigResponse,
   parseBudgetSummary,
+  parseChatTurn,
   parseClearVerificationResponse,
   parseForwardingAliasResponse,
   parsePendingCaptureListResponse,
@@ -96,6 +100,7 @@ const HEALTH_TIMEOUT_MS = 5_000;
 const RECEIPT_TIMEOUT_MS = 30_000;
 const VOICE_CAPTURE_TIMEOUT_MS = 25_000;
 const REPORT_TIMEOUT_MS = 20_000;
+const CHAT_TIMEOUT_MS = 120_000;
 const REFRESH_LEEWAY_SECONDS = 30;
 
 export interface RequestOptions {
@@ -174,6 +179,9 @@ export interface CarentaApiClient {
   getAssistantSnapshot: (
     options?: FallbackReadOptions
   ) => Promise<ReadResult<AssistantSnapshotResponse>>;
+  sendChatMessage: (payload: ChatMessageRequest, options?: RequestOptions) => Promise<ChatTurnResponse>;
+  resolveChatConsent: (payload: ChatConsentRequest, options?: RequestOptions) => Promise<ChatTurnResponse>;
+  closeChat: (conversationId: string, options?: RequestOptions) => Promise<void>;
   listProactiveTriggers: (
     options?: FallbackReadOptions
   ) => Promise<ReadResult<ProactiveTriggerListResponse>>;
@@ -1157,6 +1165,27 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
           }),
         readOptions
       ),
+    sendChatMessage: (payload, reqOptions) =>
+      requestJson('/api/v1/assistant/chat', parseChatTurn, {
+        method: 'POST',
+        body: payload,
+        timeoutMs: CHAT_TIMEOUT_MS,
+        signal: reqOptions?.signal,
+      }),
+    resolveChatConsent: (payload, reqOptions) =>
+      requestJson('/api/v1/assistant/chat/consent', parseChatTurn, {
+        method: 'POST',
+        body: payload,
+        timeoutMs: CHAT_TIMEOUT_MS,
+        signal: reqOptions?.signal,
+      }),
+    closeChat: (conversationId, reqOptions) =>
+      requestJson(`/api/v1/assistant/chat/${encodeURIComponent(conversationId)}`, () => undefined, {
+        method: 'DELETE',
+        allowEmptyBody: true,
+        expectedStatus: 204,
+        signal: reqOptions?.signal,
+      }),
     listProactiveTriggers: (readOptions) =>
       readWithFallback(
         'assistant:triggers',

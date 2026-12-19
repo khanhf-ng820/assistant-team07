@@ -13,6 +13,96 @@ export interface AuthIdentity {
   auth_mode: 'supabase_jwt' | 'local_dev';
 }
 
+export type ChatScope = 'spending' | 'history' | 'income' | 'budget' | 'savings';
+export type ChatConsentDecision = 'once' | 'conversation' | 'deny';
+
+export interface ChatRequestedData {
+  scope: ChatScope;
+  label: string;
+  tool_label: string;
+  parameters: Record<string, string | number>;
+}
+
+export interface ChatConsentPrompt {
+  request_id: string;
+  data: ChatRequestedData[];
+}
+
+export interface ChatMessageRequest {
+  conversation_id?: string;
+  message: string;
+}
+
+export interface ChatConsentRequest {
+  conversation_id: string;
+  request_id: string;
+  decision: ChatConsentDecision;
+}
+
+export interface ChatCategorySummary {
+  category: string;
+  amount: number;
+  share_pct: number;
+}
+
+export interface ChatTurnResponse {
+  conversation_id: string;
+  granted_scopes: ChatScope[];
+  status: 'answer' | 'consent_required';
+  text: string | null;
+  consent: ChatConsentPrompt | null;
+  category_breakdown: ChatCategorySummary[];
+}
+
+function parseChatScope(value: unknown): ChatScope {
+  switch (value) {
+    case 'spending': case 'history': case 'income': case 'budget': case 'savings':
+      return value;
+    default:
+      return unexpected('Unknown chat data permission');
+  }
+}
+
+export function parseChatTurn(body: unknown): ChatTurnResponse {
+  const obj = asRecord(body, 'ChatTurnResponse');
+  if (!Array.isArray(obj.granted_scopes)) unexpected('Expected chat data permissions');
+  if (!Array.isArray(obj.category_breakdown)) unexpected('Expected chat category breakdown');
+  const common = {
+    conversation_id: asString(obj, 'conversation_id', 'ChatTurnResponse'),
+    granted_scopes: obj.granted_scopes.map(parseChatScope),
+    category_breakdown: obj.category_breakdown.map((entry: unknown) => {
+      const row = asRecord(entry, 'ChatCategorySummary');
+      const amount = asSafeInteger(row, 'amount', 'ChatCategorySummary');
+      const share_pct = asSafeInteger(row, 'share_pct', 'ChatCategorySummary');
+      if (amount <= 0 || share_pct < 0 || share_pct > 100) unexpected('Invalid chat category breakdown');
+      return { category: asString(row, 'category', 'ChatCategorySummary'), amount, share_pct };
+    }),
+  };
+  if (obj.status === 'answer') {
+    return { ...common, status: 'answer', text: asString(obj, 'text', 'ChatTurnResponse'), consent: null };
+  }
+  if (obj.status === 'consent_required') {
+    const consent = asRecord(obj.consent, 'ChatConsentPrompt');
+    if (!Array.isArray(consent.data) || consent.data.length === 0) unexpected('Expected requested chat data');
+    const data = consent.data.map((entry: unknown) => {
+      const row = asRecord(entry, 'ChatRequestedData');
+      const parameters: Record<string, string | number> = {};
+      for (const [key, value] of Object.entries(asRecord(row.parameters, 'ChatRequestedData.parameters'))) {
+        if (typeof value !== 'string' && typeof value !== 'number') unexpected('Invalid chat permission parameter');
+        parameters[key] = value;
+      }
+      return {
+        scope: parseChatScope(row.scope),
+        label: asString(row, 'label', 'ChatRequestedData'),
+        tool_label: asString(row, 'tool_label', 'ChatRequestedData'),
+        parameters,
+      };
+    });
+    return { ...common, status: 'consent_required', text: null, consent: { request_id: asString(consent, 'request_id', 'ChatConsentPrompt'), data } };
+  }
+  return unexpected('Unknown chat response status');
+}
+
 export interface ReceiptConfidence {
   amount: number;
   merchant: number;

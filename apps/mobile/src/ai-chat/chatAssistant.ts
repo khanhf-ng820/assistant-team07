@@ -8,7 +8,7 @@ import {
 } from '../types/transaction';
 
 export interface ChatCategoryBar {
-  readonly categoryId: CategoryId;
+  readonly categoryId: string;
   readonly label: string;
   readonly amountVnd: number;
   readonly sharePct: number;
