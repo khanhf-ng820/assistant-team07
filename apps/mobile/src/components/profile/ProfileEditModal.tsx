@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Modal,
   ScrollView,
@@ -11,7 +11,8 @@ import {
   validateStudentProfile,
   type StudentProfileData,
 } from '../../profile/studentProfile';
-import { darkColors, radius, spacing, typography } from '../../theme';
+import { useThemeMode } from '../../context/ThemeContext';
+import { type ThemePalette, radius, spacing, typography } from '../../theme';
 import { PressableScale } from '../PressableScale';
 
 export interface ProfileEditModalProps {
@@ -40,6 +41,8 @@ function ProfileField({
   keyboardType = 'default',
   onChangeText,
 }: ProfileFieldProps) {
+  const { palette } = useThemeMode();
+  const styles = useMemo(() => createStyles(palette), [palette]);
   return (
     <View style={styles.fieldGroup}>
       <Text style={styles.label}>{label}</Text>
@@ -50,7 +53,7 @@ function ProfileField({
         onChangeText={onChangeText}
         keyboardType={keyboardType}
         placeholder={placeholder}
-        placeholderTextColor={darkColors.textSecondary}
+        placeholderTextColor={palette.textSecondary}
         style={styles.input}
       />
     </View>
@@ -62,6 +65,8 @@ function ProfileEditForm({
   onSave,
   onClose,
 }: Omit<ProfileEditModalProps, 'visible'>) {
+  const { palette } = useThemeMode();
+  const styles = useMemo(() => createStyles(palette), [palette]);
   const [fullName, setFullName] = useState(profile.fullName);
   const [birthDate, setBirthDate] = useState(profile.birthDate);
   const [occupation, setOccupation] = useState(profile.occupation);
@@ -190,6 +195,8 @@ export function ProfileEditModal({
   onSave,
   onClose,
 }: ProfileEditModalProps) {
+  const { palette } = useThemeMode();
+  const styles = useMemo(() => createStyles(palette), [palette]);
   return (
     <Modal
       visible={visible}
@@ -212,25 +219,25 @@ export function ProfileEditModal({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (palette: ThemePalette) => StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: darkColors.overlay,
+    backgroundColor: palette.overlay,
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: darkColors.surface,
+    backgroundColor: palette.surface,
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
     borderTopWidth: 1,
-    borderColor: darkColors.border,
+    borderColor: palette.border,
     padding: spacing.lg,
     maxHeight: '88%',
     gap: spacing.md,
   },
   title: {
     ...typography.heading,
-    color: darkColors.text,
+    color: palette.text,
   },
   formContent: {
     gap: spacing.md,
@@ -241,28 +248,28 @@ const styles = StyleSheet.create({
   },
   label: {
     ...typography.captionBold,
-    color: darkColors.textSecondary,
+    color: palette.textSecondary,
   },
   input: {
     minHeight: 48,
-    backgroundColor: darkColors.background,
+    backgroundColor: palette.background,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: darkColors.border,
+    borderColor: palette.border,
     paddingHorizontal: spacing.md,
-    color: darkColors.text,
+    color: palette.text,
     ...typography.body,
   },
   errorBanner: {
-    backgroundColor: darkColors.dangerSoft,
+    backgroundColor: palette.dangerSoft,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: darkColors.danger,
+    borderColor: palette.danger,
     padding: spacing.md,
   },
   errorText: {
     ...typography.captionBold,
-    color: darkColors.text,
+    color: palette.text,
   },
   actionsRow: {
     flexDirection: 'row',
@@ -274,27 +281,27 @@ const styles = StyleSheet.create({
     minHeight: 48,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: darkColors.border,
-    backgroundColor: darkColors.background,
+    borderColor: palette.border,
+    backgroundColor: palette.background,
     alignItems: 'center',
     justifyContent: 'center',
   },
   cancelButtonText: {
     ...typography.bodyBold,
-    color: darkColors.text,
+    color: palette.text,
   },
   saveButton: {
     flex: 1,
     minWidth: 48,
     minHeight: 48,
     borderRadius: radius.md,
-    backgroundColor: darkColors.accent,
+    backgroundColor: palette.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
   saveButtonText: {
     ...typography.bodyBold,
-    color: darkColors.onAccent,
+    color: palette.onPrimary,
   },
 });
 

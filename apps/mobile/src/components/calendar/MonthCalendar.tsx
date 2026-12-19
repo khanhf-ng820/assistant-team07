@@ -2,7 +2,8 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useLedger } from '../../context/LedgerContext';
 import { todayInVietnam } from '../../savings/goal';
-import { colors, type } from '../../theme';
+import { type } from '../../theme';
+import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { formatCompactK, formatIsoDate, formatVND, parseIsoDate } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
 
@@ -101,6 +102,7 @@ export function MonthCalendar({
   onBackPress,
   onOpenDetailed,
 }: MonthCalendarProps) {
+  const styles = useThemedStyles(makeStyles);
   const {
     selectedDate,
     setSelectedDate,
@@ -261,7 +263,7 @@ export function MonthCalendar({
               accessibilityState={{ selected: isSelected }}
               onPress={() => handleDayPress(cell)}
               disabled={!cell.isCurrentMonth}
-              hitSlop={4}
+              hitSlop={6}
               activeScale={0.93}
               style={({ pressed }) => [
                 styles.cell,
@@ -329,10 +331,10 @@ export function MonthCalendar({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   container: {
-    paddingHorizontal: 20,
-    gap: 12,
+    paddingHorizontal: 16,
+    gap: 6,
   },
   detailedContainer: {
     paddingTop: 8,
@@ -378,7 +380,7 @@ const styles = StyleSheet.create({
   },
   monthTitleText: {
     ...type.subheading,
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: '700',
     color: colors.text,
   },
@@ -437,24 +439,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    rowGap: 8,
+    rowGap: 6,
   },
   cell: {
     width: '13.2%',
-    minHeight: 48,
-    height: 48,
-    borderRadius: 16,
-    backgroundColor: colors.background,
+    minHeight: 36,
+    height: 36,
+    borderRadius: 20,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.borderSubtle,
+    borderColor: colors.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 2,
   },
   detailedCell: {
-    minHeight: 56,
-    height: 56,
-    borderRadius: 14,
+    minHeight: 48,
+    height: 48,
+    borderRadius: 10,
     paddingVertical: 3,
     justifyContent: 'space-between',
   },
@@ -464,7 +466,7 @@ const styles = StyleSheet.create({
     borderColor: colors.primary,
   },
   cellSelected: {
-    backgroundColor: colors.primaryTint,
+    backgroundColor: colors.text,
     borderWidth: 2,
     borderColor: colors.primary,
   },
@@ -481,7 +483,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   dayNumberSelected: {
-    color: colors.primaryDark,
+    color: colors.background,
     fontWeight: '800',
   },
   amountText: {
@@ -491,7 +493,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   amountTextSelected: {
-    color: colors.primaryDark,
+    color: colors.background,
     fontWeight: '700',
   },
   statusDot: {

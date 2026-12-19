@@ -9,7 +9,8 @@ import {
   TextStyle,
   ViewStyle,
 } from 'react-native';
-import { colors, radius, spacing, typography } from '../theme';
+import { radius, spacing, typography } from '../theme';
+import { useComponentColors, useThemeMode } from '../context/ThemeContext';
 import { usePressScaleAnimation } from './PressableScale';
 
 export interface ButtonProps {
@@ -42,6 +43,8 @@ export function Button({
   icon,
   testID,
 }: ButtonProps) {
+  const colors = useComponentColors();
+  const { palette } = useThemeMode();
   const isInteractive = !disabled && !loading;
   const { onPressIn, onPressOut, animatedStyle } = usePressScaleAnimation({
     activeScale: 0.96,
@@ -127,11 +130,11 @@ export function Button({
 
   // Text color by variant
   const textColors: Record<ButtonVariant, string> = {
-    primary: colors.surface,
+    primary: palette.onPrimary,
     secondary: colors.text,
-    savings: colors.text,
+    savings: palette.isDark ? palette.onPrimary : colors.text,
     outline: colors.text,
-    danger: colors.text,
+    danger: palette.isDark ? palette.background : colors.text,
     ghost: colors.primary,
   };
 
@@ -170,7 +173,7 @@ export function Button({
               style={[
                 typography.bodyBold,
                 { color: textColors[variant] },
-                disabled && styles.disabledText,
+                disabled && { color: colors.muted },
                 textStyle,
               ]}
             >
@@ -203,9 +206,6 @@ const styles = StyleSheet.create({
   },
   disabled: {
     opacity: 0.5,
-  },
-  disabledText: {
-    color: colors.muted,
   },
 });
 

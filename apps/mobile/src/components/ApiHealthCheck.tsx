@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { HealthResponse } from '../api/contracts';
 import { useOptionalAuth } from '../auth/AuthContext';
-import { colors, type } from '../theme';
+import { type } from '../theme';
+import { type ComponentColors, useThemedStyles } from '../context/ThemeContext';
 
 type ConnectionState = 'idle' | 'checking' | 'connected' | 'error';
 
@@ -18,6 +19,7 @@ export interface ApiHealthCheckProps {
 }
 
 export function ApiHealthCheck({ checkHealth }: ApiHealthCheckProps = {}) {
+  const styles = useThemedStyles(makeStyles);
   const auth = useOptionalAuth();
   const [state, setState] = useState<ConnectionState>('idle');
   const pending = useRef<AbortController | null>(null);
@@ -72,7 +74,7 @@ export function ApiHealthCheck({ checkHealth }: ApiHealthCheckProps = {}) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   panel: { backgroundColor: colors.surface, borderRadius: 16, padding: 20, gap: 16, borderWidth: 1, borderColor: colors.border },
   heading: { ...type.heading, color: colors.text },
   body: { ...type.body, color: colors.muted },

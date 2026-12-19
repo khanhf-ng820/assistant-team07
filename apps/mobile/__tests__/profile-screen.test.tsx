@@ -6,6 +6,8 @@ import { GreetingHeader } from '../src/components/dashboard/GreetingHeader';
 import { ProfileScreen } from '../src/components/profile/ProfileScreen';
 import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
 import { NotificationProvider } from '../src/context/NotificationContext';
+import { ThemeProvider } from '../src/context/ThemeContext';
+import { darkPalette, lightPalette } from '../src/theme';
 import { NotificationSettingsModal } from '../src/components/notifications/NotificationSettingsModal';
 import {
   deriveProfileInitials,
@@ -15,6 +17,17 @@ import {
 import type { CarentaApiClient, CarentaRuntime } from '../src/runtime/carentaRuntime';
 
 describe('ProfileScreen & ProfileEditModal (Issue #159)', () => {
+  it('updates the profile surface and text when the theme changes', async () => {
+    await render(
+      <ThemeProvider initialMode="dark" storage={{ getMode: async () => null, setMode: async () => {} }}>
+        <ProfileScreen />
+      </ThemeProvider>
+    );
+    expect(StyleSheet.flatten(screen.getByTestId('profile-screen').props.style).backgroundColor).toBe(darkPalette.background);
+    await fireEvent.press(screen.getByTestId('profile-theme-toggle'));
+    expect(StyleSheet.flatten(screen.getByTestId('profile-screen').props.style).backgroundColor).toBe(lightPalette.background);
+    expect(StyleSheet.flatten(screen.getByTestId('profile-fullname-display').props.style).color).toBe(lightPalette.text);
+  });
   it('renders initials MA, personal info, goal progress, and monthly summary budget', async () => {
     expect(deriveProfileInitials('Nguyễn Minh Anh')).toBe('MA');
     expect(deriveProfileInitials('')).toBe('SV');

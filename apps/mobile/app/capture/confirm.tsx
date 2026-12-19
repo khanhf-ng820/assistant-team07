@@ -7,9 +7,11 @@ import { Card } from '../../src/components/Card';
 import { Header } from '../../src/components/Header';
 import { AiConfirmationFlow } from '../../src/components/ai-confirmation/AiConfirmationModal';
 import { useLedger } from '../../src/context/LedgerContext';
-import { colors, spacing, typography } from '../../src/theme';
+import { spacing, typography } from '../../src/theme';
+import { type ComponentColors, useThemedStyles } from '../../src/context/ThemeContext';
 
 export default function CaptureConfirmScreen() {
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { pendingAiDraft, closeAiConfirmation } = useLedger();
 
@@ -60,7 +62,7 @@ export default function CaptureConfirmScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,

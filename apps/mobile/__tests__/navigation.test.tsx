@@ -5,6 +5,7 @@ import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
 import StatsScreen from '../app/(tabs)/index';
 import SavingsScreen from '../app/(tabs)/savings';
+import MenuScreen from '../app/(tabs)/menu';
 import CalendarDetailScreen from '../app/calendar-detail';
 import OnboardingScreen from '../app/onboarding';
 import CaptureConfirmScreen from '../app/capture/confirm';
@@ -43,6 +44,7 @@ const routes = {
   _layout: RootLayout,
   '(tabs)/_layout': TabsLayout,
   '(tabs)/index': StatsScreen,
+  '(tabs)/menu': MenuScreen,
   '(tabs)/savings': SavingsScreen,
   'calendar-detail': CalendarDetailScreen,
   onboarding: OnboardingScreen,
@@ -51,16 +53,19 @@ const routes = {
   'capture/voice': VoiceCaptureRoute,
 };
 
-it('starts on Stats and switches between exactly two tabs', async () => {
+it('starts on Stats and switches among the three Figma navigation tabs', async () => {
   await renderRouter(routes, { initialUrl: '/' });
-  expect(screen.getAllByRole('tab')).toHaveLength(2);
+  expect(screen.getAllByRole('tab')).toHaveLength(3);
   expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();
+  await fireEvent.press(screen.getByRole('tab', { name: 'Menu' }));
+  expect(screen.getByRole('tab', { name: 'Menu' })).toBeSelected();
+  expect(screen.getByTestId('home-ai-hub-section')).toBeVisible();
   await fireEvent.press(screen.getByRole('tab', { name: 'Tiết kiệm' }));
   expect(screen.getByRole('tab', { name: 'Tiết kiệm' })).toBeSelected();
-  expect(screen.getByRole('header', { name: 'Heo tiết kiệm' })).toBeVisible();
+  expect(screen.getByRole('header', { name: 'Tiết kiệm cùng heo đất' })).toBeVisible();
 });
 
-it.each(['Thống kê', 'Tiết kiệm'])('opens and closes the same 3-option chooser from %s without changing tabs', async (tab) => {
+it.each(['Thống kê', 'Menu', 'Tiết kiệm'])('opens and closes the same 3-option chooser from %s without changing tabs', async (tab) => {
   await renderRouter(routes, { initialUrl: '/' });
   await fireEvent.press(screen.getByRole('tab', { name: tab }));
   await fireEvent.press(screen.getByRole('button', { name: 'Thêm giao dịch' }));

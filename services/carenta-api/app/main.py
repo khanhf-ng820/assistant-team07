@@ -28,6 +28,7 @@ from app.auth import (
     load_auth_config,
     make_current_identity_dependency,
 )
+from app.chat_gemini import ChatModel, FinancialChatService, GeminiChatModel, build_chat_router
 from app.email_ingest import (
     EmailIngestService,
     EmailParserProtocol,
@@ -484,6 +485,7 @@ def create_app(
     email_parser: EmailParserProtocol | None = None,
     forwarding_alias_store: ForwardingAliasStore | None = None,
     pending_capture_store: PendingCaptureStore | None = None,
+    chat_model: ChatModel | None = None,
 ) -> FastAPI:
     resolved_config = auth_config or load_auth_config()
     get_current_identity = make_current_identity_dependency(
@@ -523,6 +525,7 @@ def create_app(
         storage_hook=voice_storage_hook,
     )
     active_report_service = SpendingReportService(coach=report_coach)
+    active_chat_service = FinancialChatService(active_repo, model=chat_model)
 
     resolved_routing_provider = routing_provider
     if resolved_routing_provider is None:
@@ -603,11 +606,18 @@ def create_app(
         want_default_report = report_coach is None and load_report_coach_enabled()
         want_default_transport = transport_advisor is None and want_default_voice
         want_default_email = email_parser is None and want_default_voice
-        if want_default_voice or want_default_report or want_default_email:
+        want_default_chat = chat_model is None
+        if want_default_voice or want_default_report or want_default_email or want_default_chat:
             try:
                 gemini_settings = load_gemini_settings()
                 if gemini_settings is not None:
                     gemini_client = build_gemini_client(gemini_settings)
+                    if want_default_chat:
+                        active_chat_service.set_model(GeminiChatModel(
+                            client=gemini_client,
+                            model=gemini_settings.model,
+                            timeout_seconds=gemini_settings.timeout_ms / 1000.0,
+                        ))
                     if want_default_voice:
                         active_voice_service.set_parser(
                             GeminiVoiceParser(
@@ -648,6 +658,8 @@ def create_app(
         finally:
             try:
                 if gemini_client is not None:
+                    if want_default_chat:
+                        active_chat_service.set_model(None)
                     if want_default_voice:
                         active_voice_service.set_parser(UnavailableVoiceParser())
                     if want_default_report:
@@ -700,6 +712,7 @@ def create_app(
     )
     receipt_router = build_receipt_router(get_current_identity, receipt_extractor)
     transport_router = build_transport_router(get_current_identity, active_transport_service)
+    chat_router = build_chat_router(get_current_identity, active_chat_service)
     email_ingest_router = build_email_ingest_router(
         get_current_identity, active_email_ingest_service
     )
@@ -711,6 +724,8 @@ def create_app(
     application.include_router(receipt_router, prefix="/v1", tags=["capture"])
     application.include_router(transport_router, prefix="/api/v1", tags=["transport"])
     application.include_router(transport_router, prefix="/v1", tags=["transport"])
+    application.include_router(chat_router, prefix="/api/v1", tags=["chat"])
+    application.include_router(chat_router, prefix="/v1", tags=["chat"])
     application.include_router(email_ingest_router, prefix="/api/v1", tags=["ingest"])
     application.include_router(email_ingest_router, prefix="/v1", tags=["ingest"])
 

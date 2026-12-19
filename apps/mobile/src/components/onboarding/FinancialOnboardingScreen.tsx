@@ -11,7 +11,8 @@ import {
   validateOnboardingGoal,
 } from '../../onboarding/financialOnboarding';
 import { parseVnd, todayInVietnam } from '../../savings/goal';
-import { colors, radius, spacing } from '../../theme';
+import { radius, spacing } from '../../theme';
+import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { Button } from '../Button';
 import { Header } from '../Header';
 import { GoalDeadlinePickerModal } from './GoalDeadlinePickerModal';
@@ -36,6 +37,7 @@ export function FinancialOnboardingScreen({
   onComplete,
   onBack,
 }: FinancialOnboardingScreenProps) {
+  const styles = useThemedStyles(makeStyles);
   const { applyOnboardingProfile, onboardingProfile } = useLedger();
   const activeToday = useMemo(() => today ?? todayInVietnam(), [today]);
 
@@ -382,7 +384,7 @@ export function FinancialOnboardingScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,

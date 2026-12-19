@@ -1,13 +1,16 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { type AiChatMessage } from '../../ai-chat/chatAssistant';
-import { darkColors, radius, spacing, typography } from '../../theme';
+import { useThemeMode } from '../../context/ThemeContext';
+import { type ThemePalette, radius, spacing, typography } from '../../theme';
 
 export interface AiChatMessageBubbleProps {
   message: AiChatMessage;
 }
 
 export function AiChatMessageBubble({ message }: AiChatMessageBubbleProps) {
+  const { palette } = useThemeMode();
+  const styles = useMemo(() => createStyles(palette), [palette]);
   const isUser = message.sender === 'user';
 
   return (
@@ -54,7 +57,7 @@ export function AiChatMessageBubble({ message }: AiChatMessageBubbleProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (palette: ThemePalette) => StyleSheet.create({
   wrapper: {
     maxWidth: '86%',
     gap: spacing.xs,
@@ -72,29 +75,29 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   assistantBubble: {
-    backgroundColor: darkColors.surface,
+    backgroundColor: palette.surface,
     borderWidth: 1,
-    borderColor: darkColors.border,
+    borderColor: palette.border,
   },
   userBubble: {
-    backgroundColor: darkColors.accent,
+    backgroundColor: palette.primary,
   },
   assistantText: {
     ...typography.body,
-    color: darkColors.text,
+    color: palette.text,
     lineHeight: 21,
   },
   userText: {
     ...typography.bodyBold,
-    color: darkColors.onAccent,
+    color: palette.onPrimary,
     lineHeight: 21,
   },
   breakdownCard: {
     marginTop: spacing.xs,
-    backgroundColor: darkColors.background,
+    backgroundColor: palette.background,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: darkColors.border,
+    borderColor: palette.border,
     padding: spacing.sm,
     gap: spacing.sm,
   },
@@ -105,30 +108,30 @@ const styles = StyleSheet.create({
   },
   barLabel: {
     ...typography.caption,
-    color: darkColors.textSecondary,
+    color: palette.textSecondary,
     width: 72,
   },
   barTrack: {
     flex: 1,
     height: 8,
     borderRadius: radius.full,
-    backgroundColor: darkColors.surfaceElevated,
+    backgroundColor: palette.surfaceAlt,
     overflow: 'hidden',
   },
   barFill: {
     height: '100%',
     borderRadius: radius.full,
-    backgroundColor: darkColors.accent,
+    backgroundColor: palette.primary,
   },
   barAmount: {
     ...typography.captionBold,
-    color: darkColors.text,
+    color: palette.text,
     minWidth: 38,
     textAlign: 'right',
   },
   metaText: {
     ...typography.caption,
-    color: darkColors.textSecondary,
+    color: palette.textSecondary,
     fontSize: 11,
   },
   metaTextUser: {

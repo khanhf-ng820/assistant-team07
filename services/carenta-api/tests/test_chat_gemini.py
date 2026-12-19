@@ -1,0 +1,295 @@
+"""Exercise the authenticated Gemini tool/consent conversation through the API."""
+
+import datetime as dt
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+from google.genai import types
+
+from app.auth import AuthConfig
+from app.chat_gemini import GeminiChatModel
+from app.chat_tools import CHAT_TOOLS
+from app.main import create_app
+from app.repository import InMemoryRepository
+from app.schemas import TransactionCreate
+from tests.conftest import make_hs256_token, strict_auth_config
+
+
+def call(name, args):
+    return types.Content(
+        role="model",
+        parts=[types.Part(function_call=types.FunctionCall(name=name, args=args))],
+    )
+
+
+def answer(text):
+    return types.Content(role="model", parts=[types.Part(text=text)])
+
+
+class ScriptedModel:
+    def __init__(self, *responses):
+        self.responses = list(responses)
+        self.requests = []
+
+    async def respond(self, contents):
+        self.requests.append(list(contents))
+        return self.responses.pop(0)
+
+
+class RecordingRepository(InMemoryRepository):
+    def __init__(self):
+        super().__init__()
+        self.read_owners = []
+
+    def list_transactions(self, user_id, **kwargs):
+        self.read_owners.append(user_id)
+        return super().list_transactions(user_id, **kwargs)
+
+
+def _headers(owner):
+    return {"Authorization": f"Bearer {make_hs256_token(owner)}"}
+
+
+def _request_consent(client, owner, **kwargs):
+    response = client.post(
+        "/api/v1/assistant/chat",
+        headers=_headers(owner),
+        json={"message": "Tuần này mình tiêu bao nhiêu?", **kwargs},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "consent_required"
+    return response.json()
+
+
+def _resolve(client, owner, prompt, decision):
+    return client.post(
+        "/api/v1/assistant/chat/consent",
+        headers=_headers(owner),
+        json={
+            "conversation_id": prompt["conversation_id"],
+            "request_id": prompt["consent"]["request_id"],
+            "decision": decision,
+        },
+    )
+
+
+def test_consent_reads_only_current_owner_and_discards_once_data_from_future_turns():
+    repo = RecordingRepository()
+    for owner, amount in [("student-a", 35000), ("student-b", 999999)]:
+        repo.create_transaction(
+            owner,
+            TransactionCreate(
+                amount=amount,
+                kind="expense",
+                category="food",
+                date=dt.date(2026, 1, 2),
+                note="sensitive note",
+                idempotency_key="tx-1",
+            ),
+        )
+    dates = {"start_date": "2026-01-01", "end_date": "2026-01-05"}
+    model = ScriptedModel(
+        call("get_expense_history", dates),
+        answer("Bạn đã chi 35.000 ₫."),
+        call("get_expense_total", dates),
+        answer("Chưa được cấp quyền."),
+    )
+    app = create_app(
+        auth_config=strict_auth_config(), repository=repo, chat_model=model
+    )
+    with TestClient(app) as client:
+        pending = _request_consent(client, "student-a")
+        assert pending["consent"]["data"][0]["scope"] == "history"
+        assert repo.read_owners == []
+        assert (
+            len(model.requests[0]) == 1
+        )  # Only the user's question is submitted initially.
+        assert _resolve(client, "student-b", pending, "once").status_code == 404
+        assert repo.read_owners == []
+        result = _resolve(client, "student-a", pending, "once")
+        assert result.status_code == 200, result.text
+        assert result.json()["text"] == "Bạn đã chi 35.000 ₫."
+        assert result.json()["granted_scopes"] == []
+        tool_data = model.requests[1][-1].parts[0].function_response.response
+        assert tool_data["items"] == [
+            {"date": "2026-01-02", "category": "food", "amount": 35000}
+        ]
+        assert repo.read_owners == ["student-a"]
+        replay = _resolve(client, "student-a", pending, "once")
+        assert replay.json() == result.json()
+        assert repo.read_owners == ["student-a"]
+        assert _resolve(client, "student-a", pending, "conversation").status_code == 409
+        next_prompt = _request_consent(
+            client, "student-a", conversation_id=pending["conversation_id"]
+        )
+        assert (
+            len(model.requests[2]) == 1
+        )  # The once-only result and answer are no longer model context.
+        denied = _resolve(client, "student-a", next_prompt, "deny")
+        assert denied.status_code == 200
+        assert model.requests[3][-1].parts[0].function_response.response == {
+            "error": "permission_denied"
+        }
+        assert repo.read_owners == ["student-a"]
+
+
+def test_conversation_permission_reuses_grant_and_close_revokes_it():
+    repo = RecordingRepository()
+    dates = {"start_date": "2026-01-01", "end_date": "2026-01-05"}
+    model = ScriptedModel(
+        call("get_expense_total", dates),
+        answer("Không có chi tiêu."),
+        call("get_expenses_by_category", dates),
+        answer("Không có danh mục."),
+    )
+    app = create_app(
+        auth_config=strict_auth_config(), repository=repo, chat_model=model
+    )
+    with TestClient(app) as client:
+        pending = _request_consent(client, "student-a")
+        result = _resolve(client, "student-a", pending, "conversation")
+        assert result.json()["granted_scopes"] == ["spending"]
+        response = client.post(
+            "/v1/assistant/chat",
+            headers=_headers("student-a"),
+            json={
+                "conversation_id": pending["conversation_id"],
+                "message": "Danh mục nào?",
+            },
+        )
+        assert response.json()["status"] == "answer"
+        assert repo.read_owners == ["student-a", "student-a"]
+        assert (
+            client.delete(
+                f"/api/v1/assistant/chat/{pending['conversation_id']}",
+                headers=_headers("student-a"),
+            ).status_code
+            == 204
+        )
+        assert (
+            client.post(
+                "/api/v1/assistant/chat",
+                headers=_headers("student-a"),
+                json={
+                    "conversation_id": pending["conversation_id"],
+                    "message": "Hỏi lại",
+                },
+            ).status_code
+            == 404
+        )
+
+
+def test_invalid_or_excessive_range_is_rejected_without_access():
+    repo = RecordingRepository()
+    model = ScriptedModel(
+        call(
+            "get_expense_total", {"start_date": "2000-01-01", "end_date": "2026-01-01"}
+        ),
+        answer("Hãy chọn khoảng thời gian ngắn hơn."),
+    )
+    app = create_app(
+        auth_config=AuthConfig(local_dev_auth=True), repository=repo, chat_model=model
+    )
+    with TestClient(app) as client:
+        result = client.post("/api/v1/assistant/chat", json={"message": "Xem tất cả"})
+        assert result.json()["status"] == "answer"
+        assert repo.read_owners == []
+        assert model.requests[1][-1].parts[0].function_response.response == {
+            "error": "invalid_function_or_arguments"
+        }
+    assert len(CHAT_TOOLS) == 20
+    for name, tool in CHAT_TOOLS.items():
+        types.FunctionDeclaration(**tool.declaration(name))
+
+
+def test_chat_requires_auth_and_missing_gemini_fails_closed(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    with TestClient(
+        create_app(auth_config=strict_auth_config(), repository=InMemoryRepository())
+    ) as client:
+        assert (
+            client.post(
+                "/api/v1/assistant/chat", json={"message": "Xin chào"}
+            ).status_code
+            == 401
+        )
+        res = client.post(
+            "/api/v1/assistant/chat",
+            headers=_headers("student-a"),
+            json={"message": "Xin chào"},
+        )
+        assert res.status_code == 503
+        assert res.json()["error"]["code"] == "CHAT_UNAVAILABLE"
+
+
+def test_gemini_adapter_sends_declarations_then_authorized_results():
+    repo = InMemoryRepository()
+    repo.configure_budget("student-a", opening_balance=500000)
+    dates = {"start_date": "2026-01-01", "end_date": "2026-01-05"}
+    repo.create_transaction(
+        "student-a",
+        TransactionCreate(
+            amount=35000,
+            kind="expense",
+            category="food",
+            date=dt.date(2026, 1, 2),
+            idempotency_key="tx-1",
+        ),
+    )
+    tool_call = types.Content(
+        role="model",
+        parts=[
+            types.Part(
+                function_call=types.FunctionCall(
+                    id="category-call", name="get_expenses_by_category", args=dates
+                )
+            ),
+            types.Part(
+                function_call=types.FunctionCall(
+                    id="budget-call", name="get_safe_to_spend", args={}
+                )
+            ),
+        ],
+    )
+    outputs = [tool_call, answer("Bạn đã chi 35.000 ₫ cho ăn uống.")]
+    model_requests = []
+
+    async def generate_content(**kwargs):
+        kwargs["contents"] = list(kwargs["contents"])
+        model_requests.append(kwargs)
+        return types.GenerateContentResponse(
+            candidates=[types.Candidate(content=outputs.pop(0))]
+        )
+
+    client = SimpleNamespace(
+        aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
+    )
+    app = create_app(
+        auth_config=strict_auth_config(),
+        repository=repo,
+        chat_model=GeminiChatModel(client, "gemini-test", 5),
+    )
+    with TestClient(app) as http:
+        pending = _request_consent(http, "student-a")
+        assert {item["scope"] for item in pending["consent"]["data"]} == {
+            "spending",
+            "budget",
+        }
+        assert len(model_requests) == 1
+        config = model_requests[0]["config"]
+        assert config.automatic_function_calling.disable is True
+        assert len(config.tools[0].function_declarations) == 20
+        assert len(model_requests[0]["contents"]) == 1
+        result = _resolve(http, "student-a", pending, "once")
+        assert result.status_code == 200
+        assert result.json()["category_breakdown"] == [
+            {"category": "food", "amount": 35000, "share_pct": 100}
+        ]
+        assert len(model_requests) == 2
+        contents = model_requests[1]["contents"]
+        assert contents[1] == tool_call
+        assert [part.function_response.id for part in contents[-1].parts] == [
+            "category-call",
+            "budget-call",
+        ]
+        assert contents[-1].parts[0].function_response.response["total"] == 35000

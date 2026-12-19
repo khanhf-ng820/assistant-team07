@@ -10,7 +10,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLedger } from '../../context/LedgerContext';
-import { colors, type } from '../../theme';
+import { type } from '../../theme';
+import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { CATEGORIES, formatVietnameseDate, formatVND } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
 
@@ -20,6 +21,7 @@ interface DayTransactionsSheetProps {
 }
 
 export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetProps) {
+  const styles = useThemedStyles(makeStyles);
   const {
     isDaySheetOpen,
     closeDaySheet,
@@ -183,7 +185,7 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   overlay: {
     flex: 1,
     justifyContent: 'flex-end',

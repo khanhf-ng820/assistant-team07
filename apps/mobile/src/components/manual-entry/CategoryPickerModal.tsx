@@ -1,6 +1,7 @@
 import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { colors, type } from '../../theme';
+import { type } from '../../theme';
+import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { CATEGORIES, Category, CategoryId } from '../../types/transaction';
 
 interface CategoryPickerModalProps {
@@ -16,6 +17,7 @@ export function CategoryPickerModal({
   onSelectCategory,
   onClose,
 }: CategoryPickerModalProps) {
+  const styles = useThemedStyles(makeStyles);
   const categoryList = Object.values(CATEGORIES);
 
   return (
@@ -84,7 +86,7 @@ export function CategoryPickerModal({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   overlay: {
     flex: 1,
     backgroundColor: colors.overlayBackdropDark,

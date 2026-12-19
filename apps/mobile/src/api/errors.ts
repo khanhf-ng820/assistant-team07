@@ -112,6 +112,16 @@ export function createAbortedError(): ApiError {
 }
 
 const VIETNAMESE_CODE_MESSAGES: Record<string, string> = {
+  CHAT_UNAVAILABLE: 'Trợ lý Gemini chưa được cấu hình trên máy chủ CARENTA.',
+  CHAT_TIMEOUT: 'Gemini phản hồi quá lâu. Bạn có thể thử lại.',
+  CHAT_PROVIDER_ERROR: 'Hiện không thể kết nối với Gemini. Vui lòng thử lại.',
+  CHAT_EMPTY_RESPONSE: 'Gemini chưa trả được câu trả lời. Vui lòng thử lại.',
+  CHAT_NOT_FOUND: 'Cuộc trò chuyện đã hết hạn. Bấm Mới để bắt đầu lại.',
+  CHAT_SESSION_LIMIT: 'Có quá nhiều cuộc trò chuyện đang mở. Vui lòng thử lại sau.',
+  CHAT_CONSENT_PENDING: 'Hãy xử lý yêu cầu cấp quyền trước khi hỏi tiếp.',
+  CHAT_CONSENT_INVALID: 'Yêu cầu cấp quyền đã hết hiệu lực. Hãy kết thúc cuộc trò chuyện.',
+  CHAT_BUSY: 'Trợ lý đang xử lý yêu cầu trước đó.',
+  CHAT_TURN_LIMIT: 'Cuộc trò chuyện đã đạt giới hạn. Bấm Mới để bắt đầu lại.',
   OCR_INVALID_IMAGE: 'Ảnh không đọc được. Hãy chọn ảnh JPEG hoặc PNG rõ nét.',
   OCR_IMAGE_TOO_LARGE: 'Ảnh phải có dung lượng tối đa 5 MB.',
   OCR_UNSUPPORTED_UPLOAD: 'Định dạng tải ảnh lên chưa được hỗ trợ.',

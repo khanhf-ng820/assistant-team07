@@ -487,9 +487,14 @@ def test_fastapi_lifespan_skips_gemini_client_when_voice_parser_injected(
         async def parse(self, audio_bytes: bytes, mime_type: str, *, duration_ms: int | None = None):
             return {"recognized_text": "Trà đá 5k", "amount": 5000, "category": "food"}
 
+    class _StubChatModel:
+        async def respond(self, contents):
+            return types.Content(role="model", parts=[types.Part(text="Xin chào")])
+
     app = create_app(
         auth_config=AuthConfig(local_dev_auth=True),
         voice_parser=_StubParser(),
+        chat_model=_StubChatModel(),
     )
     payload = {
         "audio_base64": base64.b64encode(make_m4a_bytes(duration=3000)).decode("ascii"),

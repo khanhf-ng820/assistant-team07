@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { colors, radius, spacing, typography } from '../../theme';
+import { radius, spacing, typography } from '../../theme';
+import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import {
   AiExpenseDraft,
   findDuplicateTransaction,
@@ -46,6 +47,8 @@ export function AIConfirmationCard({
   onQuickEdit,
   onCancel,
 }: AIConfirmationCardProps) {
+  const colors = useComponentColors();
+  const styles = useThemedStyles(makeStyles);
   const validation = validateAiDraft(draft);
   const category = draft.categoryId ? CATEGORIES[draft.categoryId] : null;
   const duplicateMatch = findDuplicateTransaction(draft, existingTransactions);
@@ -292,7 +295,7 @@ export function AIConfirmationCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   card: {
     gap: spacing.lg,
   },

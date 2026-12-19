@@ -6,12 +6,15 @@ import { type } from '../../theme';
 import { formatVND } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
 import { ThemeToggleButton } from '../ThemeToggleButton';
+import { AppIcon } from '../AppIcon';
+import { PiggyMascot } from '../PiggyIllustration';
 
 interface GreetingHeaderProps {
   userName?: string;
   onWalletPress?: () => void;
   onNotificationsPress?: () => void;
   onProfilePress?: () => void;
+  showThemeToggle?: boolean;
 }
 
 export function GreetingHeader({
@@ -19,6 +22,7 @@ export function GreetingHeader({
   onWalletPress,
   onNotificationsPress,
   onProfilePress,
+  showThemeToggle = true,
 }: GreetingHeaderProps) {
   const { availableBalance, isBalanceVisible, toggleBalanceVisibility } = useLedger();
   const { palette } = useThemeMode();
@@ -41,7 +45,7 @@ export function GreetingHeader({
         </View>
 
         <View style={styles.headerActions}>
-          <ThemeToggleButton variant="icon" />
+          {showThemeToggle ? <ThemeToggleButton variant="icon" /> : null}
           {onNotificationsPress ? (
             <PressableScale
               accessibilityRole="button"
@@ -58,7 +62,7 @@ export function GreetingHeader({
               ]}
               testID="notifications-button"
             >
-              <Text style={styles.headerIcon}>🔔</Text>
+              <AppIcon name="bell" color={palette.primary} />
             </PressableScale>
           ) : null}
 
@@ -78,7 +82,7 @@ export function GreetingHeader({
               ]}
               testID="profile-button"
             >
-              <Text style={styles.headerIcon}>👤</Text>
+              <PiggyMascot size={42} />
             </PressableScale>
           ) : null}
 
@@ -102,7 +106,7 @@ export function GreetingHeader({
             ]}
             testID="wallet-button"
           >
-            <Text style={styles.headerIcon}>👛</Text>
+            <AppIcon name="wallet" color={palette.primary} />
           </PressableScale>
         </View>
       </View>
@@ -131,7 +135,7 @@ export function GreetingHeader({
             style={({ pressed }) => [styles.eyeButton, pressed && styles.pressed]}
             testID="toggle-balance-visibility"
           >
-            <Text style={styles.eyeIcon}>{isBalanceVisible ? '👁️' : '🙈'}</Text>
+            <AppIcon name={isBalanceVisible ? 'eye' : 'eyeOff'} color={palette.muted} size={20} />
           </PressableScale>
         </View>
 
@@ -188,9 +192,9 @@ export function GreetingHeader({
 
 const styles = StyleSheet.create({
   container: {
-    gap: 16,
-    paddingHorizontal: 20,
-    paddingTop: 8,
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingTop: 4,
   },
   topRow: {
     flexDirection: 'row',
@@ -209,7 +213,7 @@ const styles = StyleSheet.create({
   },
   greetingTitle: {
     ...type.title,
-    fontSize: 26,
+    fontSize: 24,
     fontWeight: '800',
   },
   greetingSubtitle: {
@@ -229,13 +233,10 @@ const styles = StyleSheet.create({
   headerIconButtonDisabled: {
     opacity: 0.7,
   },
-  headerIcon: {
-    fontSize: 22,
-  },
   balanceCard: {
-    borderRadius: 24,
-    padding: 20,
-    gap: 12,
+    borderRadius: 18,
+    padding: 14,
+    gap: 7,
     borderWidth: 1,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.04,
@@ -259,12 +260,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  eyeIcon: {
-    fontSize: 20,
-  },
   balanceAmount: {
     ...type.amountHero,
-    fontSize: 32,
+    fontSize: 31,
     fontWeight: '800',
   },
   statusBadge: {

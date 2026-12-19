@@ -60,6 +60,17 @@ Phase 1 financial routes enforce `get_current_identity` and isolate state per `S
 
 For unauthenticated LAN testing without Supabase env vars configured, set `CARENTA_LOCAL_DEV_AUTH=true` in `.env` (automatically ignored whenever `SUPABASE_URL` or `SUPABASE_JWT_SECRET` is set).
 
+### Financial chat (Gemini)
+
+The chat endpoints use the backend's `GEMINI_API_KEY` and `CARENTA_GEMINI_MODEL`; no key is required in the mobile app. Set `EXPO_PUBLIC_API_URL` to the CARENTA server.
+
+- `POST /api/v1/assistant/chat` accepts a user message and an optional `conversation_id`. Gemini receives the message and the descriptions of 20 read-only financial functions. The initial request does not include ledger data.
+- If Gemini asks for a data group without permission, the API returns `consent_required` with the exact functions and date ranges. The app presents those details to the user.
+- `POST /api/v1/assistant/chat/consent` accepts the conversation ID, pending request ID and a decision (`once`, `conversation`, or `deny`). The server checks the authenticated owner and the requested functions before reading the ledger. A one-time permission applies to the current reply and its tool results are removed from future Gemini context.
+- `DELETE /api/v1/assistant/chat/{conversation_id}` closes the conversation and revokes its session permissions. The chat has a 30-minute inactivity expiry, and each conversation is limited to 20 turns. Conversation state is in memory, so it expires on server restart and requires the same backend process across requests.
+
+Tool permissions cover spending aggregates, expense history, income, budget and savings goals. Transaction history exposes the date, category and amount; identifiers and notes are excluded. Use an authenticated production server, or the explicit local-dev mode for synthetic test data. Provider errors or a missing Gemini key are returned as clear chat errors.
+
 ### Background scheduler environment variables
 
 - `CARENTA_SCHEDULER_ENABLED` (`false` default): Enable the in-process `asyncio` scheduler loop inside FastAPI `lifespan`.

@@ -10,9 +10,19 @@ import {
   ThemeProvider,
   useOptionalThemeMode,
   useThemeMode,
+  useThemedStyles,
   type ThemeStorage,
 } from '../src/context/ThemeContext';
-import { darkColors, darkPalette, getThemePalette, lightPalette, theme, type ThemeMode } from '../src/theme';
+import {
+  colors,
+  darkColors,
+  darkPalette,
+  getComponentColors,
+  getThemePalette,
+  lightPalette,
+  theme,
+  type ThemeMode,
+} from '../src/theme';
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({
@@ -257,5 +267,48 @@ describe('Light & Dark Theme System (Issue #166)', () => {
     expect(screen.getByTestId('theme-mode-probe')).toHaveTextContent('dark');
     expect(storage.setMode).toHaveBeenCalledTimes(1);
     expect(storage.setMode).toHaveBeenCalledWith('dark');
+  });
+
+  it('maps getComponentColors() accurately for light/dark modes and memoizes useThemedStyles', async () => {
+    expect(getComponentColors(lightPalette)).toBe(colors);
+
+    const mappedDark = getComponentColors(darkPalette);
+    expect(mappedDark).not.toBe(colors);
+    expect(mappedDark.background).toBe(darkPalette.background);
+    expect(mappedDark.surface).toBe(darkPalette.surface);
+    expect(mappedDark.surfaceAlt).toBe(darkPalette.surfaceAlt);
+    expect(mappedDark.primary).toBe(darkPalette.primary);
+    expect(mappedDark.danger).toBe(darkPalette.dangerText);
+    expect(mappedDark.warningText).toBe(darkPalette.warningText);
+    expect(mappedDark.successText).toBe(darkPalette.successText);
+    expect(mappedDark.overlay).toBe(darkPalette.overlay);
+    expect(mappedDark.accentPink).toBe(darkPalette.accentPink);
+    expect(mappedDark.accentPurple).toBe(darkPalette.accentPurple);
+    expect(getContrastRatio(mappedDark.text, mappedDark.background)).toBeGreaterThanOrEqual(4.5);
+    expect(getContrastRatio(mappedDark.dangerText, mappedDark.surface)).toBeGreaterThanOrEqual(4.5);
+
+    const styleRefs: { container: { backgroundColor: string } }[] = [];
+    const makeProbeStyles = (c: ReturnType<typeof getComponentColors>) => ({
+      container: { backgroundColor: c.background },
+    });
+
+    function StyleMemoProbe({ tick }: { tick: number }) {
+      const styles = useThemedStyles(makeProbeStyles);
+      styleRefs.push(styles);
+      return <Text testID="memo-probe">{tick}</Text>;
+    }
+
+    const { rerender } = await render(
+      <ThemeProvider initialMode="light" storage={{ getMode: async () => null, setMode: async () => {} }}>
+        <StyleMemoProbe tick={1} />
+      </ThemeProvider>
+    );
+    await rerender(
+      <ThemeProvider initialMode="light" storage={{ getMode: async () => null, setMode: async () => {} }}>
+        <StyleMemoProbe tick={2} />
+      </ThemeProvider>
+    );
+    expect(styleRefs).toHaveLength(2);
+    expect(styleRefs[0]).toBe(styleRefs[1]);
   });
 });

@@ -11,9 +11,11 @@ import {
   formatGoalProgressLabel,
   type StudentProfileData,
 } from '../../profile/studentProfile';
-import { darkColors, radius, spacing, typography } from '../../theme';
+import { useThemeMode } from '../../context/ThemeContext';
+import { type ThemePalette, radius, spacing, typography } from '../../theme';
 import { formatVND } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
+import { ThemeToggleButton } from '../ThemeToggleButton';
 import { ProfileEditModal } from './ProfileEditModal';
 
 export type ProfileSettingsRoute = '/auto-capture' | '/onboarding';
@@ -35,6 +37,7 @@ export function ProfileScreen({
   onOpenNotifications,
   initialProfile,
 }: ProfileScreenProps) {
+  const styles = useProfileStyles();
   const auth = useOptionalAuth();
   const ledger = useOptionalLedger();
   const notifications = useOptionalNotifications();
@@ -82,7 +85,7 @@ export function ProfileScreen({
   const displayedSignOutError = signOutError ?? auth?.error ?? null;
 
   return (
-    <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
+    <SafeAreaView testID="profile-screen" edges={['top', 'bottom']} style={styles.safeArea}>
       {/* Top Bar */}
       <View style={styles.header}>
         <PressableScale
@@ -209,6 +212,8 @@ export function ProfileScreen({
           />
         </View>
 
+        <ThemeToggleButton variant="row" testID="profile-theme-toggle" />
+
         {displayedSignOutError ? (
           <View
             testID="profile-signout-error"
@@ -254,6 +259,7 @@ function InfoRow({
   value: string;
   accent?: boolean;
 }) {
+  const styles = useProfileStyles();
   return (
     <View style={styles.row}>
       <Text style={styles.rowLabel}>{label}</Text>
@@ -273,6 +279,7 @@ function SettingsRow({
   label: string;
   onPress: () => void;
 }) {
+  const styles = useProfileStyles();
   return (
     <PressableScale
       testID={testID}
@@ -287,10 +294,15 @@ function SettingsRow({
   );
 }
 
-const styles = StyleSheet.create({
+function useProfileStyles() {
+  const { palette } = useThemeMode();
+  return useMemo(() => createStyles(palette), [palette]);
+}
+
+const createStyles = (palette: ThemePalette) => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: darkColors.background,
+    backgroundColor: palette.background,
   },
   header: {
     flexDirection: 'row',
@@ -299,24 +311,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
     borderBottomWidth: 1,
-    borderBottomColor: darkColors.border,
+    borderBottomColor: palette.border,
   },
   backButton: {
     minWidth: 48,
     minHeight: 48,
     borderRadius: radius.full,
-    backgroundColor: darkColors.surface,
+    backgroundColor: palette.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
   backIcon: {
-    color: darkColors.text,
+    color: palette.text,
     fontSize: 20,
     fontWeight: '700',
   },
   headerTitle: {
     ...typography.heading,
-    color: darkColors.text,
+    color: palette.text,
     fontWeight: '700',
   },
   editButton: {
@@ -328,7 +340,7 @@ const styles = StyleSheet.create({
   },
   editButtonText: {
     ...typography.bodyBold,
-    color: darkColors.accent,
+    color: palette.primary,
   },
   scrollContent: {
     padding: spacing.lg,
@@ -344,37 +356,37 @@ const styles = StyleSheet.create({
     width: 76,
     height: 76,
     borderRadius: radius.full,
-    backgroundColor: darkColors.accentSoft,
+    backgroundColor: palette.primarySoft,
     borderWidth: 2,
-    borderColor: darkColors.accent,
+    borderColor: palette.primary,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: spacing.xs,
   },
   avatarText: {
     ...typography.title,
-    color: darkColors.accent,
+    color: palette.primary,
     fontWeight: '800',
   },
   fullName: {
     ...typography.heading,
-    color: darkColors.text,
+    color: palette.text,
     fontWeight: '700',
   },
   schoolSubtitle: {
     ...typography.caption,
-    color: darkColors.textSecondary,
+    color: palette.textSecondary,
   },
   sectionTitle: {
     ...typography.captionBold,
-    color: darkColors.textSecondary,
+    color: palette.textSecondary,
     marginTop: spacing.xs,
   },
   card: {
-    backgroundColor: darkColors.surface,
+    backgroundColor: palette.surface,
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: darkColors.border,
+    borderColor: palette.border,
     paddingHorizontal: spacing.lg,
   },
   row: {
@@ -387,20 +399,20 @@ const styles = StyleSheet.create({
   },
   rowLabel: {
     ...typography.body,
-    color: darkColors.textSecondary,
+    color: palette.textSecondary,
   },
   rowValue: {
     ...typography.bodyBold,
-    color: darkColors.text,
+    color: palette.text,
     flexShrink: 1,
     textAlign: 'right',
   },
   rowValueAccent: {
-    color: darkColors.accent,
+    color: palette.primary,
   },
   divider: {
     height: 1,
-    backgroundColor: darkColors.border,
+    backgroundColor: palette.border,
   },
   progressBlock: {
     paddingVertical: spacing.md,
@@ -413,18 +425,18 @@ const styles = StyleSheet.create({
   },
   progressValue: {
     ...typography.captionBold,
-    color: darkColors.accent,
+    color: palette.primary,
   },
   progressTrack: {
     height: 8,
     borderRadius: radius.full,
-    backgroundColor: darkColors.background,
+    backgroundColor: palette.background,
     overflow: 'hidden',
   },
   progressFill: {
     height: '100%',
     borderRadius: radius.full,
-    backgroundColor: darkColors.accent,
+    backgroundColor: palette.primary,
   },
   settingsRow: {
     minHeight: 48,
@@ -434,38 +446,38 @@ const styles = StyleSheet.create({
   },
   settingsLabel: {
     ...typography.bodyBold,
-    color: darkColors.text,
+    color: palette.text,
   },
   chevron: {
     fontSize: 20,
-    color: darkColors.textSecondary,
+    color: palette.textSecondary,
   },
   logoutButton: {
     minWidth: 48,
     minHeight: 48,
     marginTop: spacing.sm,
     borderRadius: radius.lg,
-    backgroundColor: darkColors.dangerSoft,
+    backgroundColor: palette.dangerSoft,
     borderWidth: 1,
-    borderColor: darkColors.danger,
+    borderColor: palette.danger,
     alignItems: 'center',
     justifyContent: 'center',
   },
   logoutText: {
     ...typography.bodyBold,
-    color: darkColors.text,
+    color: palette.text,
   },
   signOutErrorBanner: {
     borderRadius: radius.md,
-    backgroundColor: darkColors.dangerSoft,
+    backgroundColor: palette.dangerSoft,
     borderWidth: 1,
-    borderColor: darkColors.danger,
+    borderColor: palette.danger,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
   },
   signOutErrorText: {
     ...typography.captionBold,
-    color: darkColors.dangerText,
+    color: palette.dangerText,
   },
   pressed: {
     opacity: 0.75,

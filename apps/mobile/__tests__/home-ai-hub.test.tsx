@@ -6,6 +6,7 @@ import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
 import StatsScreen from '../app/(tabs)/index';
 import SavingsScreen from '../app/(tabs)/savings';
+import MenuScreen from '../app/(tabs)/menu';
 import TransactionsHistoryScreen from '../app/transactions';
 import { GreetingHeader } from '../src/components/dashboard/GreetingHeader';
 import { HomeAiHubSection } from '../src/components/dashboard/HomeAiHubSection';
@@ -223,12 +224,13 @@ describe('HomeAiHubSection (Issue #161)', () => {
     }
   });
 
-  it('integrates into StatsScreen preserving existing Home testIDs and route wiring', async () => {
+  it('integrates the Menu tab while preserving Stats and Home action routes', async () => {
     await renderRouter(
       {
         _layout: RootLayout,
         '(tabs)/_layout': TabsLayout,
         '(tabs)/index': StatsScreen,
+        '(tabs)/menu': MenuScreen,
         '(tabs)/savings': SavingsScreen,
         transactions: TransactionsHistoryScreen,
       },
@@ -236,12 +238,14 @@ describe('HomeAiHubSection (Issue #161)', () => {
     );
 
     expect(screen.getByTestId('greeting-header')).toBeVisible();
-    expect(screen.getByTestId('home-ai-hub-section')).toBeVisible();
     expect(screen.getByTestId('view-detailed-calendar-button')).toBeVisible();
     expect(screen.getByTestId('view-reports-button')).toBeVisible();
     expect(screen.getByTestId('view-transactions-button')).toBeVisible();
     expect(screen.getByTestId('home-transport-quick-action')).toBeVisible();
     expect(screen.getByTestId('auto-capture-settings-button')).toBeVisible();
+
+    await fireEvent.press(screen.getByRole('tab', { name: 'Menu' }));
+    expect(screen.getByTestId('home-ai-hub-section')).toBeVisible();
 
     await fireEvent.press(screen.getByTestId('hub-recent-see-all'));
     await waitFor(() => {

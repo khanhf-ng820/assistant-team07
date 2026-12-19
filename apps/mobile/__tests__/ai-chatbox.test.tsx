@@ -1,14 +1,18 @@
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { renderRouter, waitFor } from 'expo-router/testing-library';
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { Pressable, StyleSheet, Text } from 'react-native';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
 import StatsScreen from '../app/(tabs)/index';
 import SavingsScreen from '../app/(tabs)/savings';
+import MenuScreen from '../app/(tabs)/menu';
 import AiChatRoute from '../app/ai-chat';
 import { AiChatboxScreen } from '../src/components/ai-chat/AiChatboxScreen';
+import { type ChatTurnResponse } from '../src/api/contracts';
 import { LedgerProvider } from '../src/context/LedgerContext';
+import { ThemeProvider, useThemeMode } from '../src/context/ThemeContext';
+import { darkPalette, lightPalette } from '../src/theme';
 import {
   buildAiChatReply,
   buildWelcomeMessage,
@@ -26,11 +30,21 @@ jest.mock('expo-notifications', () => ({
   cancelScheduledNotificationAsync: jest.fn(async () => {}),
 }));
 
+const answer: ChatTurnResponse = { conversation_id: 'chat-1', granted_scopes: [], status: 'answer', text: 'Safe-to-Spend hiện là 4.500.000 ₫.', consent: null, category_breakdown: [] };
+
+function makeChatClient(response: ChatTurnResponse = answer) {
+  return {
+    sendChatMessage: jest.fn(async () => response),
+    resolveChatConsent: jest.fn(async () => answer),
+    closeChat: jest.fn(async () => {}),
+  };
+}
+
 describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
   it('fails closed with an explicit unavailable state when mounted outside LedgerProvider', async () => {
     await render(<AiChatboxScreen />);
 
-    expect(screen.getByTestId('ai-chat-ledger-unavailable')).toBeVisible();
+    expect(screen.getByTestId('ai-chat-unavailable')).toBeVisible();
     expect(screen.queryByTestId('ai-chat-input')).toBeNull();
     expect(screen.queryByText(/4\.500\.000 ₫/)).toBeNull();
   });
@@ -38,12 +52,12 @@ describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
   it('renders welcome message and online status header inside LedgerProvider', async () => {
     await render(
       <LedgerProvider>
-        <AiChatboxScreen userName="Minh Anh" />
+        <AiChatboxScreen userName="Minh Anh" client={makeChatClient()} />
       </LedgerProvider>
     );
 
     expect(screen.getByRole('header', { name: 'Trợ lý tài chính AI' })).toBeVisible();
-    expect(screen.getByText('Đang hoạt động')).toBeVisible();
+    expect(screen.getByText('Gemini')).toBeVisible();
     expect(screen.getByText('Hôm nay')).toBeVisible();
     expect(
       screen.getByText(
@@ -64,7 +78,7 @@ describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
-  it('appends user prompt and AI breakdown reply when tapping weekly top-category prompt', async () => {
+  it('requests explicit permission before resolving a Gemini tool request', async () => {
     const todayIso = todayInVietnam();
     const weekTx: Transaction[] = [
       {
@@ -87,9 +101,11 @@ describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
       },
     ];
 
+    const client = makeChatClient({ conversation_id: 'chat-1', granted_scopes: [], status: 'consent_required', text: null, category_breakdown: [], consent: { request_id: 'permission-1', data: [{ scope: 'spending', label: 'Tổng hợp chi tiêu', tool_label: 'Chi tiêu theo danh mục', parameters: { start_date: todayIso, end_date: todayIso } }] } });
+    client.resolveChatConsent.mockResolvedValueOnce({ ...answer, category_breakdown: [{ category: 'food', amount: 65000, share_pct: 65 }, { category: 'transport', amount: 35000, share_pct: 35 }] });
     await render(
       <LedgerProvider initialTransactions={weekTx} initialDate={todayIso}>
-        <AiChatboxScreen />
+        <AiChatboxScreen client={client} />
       </LedgerProvider>
     );
 
@@ -100,14 +116,19 @@ describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
         'Tuần này mình tiêu nhiều nhất vào đâu?'
       )
     ).toBeVisible();
+    expect(screen.getByTestId('chat-consent-modal')).toBeVisible();
+    expect(client.sendChatMessage).toHaveBeenCalledWith({ conversation_id: undefined, message: 'Tuần này mình tiêu nhiều nhất vào đâu?' }, expect.objectContaining({ signal: expect.anything() }));
+    expect(client.resolveChatConsent).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByTestId('chat-consent-once'));
+    expect(client.resolveChatConsent).toHaveBeenCalledWith({ conversation_id: 'chat-1', request_id: 'permission-1', decision: 'once' }, expect.anything());
+    expect(screen.getByText('Safe-to-Spend hiện là 4.500.000 ₫.')).toBeVisible();
     expect(screen.getByTestId('ai-chat-breakdown-card')).toBeVisible();
-    expect(screen.getByText('Vừa xong · Đã xem')).toBeVisible();
   });
 
   it('guards blank input and replies with Safe-to-Spend using unique bubble testIDs', async () => {
     await render(
       <LedgerProvider>
-        <AiChatboxScreen />
+        <AiChatboxScreen client={makeChatClient()} />
       </LedgerProvider>
     );
 
@@ -130,16 +151,14 @@ describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
       )
     ).toBeVisible();
     expect(
-      within(screen.getByTestId('ai-chat-bubble-ai-reply-1')).getByText(
-        /Safe-to-Spend hiện là 4\.500\.000 ₫/
-      )
+      screen.getByText(/Safe-to-Spend hiện là 4\.500\.000 ₫/)
     ).toBeVisible();
   });
 
   it('meets >= 48dp touch targets for header back button, quick prompts, and composer send button', async () => {
     await render(
       <LedgerProvider>
-        <AiChatboxScreen />
+        <AiChatboxScreen client={makeChatClient()} />
       </LedgerProvider>
     );
 
@@ -163,12 +182,14 @@ describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
         _layout: RootLayout,
         '(tabs)/_layout': TabsLayout,
         '(tabs)/index': StatsScreen,
+        '(tabs)/menu': MenuScreen,
         '(tabs)/savings': SavingsScreen,
         'ai-chat': AiChatRoute,
       },
       { initialUrl: '/' }
     );
 
+    await fireEvent.press(screen.getByRole('tab', { name: 'Menu' }));
     await fireEvent.press(screen.getByTestId('hub-ask-ai-button'));
 
     await waitFor(() => {
@@ -276,5 +297,36 @@ describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
     expect(
       buildAiChatReply('Gợi ý tiết kiệm', { ...baseSnapshot, onboardingProfile: null }).text
     ).not.toContain('Mục tiêu "');
+  });
+
+  it('switches AiChatboxScreen surface and text styles between dark and light themes', async () => {
+    function ThemeSwitchHarness() {
+      const { toggleMode } = useThemeMode();
+      return (
+        <>
+          <Pressable testID="chat-theme-switch" onPress={toggleMode}>
+            <Text>Toggle</Text>
+          </Pressable>
+          <AiChatboxScreen client={makeChatClient()} />
+        </>
+      );
+    }
+
+    await render(
+      <ThemeProvider initialMode="dark" storage={{ getMode: async () => null, setMode: async () => {} }}>
+        <ThemeSwitchHarness />
+      </ThemeProvider>
+    );
+
+    expect(StyleSheet.flatten(screen.getByTestId('ai-chat-screen').props.style).backgroundColor).toBe(
+      darkPalette.background
+    );
+    await fireEvent.press(screen.getByTestId('chat-theme-switch'));
+    expect(StyleSheet.flatten(screen.getByTestId('ai-chat-screen').props.style).backgroundColor).toBe(
+      lightPalette.background
+    );
+    expect(
+      StyleSheet.flatten(screen.getByRole('header', { name: 'Trợ lý tài chính AI' }).props.style).color
+    ).toBe(lightPalette.text);
   });
 });

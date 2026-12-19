@@ -6,7 +6,8 @@ import {
   formatReminderTime,
   GENERIC_SCHEDULED_REMINDER_BODY,
 } from '../../notifications/alertEngine';
-import { colors, type } from '../../theme';
+import { type } from '../../theme';
+import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
 
 const PRESET_TIMES: ReadonlyArray<{ hour: number; minute: number; label: string }> = [
   { hour: 19, minute: 0, label: '19:00' },
@@ -16,6 +17,7 @@ const PRESET_TIMES: ReadonlyArray<{ hour: number; minute: number; label: string 
 ];
 
 export function NotificationSettingsModal() {
+  const styles = useThemedStyles(makeStyles);
   const {
     preferences,
     preferencesLoadStatus,
@@ -345,7 +347,7 @@ export function NotificationSettingsModal() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   overlay: {
     flex: 1,
     justifyContent: 'flex-end',

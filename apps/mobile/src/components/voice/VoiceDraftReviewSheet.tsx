@@ -4,7 +4,8 @@ import type { VoiceCaptureDraftItem, VoiceDraftLike } from '../../api/contracts'
 import type { ManualEntryPrefill } from '../../context/LedgerContext';
 import { formatVnd } from '../../format';
 import { todayInVietnam } from '../../savings/goal';
-import { colors, radius, spacing, typography } from '../../theme';
+import { radius, spacing, typography } from '../../theme';
+import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import {
   CATEGORIES,
   type CategoryId,
@@ -135,6 +136,8 @@ export function VoiceDraftReviewSheet({
   onEditManual,
   onCancel,
 }: VoiceDraftReviewSheetProps) {
+  const colors = useComponentColors();
+  const styles = useThemedStyles(makeStyles);
   const isFrozenFallback = Boolean(frozenFallbackDate);
   const isLiveFallback =
     !isFrozenFallback && (fallbackDate === undefined || resolveFallbackDate !== undefined);
@@ -796,7 +799,7 @@ export function VoiceDraftReviewSheet({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   container: {
     gap: spacing.md,
   },

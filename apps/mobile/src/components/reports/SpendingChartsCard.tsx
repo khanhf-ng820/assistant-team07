@@ -2,7 +2,8 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { ReportPeriod, SpendingReportResponse } from '../../api/contracts';
 import { formatVnd } from '../../format';
-import { colors, type } from '../../theme';
+import { type } from '../../theme';
+import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { CATEGORIES, type CategoryId } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
 
@@ -16,16 +17,6 @@ const PERIOD_OPTIONS: { key: ReportPeriod; label: string }[] = [
   { key: 'week', label: 'Tuần' },
   { key: 'month', label: 'Tháng' },
   { key: 'year', label: 'Năm' },
-];
-
-const SEGMENT_PALETTE = [
-  colors.primary,
-  colors.blue,
-  colors.amber,
-  colors.savings,
-  colors.emerald,
-  '#7C3AED',
-  colors.muted,
 ];
 
 interface SpendingChartsCardProps {
@@ -61,6 +52,9 @@ export function SpendingChartsCard({
   onChangePeriod,
   report,
 }: SpendingChartsCardProps) {
+  const colors = useComponentColors();
+  const styles = useThemedStyles(makeStyles);
+  const SEGMENT_PALETTE = [colors.primary, colors.blue, colors.amber, colors.accentPink, colors.emerald, colors.accentPurple, colors.muted];
   const maxBar = Math.max(1, ...report.bars.map((b) => b.total_expense));
 
   return (
@@ -181,7 +175,7 @@ export function SpendingChartsCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   container: { gap: 16 },
   toggleRow: {
     flexDirection: 'row',
