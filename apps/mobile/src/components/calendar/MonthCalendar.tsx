@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useLedger } from '../../context/LedgerContext';
 import { todayInVietnam } from '../../savings/goal';
 import { type } from '../../theme';
-import { useComponentColors } from '../../context/ThemeContext';
+import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { formatCompactK, formatIsoDate, formatVND, parseIsoDate } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
 
@@ -102,8 +102,7 @@ export function MonthCalendar({
   onBackPress,
   onOpenDetailed,
 }: MonthCalendarProps) {
-  const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const {
     selectedDate,
     setSelectedDate,
@@ -332,7 +331,7 @@ export function MonthCalendar({
   );
 }
 
-const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   container: {
     paddingHorizontal: 16,
     gap: 6,

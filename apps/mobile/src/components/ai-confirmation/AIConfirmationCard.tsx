@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { radius, spacing, typography } from '../../theme';
-import { useComponentColors } from '../../context/ThemeContext';
+import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import {
   AiExpenseDraft,
   findDuplicateTransaction,
@@ -48,7 +48,7 @@ export function AIConfirmationCard({
   onCancel,
 }: AIConfirmationCardProps) {
   const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const validation = validateAiDraft(draft);
   const category = draft.categoryId ? CATEGORIES[draft.categoryId] : null;
   const duplicateMatch = findDuplicateTransaction(draft, existingTransactions);

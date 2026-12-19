@@ -14,7 +14,7 @@ import { useOptionalAuth } from '../../auth/AuthContext';
 import { useLedger } from '../../context/LedgerContext';
 import { formatVndDigits } from '../../format';
 import { type } from '../../theme';
-import { useComponentColors, useThemeMode } from '../../context/ThemeContext';
+import { useComponentColors, useThemeMode, useThemedStyles } from '../../context/ThemeContext';
 import { StatusBar } from 'expo-status-bar';
 import { todayInVietnam } from '../../savings/goal';
 import {
@@ -27,12 +27,7 @@ import {
 } from '../../types/transaction';
 import { CategoryPickerModal } from './CategoryPickerModal';
 import { VirtualNumpad } from './VirtualNumpad';
-import { AppIcon, type AppIconName } from '../AppIcon';
-
-const CATEGORY_ICONS: Record<CategoryId, AppIconName> = {
-  food: 'fork', transport: 'bike', shopping: 'bag', bills: 'receipt',
-  education: 'book', entertainment: 'game', other: 'wallet',
-};
+import { AppIcon, CATEGORY_ICONS } from '../AppIcon';
 
 interface ManualEntryModalProps {
   visible?: boolean;
@@ -42,7 +37,7 @@ interface ManualEntryModalProps {
 export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
   const colors = useComponentColors();
   const { palette } = useThemeMode();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const auth = useOptionalAuth();
   const isApiConfigured = auth?.isApiConfigured ?? false;
   const {

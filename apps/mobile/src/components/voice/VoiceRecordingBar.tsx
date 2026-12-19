@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { radius, shadows, spacing, typography } from '../../theme';
-import { useComponentColors } from '../../context/ThemeContext';
+import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import {
   formatRecordingTimer,
   MAX_RECORDING_DURATION_MS,
@@ -47,8 +47,7 @@ function VoiceRecordingBarContent({
   maxDurationMs,
   autoStart,
 }: VoiceRecordingBarContentProps) {
-  const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const [bars, setBars] = useState<number[]>(createInitialBars);
   const [elapsedMs, setElapsedMs] = useState<number>(0);
 
@@ -297,7 +296,7 @@ export function VoiceRecordingBar({
   );
 }
 
-const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',

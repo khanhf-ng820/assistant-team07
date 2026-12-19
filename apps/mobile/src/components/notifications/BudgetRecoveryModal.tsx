@@ -5,12 +5,11 @@ import { useLedger } from '../../context/LedgerContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { formatVnd } from '../../format';
 import { radius, spacing, typography } from '../../theme';
-import { useComponentColors } from '../../context/ThemeContext';
+import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { formatVietnameseDate } from '../../types/transaction';
 
 export function BudgetRecoveryModal() {
-  const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const { isRecoveryModalOpen, recoveryPlan, closeRecoveryPreview } = useNotifications();
   const { openDaySheet } = useLedger();
 
@@ -158,7 +157,7 @@ export function BudgetRecoveryModal() {
   );
 }
 
-const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   overlay: {
     flex: 1,
     justifyContent: 'flex-end',

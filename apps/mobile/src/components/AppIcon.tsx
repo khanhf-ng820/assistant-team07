@@ -1,4 +1,5 @@
 import Svg, { Path } from 'react-native-svg';
+import type { CategoryId } from '../types/transaction';
 
 const paths = {
   chart: 'M4 20V11h3v9M10 20V4h3v16M16 20v-6h3v6M3 20h18',
@@ -33,6 +34,16 @@ const paths = {
 } as const;
 
 export type AppIconName = keyof typeof paths;
+
+export const CATEGORY_ICONS: Record<CategoryId, AppIconName> = {
+  food: 'fork',
+  transport: 'bike',
+  shopping: 'bag',
+  bills: 'receipt',
+  education: 'book',
+  entertainment: 'game',
+  other: 'wallet',
+};
 
 export function AppIcon({ name, color, size = 22 }: { name: AppIconName; color: string; size?: number }) {
   return (

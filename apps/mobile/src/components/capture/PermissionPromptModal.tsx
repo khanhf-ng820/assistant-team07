@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CapturePermissionKind } from '../../capture/permissions';
 import { useCapture } from '../../context/CaptureContext';
 import { radius, shadows, spacing, typography } from '../../theme';
-import { useComponentColors } from '../../context/ThemeContext';
+import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { Button } from '../Button';
 
 const PERMISSION_COPY: Record<
@@ -29,8 +29,7 @@ const PERMISSION_COPY: Record<
 };
 
 export function PermissionPromptModal() {
-  const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const {
     captureFlow,
     permissionResult,
@@ -143,7 +142,7 @@ export function PermissionPromptModal() {
   );
 }
 
-const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   overlay: {
     flex: 1,
     backgroundColor: colors.overlayBackdropDark,

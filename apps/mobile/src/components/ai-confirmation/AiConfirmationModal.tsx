@@ -3,7 +3,7 @@ import { Modal, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { type AiDraftPersistFn, useLedger } from '../../context/LedgerContext';
 import { spacing } from '../../theme';
-import { useComponentColors } from '../../context/ThemeContext';
+import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { AiExpenseDraft, validateAiDraft } from '../../types/aiDraft';
 import { Header } from '../Header';
 import { AIConfirmationCard } from './AIConfirmationCard';
@@ -30,8 +30,7 @@ export function AiConfirmationFlow({
   onNavigateToStats,
   backAccessibilityLabel = 'Đóng xác nhận AI',
 }: AiConfirmationFlowProps) {
-  const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const {
     updatePendingAiDraft,
     closeAiConfirmation,
@@ -189,8 +188,7 @@ export function AiConfirmationModal({
   onConfirmDraft,
   onNavigateToStats,
 }: AiConfirmationModalProps) {
-  const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const { isAiConfirmationOpen, pendingAiDraft, closeAiConfirmation } = useLedger();
 
   const isVisible = visible !== undefined ? visible : isAiConfirmationOpen;
@@ -228,7 +226,7 @@ export function AiConfirmationModal({
   );
 }
 
-const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,

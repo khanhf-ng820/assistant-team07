@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { ReportPeriod, SpendingReportResponse } from '../../api/contracts';
 import { formatVnd } from '../../format';
 import { type } from '../../theme';
-import { useComponentColors } from '../../context/ThemeContext';
+import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { CATEGORIES, type CategoryId } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
 
@@ -53,8 +53,8 @@ export function SpendingChartsCard({
   report,
 }: SpendingChartsCardProps) {
   const colors = useComponentColors();
-  const styles = makeStyles(colors);
-  const SEGMENT_PALETTE = [colors.primary, colors.blue, colors.amber, '#F472B6', '#10B981', '#A78BFA', colors.muted];
+  const styles = useThemedStyles(makeStyles);
+  const SEGMENT_PALETTE = [colors.primary, colors.blue, colors.amber, colors.accentPink, colors.emerald, colors.accentPurple, colors.muted];
   const maxBar = Math.max(1, ...report.bars.map((b) => b.total_expense));
 
   return (

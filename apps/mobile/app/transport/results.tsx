@@ -7,7 +7,7 @@ import { useLedger } from '../../src/context/LedgerContext';
 import { useTransport } from '../../src/context/TransportContext';
 import { formatVnd } from '../../src/format';
 import { radius, shadows, spacing, typography } from '../../src/theme';
-import { useComponentColors } from '../../src/context/ThemeContext';
+import { type ComponentColors, useThemedStyles } from '../../src/context/ThemeContext';
 import {
   buildTransportExpenseDraft,
   launchRideHailOption,
@@ -34,8 +34,7 @@ function legModeLabel(mode: TransitLeg['mode']): string {
 }
 
 export default function TransportResultsScreen() {
-  const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { recommendation } = useTransport();
   const { updatePendingAiDraft } = useLedger();
@@ -292,7 +291,7 @@ export default function TransportResultsScreen() {
   );
 }
 
-const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background },
   topBar: {
     flexDirection: 'row',

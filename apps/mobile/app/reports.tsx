@@ -11,11 +11,10 @@ import { useLedger } from '../src/context/LedgerContext';
 import { buildLocalSpendingReport } from '../src/reports/spendingReport';
 import { todayInVietnam } from '../src/savings/goal';
 import { type } from '../src/theme';
-import { useComponentColors } from '../src/context/ThemeContext';
+import { type ComponentColors, useThemedStyles } from '../src/context/ThemeContext';
 
 export default function ReportsScreen() {
-  const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const auth = useOptionalAuth();
   const { transactions } = useLedger();
@@ -102,7 +101,7 @@ export default function ReportsScreen() {
   );
 }
 
-const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background },
   topBar: {
     flexDirection: 'row',

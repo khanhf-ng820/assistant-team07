@@ -18,7 +18,7 @@ import { AiConfirmationModal } from '../../src/components/ai-confirmation/AiConf
 import { useLedger } from '../../src/context/LedgerContext';
 import { formatVnd } from '../../src/format';
 import { radius, spacing, typography } from '../../src/theme';
-import { useComponentColors, useThemeMode } from '../../src/context/ThemeContext';
+import { useComponentColors, useThemeMode, useThemedStyles } from '../../src/context/ThemeContext';
 import { fromReceiptOcrDraft, type AiExpenseDraft } from '../../src/types/aiDraft';
 import { CATEGORIES, formatVietnameseDate } from '../../src/types/transaction';
 
@@ -43,8 +43,7 @@ function DraftResult({
   documentType: ReceiptOcrDraft['document_type'];
   draft: AiExpenseDraft;
 }) {
-  const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const documentLabels = { receipt: 'Hóa đơn', bank_transfer: 'Chuyển khoản' };
   const date = formatVietnameseDate(draft.date);
   const fields = [
@@ -76,8 +75,8 @@ function DraftResult({
 export default function ReceiptCaptureScreen() {
   const colors = useComponentColors();
   const { palette } = useThemeMode();
-  const styles = makeStyles(colors);
-  const scannerBackground = palette.isDark ? '#121A29' : palette.background;
+  const styles = useThemedStyles(makeStyles);
+  const scannerBackground = palette.scannerBackground;
   const router = useRouter();
   const { apiClient } = useAuth();
   const { openManualEntry } = useLedger();
@@ -316,7 +315,7 @@ export default function ReceiptCaptureScreen() {
                     if (!showCamera) { void openCamera(); return; }
                     selectPhoto(async () => (await camera.current?.takePictureAsync({ quality: 0.85 }))?.uri ?? null);
                   }} style={styles.shutterAction}>
-                    <View style={styles.shutterOuter}><View style={styles.shutterInner}>{!showCamera ? <AppIcon name="camera" color="#182331" size={24} /> : null}</View></View>
+                    <View style={styles.shutterOuter}><View style={styles.shutterInner}>{!showCamera ? <AppIcon name="camera" color={palette.scannerShutterIcon} size={24} /> : null}</View></View>
                     <Text style={styles.actionLabel}>{showCamera ? 'Chụp ảnh' : 'Mở camera'}</Text>
                   </PressableScale>
                   <View style={styles.galleryAction} />
@@ -350,7 +349,7 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
   scanHintText: { flex: 1, gap: 2 },
   hintTitle: { ...typography.bodyBold, color: colors.text, fontSize: 13 },
   viewfinder: {
-    height: 310, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: '#1D2938',
+    height: 310, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: colors.scannerViewfinder,
     alignItems: 'center', justifyContent: 'center',
   },
   image: { width: '100%', height: '100%' },
@@ -361,8 +360,8 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
   galleryAction: { width: 78, alignItems: 'center', gap: 8, minHeight: 48 },
   galleryIcon: { width: 48, height: 48, borderRadius: 12, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
   shutterAction: { alignItems: 'center', gap: 8, minWidth: 76 },
-  shutterOuter: { width: 66, height: 66, borderRadius: 33, borderWidth: 2, borderColor: '#FFFFFF', padding: 4, alignItems: 'center', justifyContent: 'center' },
-  shutterInner: { width: '100%', height: '100%', borderRadius: 30, backgroundColor: '#F5F8FA', alignItems: 'center', justifyContent: 'center' },
+  shutterOuter: { width: 66, height: 66, borderRadius: 33, borderWidth: 2, borderColor: colors.scannerShutterBorder, padding: 4, alignItems: 'center', justifyContent: 'center' },
+  shutterInner: { width: '100%', height: '100%', borderRadius: 30, backgroundColor: colors.scannerShutterFill, alignItems: 'center', justifyContent: 'center' },
   actionLabel: { ...typography.captionBold, color: colors.text, textAlign: 'center' },
   message: { ...typography.body, color: colors.text, backgroundColor: colors.surface, padding: spacing.md },
   result: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.lg, gap: spacing.md },

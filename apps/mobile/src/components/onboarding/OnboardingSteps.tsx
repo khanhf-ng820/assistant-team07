@@ -10,7 +10,7 @@ import {
 } from '../../onboarding/financialOnboarding';
 import { formatVnd } from '../../savings/goal';
 import { radius, spacing, typography } from '../../theme';
-import { useComponentColors } from '../../context/ThemeContext';
+import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { formatVietnameseDate } from '../../types/transaction';
 import { Button } from '../Button';
 import { Card } from '../Card';
@@ -27,7 +27,7 @@ export function AllowanceStep({
   errorMessage,
 }: AllowanceStepProps) {
   const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   return (
     <Card testID="onboarding-step-allowance" variant="elevated" padding="xl" style={styles.card}>
       <Text accessibilityRole="header" style={styles.stepTitle}>
@@ -109,7 +109,7 @@ export function CommitmentsStep({
   onRemoveCommitment,
 }: CommitmentsStepProps) {
   const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const totalCommitmentsVnd = commitments.reduce((sum, item) => sum + item.amountVnd, 0);
   const exceedsAllowance = totalCommitmentsVnd > allowanceVnd;
 
@@ -284,7 +284,7 @@ export function GoalSetupStep({
   onOpenDeadlinePicker,
 }: GoalSetupStepProps) {
   const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   return (
     <Card testID="onboarding-step-goal" variant="elevated" padding="xl" style={styles.card}>
       <View style={styles.goalHeaderRow}>

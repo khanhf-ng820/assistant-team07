@@ -62,7 +62,7 @@ it('starts on Stats and switches among the three Figma navigation tabs', async (
   expect(screen.getByTestId('home-ai-hub-section')).toBeVisible();
   await fireEvent.press(screen.getByRole('tab', { name: 'Tiết kiệm' }));
   expect(screen.getByRole('tab', { name: 'Tiết kiệm' })).toBeSelected();
-  expect(screen.getByRole('header', { name: 'Heo tiết kiệm' })).toBeVisible();
+  expect(screen.getByRole('header', { name: 'Tiết kiệm cùng heo đất' })).toBeVisible();
 });
 
 it.each(['Thống kê', 'Menu', 'Tiết kiệm'])('opens and closes the same 3-option chooser from %s without changing tabs', async (tab) => {

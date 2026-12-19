@@ -10,7 +10,7 @@ import {
 import { todayInVietnam } from '../../savings/goal';
 import { radius, spacing, typography, type ThemePalette } from '../../theme';
 import { CATEGORIES, formatVND } from '../../types/transaction';
-import { AppIcon, type AppIconName } from '../AppIcon';
+import { AppIcon, CATEGORY_ICONS, type AppIconName } from '../AppIcon';
 import { PressableScale } from '../PressableScale';
 
 export interface HomeAiHubSectionProps {
@@ -130,7 +130,7 @@ export function HomeAiHubSection({
   return (
     <View testID="home-ai-hub-section" style={styles.container}>
       <LinearGradient
-        colors={palette.isDark ? ['#215841', '#172B23', palette.background] : ['#D4F4E6', palette.background, palette.background]}
+        colors={palette.heroGradient}
         locations={[0, 0.52, 1]}
         style={styles.heroGradient}
       />
@@ -283,9 +283,9 @@ export function HomeAiHubSection({
             {recentTransactions.map((tx) => {
               const cat = CATEGORIES[tx.categoryId] ?? CATEGORIES.other;
               const isIncome = tx.kind === 'income';
-              const icon: AppIconName = tx.categoryId === 'food' ? 'coffee'
-                : tx.categoryId === 'transport' ? 'bike'
-                : isIncome ? 'wallet' : 'receipt';
+              const icon: AppIconName = isIncome
+                ? 'wallet'
+                : (CATEGORY_ICONS[tx.categoryId] ?? 'receipt');
               return (
                 <View key={tx.id} testID={`hub-recent-tx-${tx.id}`} style={styles.txRow}>
                   <View style={styles.txIconBox}>
@@ -316,21 +316,21 @@ function makeStyles(palette: ThemePalette) {
     askAiBar: {
       flex: 1, minHeight: 48, minWidth: 48, flexDirection: 'row', alignItems: 'center', gap: 8,
       paddingHorizontal: 16, borderRadius: radius.full,
-      backgroundColor: palette.isDark ? 'rgba(255,255,255,0.07)' : palette.surface,
-      borderWidth: 1, borderColor: palette.isDark ? '#467660' : palette.border,
+      backgroundColor: palette.heroSearchBg,
+      borderWidth: 1, borderColor: palette.heroSearchBorder,
     },
     askAiPlaceholder: { ...typography.caption, color: palette.muted, flex: 1 },
     headerButton: {
       width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
-      backgroundColor: palette.isDark ? 'rgba(24,36,31,0.75)' : palette.surface,
-      borderWidth: 1, borderColor: palette.isDark ? '#375D4C' : palette.border,
+      backgroundColor: palette.heroButtonBg,
+      borderWidth: 1, borderColor: palette.heroButtonBorder,
     },
     actionsRow: { flexDirection: 'row', gap: 8, marginTop: 4, marginBottom: 16 },
     actionTile: { flex: 1, minWidth: 48, minHeight: 82, alignItems: 'center', gap: 7 },
     actionIconBox: {
       width: 52, height: 52, borderRadius: 15, borderWidth: 1,
-      borderColor: palette.isDark ? '#396C58' : palette.primaryLight,
-      backgroundColor: palette.isDark ? 'rgba(53,210,163,0.1)' : palette.primaryTint,
+      borderColor: palette.heroActionBorder,
+      backgroundColor: palette.heroActionBg,
       alignItems: 'center', justifyContent: 'center',
     },
     actionLabel: { ...typography.caption, color: palette.text, textAlign: 'center', fontSize: 11, lineHeight: 14 },

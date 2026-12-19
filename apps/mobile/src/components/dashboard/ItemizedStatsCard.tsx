@@ -9,7 +9,7 @@ import { isOfflineFallbackError } from '../../api/errors';
 import { useAuth } from '../../auth/AuthContext';
 import { todayInVietnam } from '../../savings/goal';
 import { radius, spacing, type } from '../../theme';
-import { useComponentColors } from '../../context/ThemeContext';
+import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { formatVND } from '../../types/transaction';
 
 type ItemizedPeriod = Extract<ReportPeriod, 'week' | 'month'>;
@@ -25,7 +25,7 @@ interface ItemizedStatsCardProps {
 
 export function ItemizedStatsCard({ refreshTrigger = 0 }: ItemizedStatsCardProps) {
   const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const { apiClient, isApiConfigured, status } = useAuth();
   const isApiSessionReady =
     isApiConfigured && (status === 'authenticated' || status === 'local_dev');

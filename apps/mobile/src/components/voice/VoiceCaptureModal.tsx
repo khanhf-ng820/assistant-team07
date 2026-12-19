@@ -30,7 +30,7 @@ import {
 import type { RequestOptions } from '../../runtime/carentaRuntime';
 import { todayInVietnam } from '../../savings/goal';
 import { radius, shadows, spacing, typography } from '../../theme';
-import { useComponentColors } from '../../context/ThemeContext';
+import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { CATEGORIES, todayIsoDate, type CategoryId } from '../../types/transaction';
 import {
   clampRecordingDurationMs,
@@ -274,7 +274,7 @@ function VoiceCaptureModalBody({
   onOpenManualEntry,
 }: VoiceCaptureModalBodyProps) {
   const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const auth = useOptionalAuth();
   const ledger = useOptionalLedger();
   const voiceContext = useOptionalVoiceCapture();

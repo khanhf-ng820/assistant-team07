@@ -1,14 +1,17 @@
 import React from 'react';
 import { Text, StyleSheet, View } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { AppIcon, CATEGORY_ICONS } from '../src/components/AppIcon';
 import { Button } from '../src/components/Button';
 import { Card } from '../src/components/Card';
 import { CaptureChooser } from '../src/components/CaptureChooser';
 import { Header } from '../src/components/Header';
+import { PiggyIllustration, PiggyMascot } from '../src/components/PiggyIllustration';
 import { PressableScale } from '../src/components/PressableScale';
 import { Toast } from '../src/components/Toast';
 import { selectCaptureChooserOption } from './helpers/captureChooser';
 import { colors, radius, shadows, spacing, theme, typography } from '../src/theme';
+import { CATEGORIES, type CategoryId } from '../src/types/transaction';
 
 describe('Theme and Figma Design Tokens', () => {
   it('defines all required Figma color tokens', () => {
@@ -417,5 +420,38 @@ describe('PressableScale Component', () => {
       (entry) => entry.scale !== undefined
     );
     expect(readAnimNumber(scaleEntry?.scale)).toBe(1);
+  });
+});
+
+describe('AppIcon & PiggyIllustration Components', () => {
+  it('maps every transaction category in CATEGORY_ICONS and renders AppIcon with default and zero boundary size', async () => {
+    const categoryIds = Object.keys(CATEGORIES) as CategoryId[];
+    expect(Object.keys(CATEGORY_ICONS).sort()).toEqual([...categoryIds].sort());
+
+    await render(
+      <View>
+        {categoryIds.map((id) => (
+          <AppIcon key={id} name={CATEGORY_ICONS[id]} color={colors.primary} />
+        ))}
+        <AppIcon name="spark" color={colors.text} size={0} />
+      </View>
+    );
+  });
+
+  it('renders PiggyIllustration and PiggyMascot with default and custom dimensions hidden from accessibility', async () => {
+    const { toJSON } = await render(
+      <View>
+        <PiggyIllustration />
+        <PiggyIllustration width={160} height={110} />
+        <PiggyMascot />
+        <PiggyMascot size={56} />
+      </View>
+    );
+    const tree = JSON.stringify(toJSON());
+    expect(tree).toContain('"width":118');
+    expect(tree).toContain('"width":160');
+    expect(tree).toContain('"width":42');
+    expect(tree).toContain('"width":56');
+    expect(tree).toContain('"accessibilityElementsHidden":true');
   });
 });

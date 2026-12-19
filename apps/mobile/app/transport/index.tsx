@@ -17,7 +17,7 @@ import { useAuth } from '../../src/auth/AuthContext';
 import { useTransport } from '../../src/context/TransportContext';
 import type { SavedPlaceInput } from '../../src/transport/localStorage';
 import { radius, shadows, spacing, typography } from '../../src/theme';
-import { useComponentColors } from '../../src/context/ThemeContext';
+import { useComponentColors, useThemedStyles } from '../../src/context/ThemeContext';
 import {
   TRANSPORT_PRESETS,
   type TransportPreset,
@@ -62,7 +62,7 @@ function PlaceInputSection({
   showGpsButton = false,
 }: PlaceInputSectionProps) {
   const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const { apiClient } = useAuth();
   const { fetchCurrentGpsOrigin } = useTransport();
   const [gpsNotice, setGpsNotice] = useState<string | null>(null);
@@ -314,7 +314,7 @@ function PlaceInputSection({
 
 export default function TransportInputScreen() {
   const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const {
     requestRecommendation,

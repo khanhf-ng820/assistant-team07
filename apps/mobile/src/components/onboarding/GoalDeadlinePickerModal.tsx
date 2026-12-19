@@ -3,7 +3,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { parseLocalDate } from '../../savings/goal';
 import { radius, shadows, spacing, typography } from '../../theme';
-import { useComponentColors } from '../../context/ThemeContext';
+import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { formatIsoDate, formatVietnameseDate } from '../../types/transaction';
 import { Button } from '../Button';
 
@@ -36,8 +36,7 @@ export function GoalDeadlinePickerModal({
   onConfirm,
   onCancel,
 }: GoalDeadlinePickerModalProps) {
-  const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const initialYm = extractYearMonth(selectedDate);
   const [draftDate, setDraftDate] = useState<string>(selectedDate);
   const [viewYear, setViewYear] = useState<number>(initialYm.year);
@@ -207,7 +206,7 @@ export function GoalDeadlinePickerModal({
   );
 }
 
-const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   overlay: {
     flex: 1,
     justifyContent: 'flex-end',

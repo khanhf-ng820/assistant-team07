@@ -2,7 +2,7 @@ import React from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import type { CoachingNudgeItem } from '../../api/contracts';
 import { type } from '../../theme';
-import { useComponentColors } from '../../context/ThemeContext';
+import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 
 interface AiCoachingCardProps {
   nudges: CoachingNudgeItem[];
@@ -25,7 +25,7 @@ export function AiCoachingCard({
   loading = false,
 }: AiCoachingCardProps) {
   const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const isGemini = engine === 'gemini_report_coach';
 
   return (

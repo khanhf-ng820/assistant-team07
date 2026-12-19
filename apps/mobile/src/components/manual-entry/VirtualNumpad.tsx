@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { type } from '../../theme';
-import { useComponentColors } from '../../context/ThemeContext';
+import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { PressableScale } from '../PressableScale';
 
 interface VirtualNumpadProps {
@@ -15,8 +15,7 @@ export function VirtualNumpad({
   onTripleZeroPress,
   onDeletePress,
 }: VirtualNumpadProps) {
-  const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const numpadRows = [
     ['1', '2', '3'],
     ['4', '5', '6'],
@@ -81,7 +80,7 @@ export function VirtualNumpad({
   );
 }
 
-const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   container: {
     gap: 6,
     paddingVertical: 8,

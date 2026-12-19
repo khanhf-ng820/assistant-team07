@@ -2,12 +2,11 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useLedger } from '../../context/LedgerContext';
 import { type } from '../../theme';
-import { useComponentColors } from '../../context/ThemeContext';
+import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { formatVND } from '../../types/transaction';
 
 export function MonthlyBudgetSummaryCard() {
-  const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const { monthlySummary } = useLedger();
 
   return (
@@ -51,7 +50,7 @@ export function MonthlyBudgetSummaryCard() {
   );
 }
 
-const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
     borderRadius: 16,

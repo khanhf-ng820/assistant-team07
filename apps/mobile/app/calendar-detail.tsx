@@ -4,11 +4,10 @@ import { ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MonthCalendar } from '../src/components/calendar/MonthCalendar';
 import { MonthlyBudgetSummaryCard } from '../src/components/dashboard/MonthlyBudgetSummaryCard';
-import { useComponentColors } from '../src/context/ThemeContext';
+import { type ComponentColors, useThemedStyles } from '../src/context/ThemeContext';
 
 export default function CalendarDetailScreen() {
-  const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
 
   return (
@@ -30,7 +29,7 @@ export default function CalendarDetailScreen() {
   );
 }
 
-const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.background,

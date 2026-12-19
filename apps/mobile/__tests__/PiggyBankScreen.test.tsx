@@ -10,7 +10,7 @@ async function renderScreen() {
 
 it('shows the piggy bank progress, three metric cards and the deposit history', async () => {
   await renderScreen();
-  expect(screen.getByRole('header', { name: 'Heo tiết kiệm' })).toBeVisible();
+  expect(screen.getByRole('header', { name: 'Tiết kiệm cùng heo đất' })).toBeVisible();
   expect(screen.getByText('Dữ liệu mẫu — chưa kết nối máy chủ')).toBeVisible();
   expect(screen.getByRole('progressbar')).toHaveAccessibilityValue({ min: 0, max: 100, now: 62 });
   expect(screen.getByText('62%')).toBeVisible();
@@ -86,5 +86,32 @@ it('asks for the full remaining amount when the goal is due today', async () => 
   await render(<PiggyBankScreen initialSnapshot={snapshot} today={today} />);
   await fireEvent.press(screen.getByRole('button', { name: 'Đặt/Thay đổi mục tiêu' }));
   expect(screen.getByText('Cần 750.000 ₫ trong hôm nay')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Lưu mục tiêu' })).toBeEnabled();
+});
+
+it('formats initial goal target with dot separators, enforces MAX_VND bounds, and updates deadline via picker', async () => {
+  await renderScreen();
+  await fireEvent.press(screen.getByRole('button', { name: 'Đặt/Thay đổi mục tiêu' }));
+
+  const targetInput = screen.getByLabelText('Số tiền mục tiêu');
+  expect(targetInput.props.value).toBe('2.000.000');
+
+  await fireEvent.changeText(targetInput, '1.000.000.000.000');
+  expect(screen.getByRole('button', { name: 'Lưu mục tiêu' })).toBeEnabled();
+
+  await fireEvent.changeText(targetInput, '1.000.000.000.001');
+  expect(screen.getByText('Nhập số tiền mục tiêu hợp lệ (VND).')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Lưu mục tiêu' })).toBeDisabled();
+
+  await fireEvent.changeText(targetInput, '2 500 000');
+  await fireEvent.changeText(screen.getByLabelText('Hạn mục tiêu'), '2026-02-30');
+  expect(screen.getByText('Nhập ngày theo dạng YYYY-MM-DD.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Lưu mục tiêu' })).toBeDisabled();
+
+  await fireEvent.changeText(screen.getByLabelText('Hạn mục tiêu'), '2026-08-11');
+  await fireEvent.press(screen.getByRole('button', { name: 'Chọn ngày hoàn thành' }));
+  await fireEvent.press(screen.getByTestId('deadline-day-2026-08-20'));
+  await fireEvent.press(screen.getByTestId('deadline-picker-confirm'));
+  expect(screen.getByLabelText('Hạn mục tiêu').props.value).toBe('2026-08-20');
   expect(screen.getByRole('button', { name: 'Lưu mục tiêu' })).toBeEnabled();
 });

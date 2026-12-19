@@ -59,6 +59,14 @@ export const colors = {
   keypadBg: '#FFFFFF',
   keypadBorder: '#E2E8F0',
 
+  // Chart & Scanner Surface Tokens
+  accentPink: '#DB2777',
+  accentPurple: '#7C3AED',
+  scannerViewfinder: '#1D2938',
+  scannerShutterBorder: '#FFFFFF',
+  scannerShutterFill: '#F5F8FA',
+  scannerShutterIcon: '#182331',
+
   // Overlays & Shadows
   overlay: 'rgba(15, 23, 42, 0.65)',
   overlayBackdrop: 'rgba(15, 23, 42, 0.45)',
@@ -129,6 +137,20 @@ export interface ThemePalette {
   warningSoft: string;
   info: string;
   infoSoft: string;
+  accentPink: string;
+  accentPurple: string;
+  heroGradient: readonly [string, string, string];
+  heroSearchBg: string;
+  heroSearchBorder: string;
+  heroButtonBg: string;
+  heroButtonBorder: string;
+  heroActionBg: string;
+  heroActionBorder: string;
+  scannerBackground: string;
+  scannerViewfinder: string;
+  scannerShutterBorder: string;
+  scannerShutterFill: string;
+  scannerShutterIcon: string;
   shadow: string;
   overlay: string;
   overlayBackdrop: string;
@@ -168,6 +190,20 @@ export const lightPalette: ThemePalette = {
   warningSoft: colors.warningSoft,
   info: colors.blue,
   infoSoft: colors.infoSoft,
+  accentPink: colors.accentPink,
+  accentPurple: colors.accentPurple,
+  heroGradient: ['#D4F4E6', colors.background, colors.background],
+  heroSearchBg: colors.surface,
+  heroSearchBorder: colors.border,
+  heroButtonBg: colors.surface,
+  heroButtonBorder: colors.border,
+  heroActionBg: colors.primaryTint,
+  heroActionBorder: colors.primaryLight,
+  scannerBackground: colors.background,
+  scannerViewfinder: colors.scannerViewfinder,
+  scannerShutterBorder: colors.scannerShutterBorder,
+  scannerShutterFill: colors.scannerShutterFill,
+  scannerShutterIcon: colors.scannerShutterIcon,
   shadow: '#0F172A',
   overlay: colors.overlay,
   overlayBackdrop: colors.overlayBackdrop,
@@ -207,6 +243,20 @@ export const darkPalette: ThemePalette = {
   warningSoft: darkColors.amberSoft,
   info: darkColors.info,
   infoSoft: darkColors.infoSoft,
+  accentPink: '#F472B6',
+  accentPurple: '#A78BFA',
+  heroGradient: ['#215841', '#172B23', darkColors.background],
+  heroSearchBg: 'rgba(255,255,255,0.07)',
+  heroSearchBorder: '#467660',
+  heroButtonBg: 'rgba(24,36,31,0.75)',
+  heroButtonBorder: '#375D4C',
+  heroActionBg: 'rgba(53,210,163,0.1)',
+  heroActionBorder: '#396C58',
+  scannerBackground: '#121A29',
+  scannerViewfinder: colors.scannerViewfinder,
+  scannerShutterBorder: colors.scannerShutterBorder,
+  scannerShutterFill: colors.scannerShutterFill,
+  scannerShutterIcon: colors.scannerShutterIcon,
   shadow: '#000000',
   overlay: 'rgba(0, 0, 0, 0.72)',
   overlayBackdrop: 'rgba(0, 0, 0, 0.56)',
@@ -251,6 +301,12 @@ export function getComponentColors(palette: ThemePalette): typeof colors {
     dangerLight: palette.dangerSoft,
     dangerSoft: palette.dangerSoft,
     infoSoft: palette.infoSoft,
+    accentPink: palette.accentPink,
+    accentPurple: palette.accentPurple,
+    scannerViewfinder: palette.scannerViewfinder,
+    scannerShutterBorder: palette.scannerShutterBorder,
+    scannerShutterFill: palette.scannerShutterFill,
+    scannerShutterIcon: palette.scannerShutterIcon,
     background: palette.background,
     surface: palette.surface,
     surfaceCard: palette.surfaceCard,

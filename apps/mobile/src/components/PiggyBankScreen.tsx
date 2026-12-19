@@ -31,7 +31,7 @@ export function PiggyBankScreen({ initialSnapshot, today, isSampleData = false }
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.header}>
           <View style={styles.headerText}>
-            <Text accessibilityRole="header" accessibilityLabel="Heo tiết kiệm" style={styles.title}>Tiết kiệm cùng heo đất</Text>
+            <Text accessibilityRole="header" style={styles.title}>Tiết kiệm cùng heo đất</Text>
             <Text style={styles.caption}>Từng bước nhỏ, đến gần mục tiêu.</Text>
           </View>
           <PiggyMascot size={42} />
@@ -76,7 +76,7 @@ export function PiggyBankScreen({ initialSnapshot, today, isSampleData = false }
         <View style={styles.metrics}>
           <Metric label="Tiền còn lại (Safe-to-Spend)" shortLabel="Tiền còn lại" value={snapshot.safeToSpendVnd} icon="wallet" tone={palette.primary} />
           <Metric label="Tiền đã chi hôm nay" shortLabel="Đã chi" value={snapshot.spentTodayVnd} icon="receipt" tone={palette.warningText} />
-          <Metric label="Hạn mức trong ngày" shortLabel="Hạn mức" value={snapshot.dailyBudgetVnd} icon="target" tone="#A78BFA" />
+          <Metric label="Hạn mức trong ngày" shortLabel="Hạn mức" value={snapshot.dailyBudgetVnd} icon="target" tone={palette.accentPurple} />
         </View>
 
         <Text accessibilityRole="header" style={styles.heading}>Lịch sử đút heo</Text>
@@ -137,7 +137,7 @@ const makeStyles = (palette: ThemePalette) => StyleSheet.create({
   caption: { ...type.caption, fontSize: 11, lineHeight: 16, color: palette.muted },
   goalTitle: { ...type.bodyBold, color: palette.text },
   pigCard: { backgroundColor: palette.surface, borderRadius: 18, padding: 14, gap: 7, borderWidth: 1, borderColor: palette.borderStrong },
-  pig: { height: 92, borderRadius: 13, backgroundColor: '#E4F5F0', alignItems: 'center', justifyContent: 'center' },
+  pig: { height: 92, borderRadius: 13, backgroundColor: palette.primarySoft, alignItems: 'center', justifyContent: 'center' },
   savedRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 },
   savedColumn: { flex: 1, gap: 3 },
   percentColumn: { alignItems: 'flex-end', gap: 3 },

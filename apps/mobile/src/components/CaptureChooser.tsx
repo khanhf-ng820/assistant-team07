@@ -15,7 +15,7 @@ import { CaptureMethod, useOptionalCapture } from '../context/CaptureContext';
 import { useOptionalLedger } from '../context/LedgerContext';
 import { useOptionalVoiceCapture } from '../context/VoiceCaptureContext';
 import { radius, shadows, spacing, typography } from '../theme';
-import { useComponentColors } from '../context/ThemeContext';
+import { useComponentColors, useThemedStyles } from '../context/ThemeContext';
 import { AppIcon, type AppIconName } from './AppIcon';
 
 export type CaptureMethodId = CaptureMethod;
@@ -60,7 +60,7 @@ export function CaptureChooser({
   onSelectMethod,
 }: CaptureChooserProps) {
   const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const capture = useOptionalCapture();
   const ledger = useOptionalLedger();
   const voiceCapture = useOptionalVoiceCapture();

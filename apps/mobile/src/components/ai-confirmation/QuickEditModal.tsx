@@ -11,7 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { formatVndDigits } from '../../format';
 import { radius, shadows, spacing, typography } from '../../theme';
-import { useComponentColors } from '../../context/ThemeContext';
+import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import {
   AiExpenseDraft,
   isValidIsoDate,
@@ -49,7 +49,7 @@ export function QuickEditModal({
   onClose,
 }: QuickEditModalProps) {
   const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const safeInitialDate = isValidIsoDate(draft.date) ? draft.date : todayInVietnamIso();
   const [amountStr, setAmountStr] = useState<string>(
     draft.amount && draft.amount > 0 ? String(draft.amount) : '0'

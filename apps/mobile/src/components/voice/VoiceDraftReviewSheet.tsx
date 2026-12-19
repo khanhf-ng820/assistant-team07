@@ -5,7 +5,7 @@ import type { ManualEntryPrefill } from '../../context/LedgerContext';
 import { formatVnd } from '../../format';
 import { todayInVietnam } from '../../savings/goal';
 import { radius, spacing, typography } from '../../theme';
-import { useComponentColors } from '../../context/ThemeContext';
+import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import {
   CATEGORIES,
   type CategoryId,
@@ -137,7 +137,7 @@ export function VoiceDraftReviewSheet({
   onCancel,
 }: VoiceDraftReviewSheetProps) {
   const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   const isFrozenFallback = Boolean(frozenFallbackDate);
   const isLiveFallback =
     !isFrozenFallback && (fallbackDate === undefined || resolveFallbackDate !== undefined);

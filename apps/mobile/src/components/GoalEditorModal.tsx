@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { formatVndDigits } from '../format';
 import { formatVnd, parseLocalDate, parseVnd, progressPercent, recommendSavings, type SavingsRecommendation } from '../savings/goal';
 import { type } from '../theme';
-import { useComponentColors, useThemeMode } from '../context/ThemeContext';
+import { useComponentColors, useThemeMode, useThemedStyles } from '../context/ThemeContext';
 import { AppIcon } from './AppIcon';
 import { GoalDeadlinePickerModal } from './onboarding/GoalDeadlinePickerModal';
 
@@ -23,8 +24,8 @@ type Props = {
 export function GoalEditorModal({ goal, savedVnd, cashVnd, today, onCancel, onSave }: Props) {
   const colors = useComponentColors();
   const { palette } = useThemeMode();
-  const styles = makeStyles(colors);
-  const [targetText, setTargetText] = useState(goal.targetVnd.toLocaleString('vi-VN'));
+  const styles = useThemedStyles(makeStyles);
+  const [targetText, setTargetText] = useState(formatVndDigits(goal.targetVnd));
   const [deadline, setDeadline] = useState(goal.deadline);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
 
@@ -121,8 +122,7 @@ export function GoalEditorModal({ goal, savedVnd, cashVnd, today, onCancel, onSa
 }
 
 function Recommendation({ plan }: { plan: SavingsRecommendation }) {
-  const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.recommendation}>
       <Text style={styles.label}>Mức tiết kiệm đề xuất</Text>
@@ -133,8 +133,7 @@ function Recommendation({ plan }: { plan: SavingsRecommendation }) {
 }
 
 function RecommendationBody({ plan }: { plan: SavingsRecommendation }) {
-  const colors = useComponentColors();
-  const styles = makeStyles(colors);
+  const styles = useThemedStyles(makeStyles);
   switch (plan.status) {
     case 'completed':
       return <Text style={styles.value}>Đã đạt mục tiêu</Text>;

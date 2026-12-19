@@ -130,7 +130,15 @@ export function useThemeMode(): ThemeContextValue {
   return useContext(ThemeContext) ?? FALLBACK_THEME_VALUE;
 }
 
+export type ComponentColors = ReturnType<typeof getComponentColors>;
+
 export function useComponentColors() {
   const { palette } = useThemeMode();
   return useMemo(() => getComponentColors(palette), [palette]);
+}
+
+/** Memoizes a component StyleSheet factory against the active component colors. */
+export function useThemedStyles<T>(makeStyles: (colors: ComponentColors) => T): T {
+  const colors = useComponentColors();
+  return useMemo(() => makeStyles(colors), [makeStyles, colors]);
 }
