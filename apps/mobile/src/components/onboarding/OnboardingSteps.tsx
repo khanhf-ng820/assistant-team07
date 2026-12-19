@@ -9,7 +9,8 @@ import {
   addMonthsClamped,
 } from '../../onboarding/financialOnboarding';
 import { formatVnd } from '../../savings/goal';
-import { colors, radius, spacing, typography } from '../../theme';
+import { radius, spacing, typography } from '../../theme';
+import { useComponentColors } from '../../context/ThemeContext';
 import { formatVietnameseDate } from '../../types/transaction';
 import { Button } from '../Button';
 import { Card } from '../Card';
@@ -25,6 +26,8 @@ export function AllowanceStep({
   onChangeAllowance,
   errorMessage,
 }: AllowanceStepProps) {
+  const colors = useComponentColors();
+  const styles = makeStyles(colors);
   return (
     <Card testID="onboarding-step-allowance" variant="elevated" padding="xl" style={styles.card}>
       <Text accessibilityRole="header" style={styles.stepTitle}>
@@ -105,6 +108,8 @@ export function CommitmentsStep({
   onAddCommitment,
   onRemoveCommitment,
 }: CommitmentsStepProps) {
+  const colors = useComponentColors();
+  const styles = makeStyles(colors);
   const totalCommitmentsVnd = commitments.reduce((sum, item) => sum + item.amountVnd, 0);
   const exceedsAllowance = totalCommitmentsVnd > allowanceVnd;
 
@@ -278,6 +283,8 @@ export function GoalSetupStep({
   onChangeDeadline,
   onOpenDeadlinePicker,
 }: GoalSetupStepProps) {
+  const colors = useComponentColors();
+  const styles = makeStyles(colors);
   return (
     <Card testID="onboarding-step-goal" variant="elevated" padding="xl" style={styles.card}>
       <View style={styles.goalHeaderRow}>
@@ -434,7 +441,7 @@ export function GoalSetupStep({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   card: {
     gap: spacing.md,
   },

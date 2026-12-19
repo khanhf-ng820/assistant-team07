@@ -7,7 +7,8 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
-import { colors, radius, spacing, typography } from '../theme';
+import { radius, spacing, typography } from '../theme';
+import { useComponentColors } from '../context/ThemeContext';
 
 export interface HeaderProps {
   title: string;
@@ -28,6 +29,8 @@ export function Header({
   style,
   testID,
 }: HeaderProps) {
+  const colors = useComponentColors();
+  const styles = makeStyles(colors);
   return (
     <View testID={testID} style={[styles.container, style]}>
       <View style={styles.left}>
@@ -57,7 +60,7 @@ export function Header({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   container: {
     minHeight: 56,
     flexDirection: 'row',

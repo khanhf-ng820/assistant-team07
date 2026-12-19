@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { colors, radius, shadows, spacing, typography } from '../../theme';
+import { radius, shadows, spacing, typography } from '../../theme';
+import { useComponentColors } from '../../context/ThemeContext';
 import {
   formatRecordingTimer,
   MAX_RECORDING_DURATION_MS,
@@ -46,6 +47,8 @@ function VoiceRecordingBarContent({
   maxDurationMs,
   autoStart,
 }: VoiceRecordingBarContentProps) {
+  const colors = useComponentColors();
+  const styles = makeStyles(colors);
   const [bars, setBars] = useState<number[]>(createInitialBars);
   const [elapsedMs, setElapsedMs] = useState<number>(0);
 
@@ -294,11 +297,11 @@ export function VoiceRecordingBar({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surfaceCard,
+    backgroundColor: colors.primary,
     borderRadius: radius.xl,
     borderWidth: 1,
     borderColor: colors.border,
@@ -323,7 +326,7 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.primaryTint,
+    backgroundColor: colors.primaryButton,
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
     minHeight: 48,
@@ -339,11 +342,11 @@ const styles = StyleSheet.create({
   waveformBar: {
     width: 3,
     borderRadius: radius.xs,
-    backgroundColor: colors.primary,
+    backgroundColor: colors.surface,
   },
   timerText: {
     ...typography.captionBold,
-    color: colors.primaryDark,
+    color: colors.surface,
     fontVariant: ['tabular-nums'],
   },
   stopButton: {

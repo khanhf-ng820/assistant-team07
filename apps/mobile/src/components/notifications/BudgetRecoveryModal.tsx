@@ -4,10 +4,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLedger } from '../../context/LedgerContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { formatVnd } from '../../format';
-import { colors, radius, spacing, typography } from '../../theme';
+import { radius, spacing, typography } from '../../theme';
+import { useComponentColors } from '../../context/ThemeContext';
 import { formatVietnameseDate } from '../../types/transaction';
 
 export function BudgetRecoveryModal() {
+  const colors = useComponentColors();
+  const styles = makeStyles(colors);
   const { isRecoveryModalOpen, recoveryPlan, closeRecoveryPreview } = useNotifications();
   const { openDaySheet } = useLedger();
 
@@ -155,7 +158,7 @@ export function BudgetRecoveryModal() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   overlay: {
     flex: 1,
     justifyContent: 'flex-end',

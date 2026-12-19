@@ -14,8 +14,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CaptureMethod, useOptionalCapture } from '../context/CaptureContext';
 import { useOptionalLedger } from '../context/LedgerContext';
 import { useOptionalVoiceCapture } from '../context/VoiceCaptureContext';
-import { colors, radius, shadows, spacing, typography } from '../theme';
-import { Button } from './Button';
+import { radius, shadows, spacing, typography } from '../theme';
+import { useComponentColors } from '../context/ThemeContext';
+import { AppIcon, type AppIconName } from './AppIcon';
 
 export type CaptureMethodId = CaptureMethod;
 
@@ -38,14 +39,14 @@ export interface CaptureChooserProps {
 interface ActionOption {
   id: CaptureMethodId;
   method: string;
-  icon: string;
+  icon: AppIconName;
   description: string;
 }
 
 const ACTION_OPTIONS: ActionOption[] = [
-  { id: 'manual', method: 'Nhập thủ công', icon: '⌨️', description: 'Gõ số tiền và phân loại' },
-  { id: 'ocr', method: 'Quét hóa đơn', icon: '📷', description: 'Chụp hoặc tải ảnh hóa đơn' },
-  { id: 'voice', method: 'Ghi âm', icon: '🎙️', description: 'Nói khoản chi bằng giọng nói' },
+  { id: 'manual', method: 'Nhập thủ công', icon: 'edit', description: 'Gõ số tiền và phân loại' },
+  { id: 'ocr', method: 'Quét hóa đơn', icon: 'scan', description: 'Chụp hoặc tải ảnh hóa đơn' },
+  { id: 'voice', method: 'Ghi âm', icon: 'mic', description: 'Nói khoản chi bằng giọng nói' },
 ];
 
 export function CaptureChooser({
@@ -58,6 +59,8 @@ export function CaptureChooser({
   onSelectVoice,
   onSelectMethod,
 }: CaptureChooserProps) {
+  const colors = useComponentColors();
+  const styles = makeStyles(colors);
   const capture = useOptionalCapture();
   const ledger = useOptionalLedger();
   const voiceCapture = useOptionalVoiceCapture();
@@ -286,9 +289,7 @@ export function CaptureChooser({
                 <Text accessibilityRole="header" style={styles.heading}>
                   Chọn cách ghi giao dịch
                 </Text>
-                <Text style={styles.body}>
-                  Chọn phương thức để ghi nhận khoản chi tiêu mới.
-                </Text>
+                <Text style={styles.body}>Chọn phương thức để ghi nhận khoản chi tiêu mới.</Text>
               </View>
 
               <View style={styles.optionsList}>
@@ -307,27 +308,25 @@ export function CaptureChooser({
                     onPress={() => handleSelect(id)}
                   >
                     <View style={styles.iconCircle}>
-                      <Text style={styles.iconText}>{icon}</Text>
+                      <AppIcon name={icon} color={colors.primary} size={24} />
                     </View>
                     <View style={styles.optionContent}>
                       <Text style={styles.methodTitle}>{method}</Text>
                       <Text style={styles.optionDescription}>{description}</Text>
                     </View>
-                    <View style={[styles.badge, styles.badgeEnabled]}>
-                      <Text style={[styles.badgeText, styles.badgeTextEnabled]}>Sẵn sàng</Text>
-                    </View>
                   </Pressable>
                 ))}
               </View>
 
-              <Button
+              <Pressable
                 testID="capture-close-button"
-                title="Đóng"
-                variant="primary"
+                accessibilityRole="button"
                 accessibilityLabel="Đóng lựa chọn"
                 onPress={onClose}
                 style={styles.closeButton}
-              />
+              >
+                <AppIcon name="close" color={colors.background} size={24} />
+              </Pressable>
             </Animated.View>
           </ScrollView>
         </SafeAreaView>
@@ -336,7 +335,7 @@ export function CaptureChooser({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   backdropContainer: {
     flex: 1,
     backgroundColor: colors.overlay,
@@ -353,56 +352,56 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     flexGrow: 1,
-    justifyContent: 'center',
-    padding: spacing.xl,
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    padding: spacing.lg,
   },
   sheet: {
-    backgroundColor: colors.surfaceCard,
-    borderRadius: radius.xl,
-    padding: spacing.xl,
-    gap: spacing.lg,
+    width: '90%',
+    maxWidth: 340,
+    gap: spacing.md,
+    paddingBottom: spacing.lg,
   },
   header: {
-    gap: spacing.xs,
+    alignSelf: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: radius.full,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
   },
   heading: {
-    ...typography.heading,
+    ...typography.bodyBold,
     color: colors.text,
+    textAlign: 'center',
   },
-  body: {
-    ...typography.body,
-    color: colors.muted,
-  },
+  body: { ...typography.caption, color: colors.muted, textAlign: 'center', marginTop: 2 },
   optionsList: {
-    gap: spacing.md,
+    gap: spacing.sm,
   },
   option: {
     minHeight: 64,
     flexDirection: 'row',
     alignItems: 'center',
-    padding: spacing.md,
-    gap: spacing.md,
+    padding: spacing.sm,
+    gap: spacing.sm,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radius.lg,
+    borderRadius: radius.xl,
     backgroundColor: colors.background,
   },
   optionEnabled: {
-    borderColor: colors.primary,
+    borderColor: colors.borderStrong,
     backgroundColor: colors.surface,
   },
   iconCircle: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.primaryTint,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: colors.border,
-  },
-  iconText: {
-    fontSize: 20,
   },
   optionContent: {
     flex: 1,
@@ -416,27 +415,17 @@ const styles = StyleSheet.create({
     color: colors.muted,
     marginTop: 2,
   },
-  badge: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
-    borderRadius: radius.xs,
-    backgroundColor: colors.border,
-  },
-  badgeEnabled: {
-    backgroundColor: colors.primaryLight,
-  },
-  badgeText: {
-    ...typography.caption,
-    color: colors.muted,
-    fontWeight: '500',
-  },
-  badgeTextEnabled: {
-    color: colors.primaryDark,
-    fontWeight: '600',
-  },
   closeButton: {
-    marginTop: spacing.xs,
-    width: '100%',
+    marginTop: spacing.sm,
+    alignSelf: 'center',
+    height: 52,
+    width: 52,
+    minHeight: 48,
+    minWidth: 48,
+    borderRadius: radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primary,
   },
   pressed: {
     opacity: 0.85,

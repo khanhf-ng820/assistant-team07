@@ -3,7 +3,8 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { PendingCaptureListResponse } from '../../api/contracts';
 import { formatApiError } from '../../api/errors';
 import { useAuth } from '../../auth/AuthContext';
-import { colors, radius, spacing, type } from '../../theme';
+import { radius, spacing, type } from '../../theme';
+import { useComponentColors } from '../../context/ThemeContext';
 import { formatVND } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
 
@@ -16,6 +17,8 @@ export function PendingCaptureBanner({
   onPress,
   refreshTrigger = 0,
 }: PendingCaptureBannerProps) {
+  const colors = useComponentColors();
+  const styles = makeStyles(colors);
   const { apiClient, status, isApiConfigured } = useAuth();
   const isApiSessionReady =
     isApiConfigured && (status === 'authenticated' || status === 'local_dev');
@@ -122,7 +125,7 @@ export function PendingCaptureBanner({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   wrapper: {
     paddingHorizontal: 20,
   },

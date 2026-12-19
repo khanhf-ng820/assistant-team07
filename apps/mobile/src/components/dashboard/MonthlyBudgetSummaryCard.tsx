@@ -1,10 +1,13 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useLedger } from '../../context/LedgerContext';
-import { colors, type } from '../../theme';
+import { type } from '../../theme';
+import { useComponentColors } from '../../context/ThemeContext';
 import { formatVND } from '../../types/transaction';
 
 export function MonthlyBudgetSummaryCard() {
+  const colors = useComponentColors();
+  const styles = makeStyles(colors);
   const { monthlySummary } = useLedger();
 
   return (
@@ -48,15 +51,15 @@ export function MonthlyBudgetSummaryCard() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
-    borderRadius: 24,
-    padding: 20,
-    gap: 14,
-    marginHorizontal: 20,
+    borderRadius: 16,
+    padding: 12,
+    gap: 5,
+    marginHorizontal: 16,
     borderWidth: 1,
-    borderColor: colors.borderSubtle,
+    borderColor: colors.borderStrong,
     shadowColor: colors.shadow,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.04,
@@ -72,38 +75,38 @@ const styles = StyleSheet.create({
   title: {
     ...type.bodyBold,
     color: colors.text,
-    fontSize: 15,
+    fontSize: 12,
     fontWeight: '700',
-    flexShrink: 0,
+    flex: 1,
   },
   label: {
     ...type.body,
     color: colors.muted,
-    fontSize: 14,
+    fontSize: 12,
   },
   highlightTeal: {
     ...type.bodyBold,
     color: colors.primary,
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: '700',
     textAlign: 'right',
   },
   amountValue: {
     ...type.bodyBold,
     color: colors.text,
-    fontSize: 15,
+    fontSize: 13,
     fontWeight: '700',
   },
   highlightDanger: {
     ...type.bodyBold,
     color: colors.danger,
-    fontSize: 15,
+    fontSize: 13,
     fontWeight: '700',
   },
   mutedValue: {
     ...type.bodyBold,
     color: colors.muted,
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: '600',
   },
 });

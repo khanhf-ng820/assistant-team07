@@ -29,7 +29,8 @@ import {
 } from '../../context/VoiceCaptureContext';
 import type { RequestOptions } from '../../runtime/carentaRuntime';
 import { todayInVietnam } from '../../savings/goal';
-import { colors, radius, shadows, spacing, typography } from '../../theme';
+import { radius, shadows, spacing, typography } from '../../theme';
+import { useComponentColors } from '../../context/ThemeContext';
 import { CATEGORIES, todayIsoDate, type CategoryId } from '../../types/transaction';
 import {
   clampRecordingDurationMs,
@@ -272,6 +273,8 @@ function VoiceCaptureModalBody({
   onDraftReady,
   onOpenManualEntry,
 }: VoiceCaptureModalBodyProps) {
+  const colors = useComponentColors();
+  const styles = makeStyles(colors);
   const auth = useOptionalAuth();
   const ledger = useOptionalLedger();
   const voiceContext = useOptionalVoiceCapture();
@@ -1333,7 +1336,7 @@ export function VoiceCaptureModal({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   overlay: {
     flex: 1,
     backgroundColor: colors.overlay,

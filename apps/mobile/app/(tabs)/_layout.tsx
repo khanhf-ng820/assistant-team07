@@ -2,6 +2,7 @@ import { Tabs, type BottomTabBarProps } from 'expo-router/js-tabs';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { AppIcon, type AppIconName } from '../../src/components/AppIcon';
 import { CaptureChooser } from '../../src/components/CaptureChooser';
 import { PressableScale } from '../../src/components/PressableScale';
 import { useOptionalCapture } from '../../src/context/CaptureContext';
@@ -20,23 +21,12 @@ function TemplateTabBar({ state, descriptors, emitter, navigateToTab, insets }: 
     setCaptureOpen(true);
   };
 
-  // Identify routes dynamically
-  const statsIndex = state.routes.findIndex((r) => r.name === 'index');
-  const savingsIndex = state.routes.findIndex((r) => r.name === 'savings');
-  const resolvedStatsIndex = statsIndex >= 0 ? statsIndex : 0;
-  const resolvedSavingsIndex = savingsIndex >= 0 ? savingsIndex : 1;
-
-  const statsRoute = state.routes[resolvedStatsIndex];
-  const savingsRoute = state.routes[resolvedSavingsIndex];
-
-  const renderTab = (route: typeof statsRoute, index: number) => {
+  const renderTab = (name: string, icon: AppIconName) => {
+    const index = state.routes.findIndex((route) => route.name === name);
+    const route = state.routes[index];
     if (!route) return null;
     const isSelected = state.index === index;
-    const color = isSelected
-      ? route.name === 'savings'
-        ? palette.savings
-        : palette.primary
-      : palette.muted;
+    const color = isSelected ? palette.primary : palette.muted;
     const label = descriptors[route.key]?.options?.title ?? route.name;
 
     return (
@@ -58,9 +48,7 @@ function TemplateTabBar({ state, descriptors, emitter, navigateToTab, insets }: 
           }
         }}
       >
-        <Text style={[styles.tabIcon, { color }]}>
-          {route.name === 'savings' ? '🐷' : '📊'}
-        </Text>
+        <AppIcon name={icon} color={color} size={22} />
         <Text style={[styles.tabText, { color }]}>{label}</Text>
       </PressableScale>
     );
@@ -72,22 +60,15 @@ function TemplateTabBar({ state, descriptors, emitter, navigateToTab, insets }: 
         style={[
           styles.bar,
           {
-            backgroundColor: palette.surface,
-            borderTopColor: palette.border,
-            shadowColor: palette.shadow,
-            paddingBottom: Math.max(insets.bottom, 8),
+            backgroundColor: palette.background,
+            paddingBottom: Math.max(insets.bottom, 6),
           },
         ]}
         accessibilityElementsHidden={captureOpen}
         importantForAccessibility={captureOpen ? 'no-hide-descendants' : 'auto'}
       >
-        {/* Slot 1: Thống kê */}
-        <View style={styles.tabSlot}>
-          {renderTab(statsRoute, resolvedStatsIndex)}
-        </View>
-
-        {/* Slot 2: Floating 56x56 + Button raised 12px */}
-        <View style={styles.plusSlot}>
+        <View pointerEvents="none" style={[styles.barSurface, { backgroundColor: palette.surface, borderTopColor: palette.border }]} />
+        <View pointerEvents="box-none" style={styles.plusRow}>
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Thêm giao dịch"
@@ -106,10 +87,16 @@ function TemplateTabBar({ state, descriptors, emitter, navigateToTab, insets }: 
             <Text style={[styles.plusText, { color: palette.onPrimary }]}>+</Text>
           </PressableScale>
         </View>
-
-        {/* Slot 3: Tiết kiệm */}
-        <View style={styles.tabSlot}>
-          {renderTab(savingsRoute, resolvedSavingsIndex)}
+        <View style={styles.tabRow}>
+          <View style={styles.tabSlot}>
+            {renderTab('index', 'chart')}
+          </View>
+          <View style={styles.tabSlot}>
+            {renderTab('menu', 'menu')}
+          </View>
+          <View style={styles.tabSlot}>
+            {renderTab('savings', 'piggy')}
+          </View>
         </View>
       </View>
 
@@ -129,6 +116,7 @@ export default function TabsLayout() {
       tabBar={(props) => <TemplateTabBar {...props} />}
     >
       <Tabs.Screen name="index" options={{ title: 'Thống kê' }} />
+      <Tabs.Screen name="menu" options={{ title: 'Menu' }} />
       <Tabs.Screen name="savings" options={{ title: 'Tiết kiệm' }} />
     </Tabs>
   );
@@ -136,13 +124,20 @@ export default function TabsLayout() {
 
 const styles = StyleSheet.create({
   bar: {
-    height: 84, // Fixed reference bar height 84 including safe area per docs/carenta-implementation-plan.md §4
+    paddingHorizontal: spacing.md,
+  },
+  barSurface: {
+    position: 'absolute',
+    top: 23,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderTopWidth: 1,
+  },
+  tabRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderTopWidth: 1,
-    paddingHorizontal: spacing.md,
-    ...shadows.md,
   },
   tabSlot: {
     flex: 1,
@@ -157,32 +152,28 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xs,
     gap: 2,
   },
-  tabIcon: {
-    fontSize: 18,
-  },
   tabText: {
     ...typography.captionBold,
+    fontSize: 11,
+    lineHeight: 14,
     textAlign: 'center',
   },
-  plusSlot: {
-    width: 72,
+  plusRow: {
     alignItems: 'center',
-    justifyContent: 'center',
+    marginBottom: spacing.sm,
   },
   plus: {
-    width: 56,
-    height: 56,
+    width: 52,
+    height: 52,
     borderRadius: radius.full,
     alignItems: 'center',
     justifyContent: 'center',
-    transform: [{ translateY: -12 }],
   },
   plusDisabled: {
     opacity: 0.5,
   },
   plusPressed: {
     opacity: 0.9,
-    transform: [{ translateY: -10 }],
   },
   plusText: {
     fontSize: 32,

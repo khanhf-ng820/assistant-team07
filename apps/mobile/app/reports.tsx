@@ -10,9 +10,12 @@ import { SpendingChartsCard } from '../src/components/reports/SpendingChartsCard
 import { useLedger } from '../src/context/LedgerContext';
 import { buildLocalSpendingReport } from '../src/reports/spendingReport';
 import { todayInVietnam } from '../src/savings/goal';
-import { colors, type } from '../src/theme';
+import { type } from '../src/theme';
+import { useComponentColors } from '../src/context/ThemeContext';
 
 export default function ReportsScreen() {
+  const colors = useComponentColors();
+  const styles = makeStyles(colors);
   const router = useRouter();
   const auth = useOptionalAuth();
   const { transactions } = useLedger();
@@ -99,7 +102,7 @@ export default function ReportsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background },
   topBar: {
     flexDirection: 'row',

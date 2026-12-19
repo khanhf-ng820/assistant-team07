@@ -10,11 +10,15 @@ import type { ReceiptOcrDraft } from '../../src/api/contracts';
 import { isApiError } from '../../src/api/errors';
 import { useAuth } from '../../src/auth/AuthContext';
 import { Button } from '../../src/components/Button';
+import { AppIcon } from '../../src/components/AppIcon';
+import { PiggyMascot } from '../../src/components/PiggyIllustration';
+import { PressableScale } from '../../src/components/PressableScale';
 import { Header } from '../../src/components/Header';
 import { AiConfirmationModal } from '../../src/components/ai-confirmation/AiConfirmationModal';
 import { useLedger } from '../../src/context/LedgerContext';
 import { formatVnd } from '../../src/format';
-import { colors, radius, spacing, typography } from '../../src/theme';
+import { radius, spacing, typography } from '../../src/theme';
+import { useComponentColors, useThemeMode } from '../../src/context/ThemeContext';
 import { fromReceiptOcrDraft, type AiExpenseDraft } from '../../src/types/aiDraft';
 import { CATEGORIES, formatVietnameseDate } from '../../src/types/transaction';
 
@@ -39,6 +43,8 @@ function DraftResult({
   documentType: ReceiptOcrDraft['document_type'];
   draft: AiExpenseDraft;
 }) {
+  const colors = useComponentColors();
+  const styles = makeStyles(colors);
   const documentLabels = { receipt: 'Hóa đơn', bank_transfer: 'Chuyển khoản' };
   const date = formatVietnameseDate(draft.date);
   const fields = [
@@ -68,6 +74,10 @@ function DraftResult({
 }
 
 export default function ReceiptCaptureScreen() {
+  const colors = useComponentColors();
+  const { palette } = useThemeMode();
+  const styles = makeStyles(colors);
+  const scannerBackground = palette.isDark ? '#121A29' : palette.background;
   const router = useRouter();
   const { apiClient } = useAuth();
   const { openManualEntry } = useLedger();
@@ -219,10 +229,11 @@ export default function ReceiptCaptureScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeAreaView style={[styles.screen, { backgroundColor: scannerBackground }]}>
       <Header
         title="Quét hóa đơn"
         onBack={() => router.canGoBack() ? router.back() : router.replace('/')}
+        style={{ backgroundColor: scannerBackground }}
       />
       <ScrollView contentContainerStyle={styles.content}>
         {draft ? (
@@ -235,7 +246,15 @@ export default function ReceiptCaptureScreen() {
           </>
         ) : (
           <>
-            {!photo ? <Text style={styles.detail}>Chụp hóa đơn hoặc chọn ảnh chuyển khoản.</Text> : null}
+            {!photo ? (
+              <View style={styles.scanHint}>
+                <PiggyMascot size={44} />
+                <View style={styles.scanHintText}>
+                  <Text style={styles.hintTitle}>Đặt hóa đơn vào trong khung quét</Text>
+                  <Text style={styles.detail}>Chụp hóa đơn hoặc chọn ảnh chuyển khoản.</Text>
+                </View>
+              </View>
+            ) : null}
             <View style={styles.viewfinder}>
               {photo ? (
                 <Image accessibilityLabel="Ảnh đã chọn" source={{ uri: photo }} resizeMode="contain" style={styles.image} />
@@ -257,9 +276,9 @@ export default function ReceiptCaptureScreen() {
                   <View style={styles.guide} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
                     {showCamera ? (
                       <Animated.View style={[styles.scanLine, {
-                        transform: [{ translateY: sweep.interpolate({ inputRange: [0, 1], outputRange: [10, 168] }) }],
+                        transform: [{ translateY: sweep.interpolate({ inputRange: [0, 1], outputRange: [10, 240] }) }],
                       }]} />
-                    ) : null}
+                    ) : <View style={styles.staticScanLine} />}
                   </View>
                 </>
               )}
@@ -279,23 +298,29 @@ export default function ReceiptCaptureScreen() {
               </>
             ) : (
               <>
-                {showCamera ? (
-                  <Button title="Chụp ảnh" disabled={!ready || !!busy} onPress={() => {
-                    selectPhoto(async () => (await camera.current?.takePictureAsync({ quality: 0.85 }))?.uri ?? null);
-                  }} />
-                ) : (
-                  <Button title="Mở camera" onPress={openCamera} disabled={!!busy} />
-                )}
-                <Button title="Chọn ảnh từ thư viện" variant="outline" disabled={!!busy} onPress={() => {
-                  selectPhoto(async () => {
-                    const picked = await launchImageLibraryAsync({
-                      mediaTypes: ['images'],
-                      quality: 0.9,
-                      preferredAssetRepresentationMode: UIImagePickerPreferredAssetRepresentationMode.Compatible,
+                <View style={styles.cameraActions}>
+                  <PressableScale accessibilityRole="button" accessibilityLabel="Chọn ảnh từ thư viện" disabled={!!busy} onPress={() => {
+                    selectPhoto(async () => {
+                      const picked = await launchImageLibraryAsync({
+                        mediaTypes: ['images'],
+                        quality: 0.9,
+                        preferredAssetRepresentationMode: UIImagePickerPreferredAssetRepresentationMode.Compatible,
+                      });
+                      return picked.canceled ? null : picked.assets[0]?.uri ?? null;
                     });
-                    return picked.canceled ? null : picked.assets[0]?.uri ?? null;
-                  });
-                }} />
+                  }} style={styles.galleryAction}>
+                    <View style={styles.galleryIcon}><AppIcon name="image" color={colors.text} size={23} /></View>
+                    <Text style={styles.actionLabel}>Thư viện</Text>
+                  </PressableScale>
+                  <PressableScale accessibilityRole="button" accessibilityLabel={showCamera ? 'Chụp ảnh' : 'Mở camera'} disabled={!!busy || (showCamera && !ready)} onPress={() => {
+                    if (!showCamera) { void openCamera(); return; }
+                    selectPhoto(async () => (await camera.current?.takePictureAsync({ quality: 0.85 }))?.uri ?? null);
+                  }} style={styles.shutterAction}>
+                    <View style={styles.shutterOuter}><View style={styles.shutterInner}>{!showCamera ? <AppIcon name="camera" color="#182331" size={24} /> : null}</View></View>
+                    <Text style={styles.actionLabel}>{showCamera ? 'Chụp ảnh' : 'Mở camera'}</Text>
+                  </PressableScale>
+                  <View style={styles.galleryAction} />
+                </View>
                 {permission && !permission.granted && !permission.canAskAgain ? (
                   <Button title="Mở cài đặt quyền" variant="outline" onPress={() => void Linking.openSettings()} />
                 ) : null}
@@ -317,17 +342,28 @@ export default function ReceiptCaptureScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.lg, gap: spacing.md },
   detail: { ...typography.body, color: colors.muted },
+  scanHint: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  scanHintText: { flex: 1, gap: 2 },
+  hintTitle: { ...typography.bodyBold, color: colors.text, fontSize: 13 },
   viewfinder: {
-    height: 286, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: colors.text,
+    height: 310, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: '#1D2938',
     alignItems: 'center', justifyContent: 'center',
   },
   image: { width: '100%', height: '100%' },
-  guide: { width: '86%', height: 180, borderColor: colors.primaryLight, borderWidth: 2, borderRadius: radius.md },
-  scanLine: { height: 2, marginHorizontal: spacing.sm, backgroundColor: colors.primaryLight },
+  guide: { width: '86%', height: 258, borderColor: colors.primary, borderWidth: 1, borderRadius: radius.md },
+  scanLine: { height: 2, marginHorizontal: spacing.sm, backgroundColor: colors.primary },
+  staticScanLine: { height: 1, backgroundColor: colors.primary, opacity: 0.65, position: 'absolute', top: '50%', left: 10, right: 10 },
+  cameraActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 16, paddingTop: 10 },
+  galleryAction: { width: 78, alignItems: 'center', gap: 8, minHeight: 48 },
+  galleryIcon: { width: 48, height: 48, borderRadius: 12, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
+  shutterAction: { alignItems: 'center', gap: 8, minWidth: 76 },
+  shutterOuter: { width: 66, height: 66, borderRadius: 33, borderWidth: 2, borderColor: '#FFFFFF', padding: 4, alignItems: 'center', justifyContent: 'center' },
+  shutterInner: { width: '100%', height: '100%', borderRadius: 30, backgroundColor: '#F5F8FA', alignItems: 'center', justifyContent: 'center' },
+  actionLabel: { ...typography.captionBold, color: colors.text, textAlign: 'center' },
   message: { ...typography.body, color: colors.text, backgroundColor: colors.surface, padding: spacing.md },
   result: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.lg, gap: spacing.md },
   resultHeading: { ...typography.heading, color: colors.text },

@@ -14,6 +14,7 @@ import {
 import { darkColors, radius, spacing, typography } from '../../theme';
 import { formatVND } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
+import { ThemeToggleButton } from '../ThemeToggleButton';
 import { ProfileEditModal } from './ProfileEditModal';
 
 export type ProfileSettingsRoute = '/auto-capture' | '/onboarding';
@@ -208,6 +209,8 @@ export function ProfileScreen({
             onPress={() => onNavigate?.('/onboarding')}
           />
         </View>
+
+        <ThemeToggleButton variant="row" testID="profile-theme-toggle" />
 
         {displayedSignOutError ? (
           <View

@@ -1,13 +1,16 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useOptionalLedger } from '../../context/LedgerContext';
+import { useThemeMode } from '../../context/ThemeContext';
 import {
   DAILY_BUDGET_LIMIT,
   INITIAL_AVAILABLE_BALANCE,
 } from '../../fixtures/initialLedger';
 import { todayInVietnam } from '../../savings/goal';
-import { darkColors, radius, spacing, typography } from '../../theme';
+import { radius, spacing, typography, type ThemePalette } from '../../theme';
 import { CATEGORIES, formatVND } from '../../types/transaction';
+import { AppIcon, type AppIconName } from '../AppIcon';
 import { PressableScale } from '../PressableScale';
 
 export interface HomeAiHubSectionProps {
@@ -18,6 +21,9 @@ export interface HomeAiHubSectionProps {
   onTransportPress?: () => void;
   onSeeAllTipsPress?: () => void;
   onSeeAllTransactionsPress?: () => void;
+  onNotificationsPress?: () => void;
+  onProfilePress?: () => void;
+  onWalletPress?: () => void;
 }
 
 export function HomeAiHubSection({
@@ -28,8 +34,13 @@ export function HomeAiHubSection({
   onTransportPress,
   onSeeAllTipsPress,
   onSeeAllTransactionsPress,
+  onNotificationsPress,
+  onProfilePress,
+  onWalletPress,
 }: HomeAiHubSectionProps) {
   const ledger = useOptionalLedger();
+  const { palette } = useThemeMode();
+  const styles = useMemo(() => makeStyles(palette), [palette]);
 
   const availableBalance = ledger?.availableBalance ?? INITIAL_AVAILABLE_BALANCE;
   const isBalanceVisible = ledger?.isBalanceVisible ?? true;
@@ -73,7 +84,7 @@ export function HomeAiHubSection({
   const quickActions: readonly {
     key: string;
     testID: string;
-    icon: string;
+    icon: AppIconName;
     label: string;
     accessibilityLabel: string;
     onPress?: () => void;
@@ -81,7 +92,7 @@ export function HomeAiHubSection({
     {
       key: 'ocr',
       testID: 'hub-action-ocr',
-      icon: '📷',
+      icon: 'scan',
       label: 'Quét hóa đơn',
       accessibilityLabel: 'Mở nhanh quét hóa đơn AI',
       onPress: onScanReceiptPress,
@@ -89,7 +100,7 @@ export function HomeAiHubSection({
     {
       key: 'voice',
       testID: 'hub-action-voice',
-      icon: '🎙️',
+      icon: 'mic',
       label: 'Ghi âm AI',
       accessibilityLabel: 'Mở nhanh ghi âm AI',
       onPress: onVoicePress,
@@ -97,7 +108,7 @@ export function HomeAiHubSection({
     {
       key: 'manual',
       testID: 'hub-action-manual',
-      icon: '✏️',
+      icon: 'edit',
       label: 'Nhập tay',
       accessibilityLabel: 'Mở nhanh nhập khoản chi thủ công',
       onPress: onManualPress ?? ledger?.openManualEntry,
@@ -105,63 +116,59 @@ export function HomeAiHubSection({
     {
       key: 'transport',
       testID: 'hub-action-transport',
-      icon: '🛵',
+      icon: 'bike',
       label: 'Xe giá rẻ',
       accessibilityLabel: 'Mở nhanh tìm xe giá rẻ',
       onPress: onTransportPress,
     },
   ];
 
+  const progress = onboardingGoal && onboardingGoal.targetVnd > 0
+    ? Math.min(100, Math.round((piggyBankVnd / onboardingGoal.targetVnd) * 100))
+    : null;
+
   return (
     <View testID="home-ai-hub-section" style={styles.container}>
-      <Text accessibilityRole="header" style={styles.hubHeading}>
-        Trung tâm tài chính AI của bạn
-      </Text>
-
-      {/* Ask AI / Search Bar Trigger */}
-      <PressableScale
-        testID="hub-ask-ai-button"
-        accessibilityRole="button"
-        accessibilityLabel="Hỏi AI hoặc tìm"
-        onPress={onAskAiPress}
-        style={({ pressed }) => [styles.askAiBar, pressed && styles.pressed]}
-      >
-        <Text style={styles.askAiIcon}>✨</Text>
-        <Text style={styles.askAiPlaceholder}>Hỏi AI hoặc tìm...</Text>
-        <Text style={styles.askAiArrow}>›</Text>
-      </PressableScale>
-
-      {/* 3-Metric Strip */}
-      <View style={styles.metricsRow}>
-        <View style={styles.metricCard}>
-          <Text style={styles.metricLabel}>Ngân sách</Text>
-          <Text
-            testID="hub-metric-budget"
-            style={[styles.metricValue, styles.metricAccent]}
-            numberOfLines={1}
+      <LinearGradient
+        colors={palette.isDark ? ['#215841', '#172B23', palette.background] : ['#D4F4E6', palette.background, palette.background]}
+        locations={[0, 0.52, 1]}
+        style={styles.heroGradient}
+      />
+      <View style={styles.topRow}>
+        <PressableScale
+          testID="hub-ask-ai-button"
+          accessibilityRole="button"
+          accessibilityLabel="Hỏi AI hoặc tìm"
+          onPress={onAskAiPress}
+          style={styles.askAiBar}
+        >
+          <AppIcon name="search" color={palette.primary} size={18} />
+          <Text style={styles.askAiPlaceholder}>Hỏi AI hoặc tìm...</Text>
+        </PressableScale>
+        {onNotificationsPress ? (
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel="Thông báo"
+            testID="menu-notifications-button"
+            onPress={onNotificationsPress}
+            style={styles.headerButton}
           >
-            {isBalanceVisible ? formatVND(availableBalance) : '•••••••• ₫'}
-          </Text>
-        </View>
-        <View style={styles.metricCard}>
-          <Text style={styles.metricLabel}>Chi hôm nay</Text>
-          <Text testID="hub-metric-spent" style={styles.metricValue} numberOfLines={1}>
-            {formatVND(todaySpentVnd)}
-          </Text>
-        </View>
-        <View style={styles.metricCard}>
-          <Text style={styles.metricLabel}>Heo đất</Text>
-          <Text
-            testID="hub-metric-piggy"
-            style={[styles.metricValue, styles.metricAccent]}
-            numberOfLines={1}
+            <AppIcon name="bell" color={palette.text} size={20} />
+          </PressableScale>
+        ) : null}
+        {onProfilePress ? (
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel="Thông tin cá nhân"
+            testID="menu-profile-button"
+            onPress={onProfilePress}
+            style={styles.headerButton}
           >
-            {formatVND(piggyBankVnd)}
-          </Text>
-        </View>
+            <AppIcon name="user" color={palette.primary} size={20} />
+          </PressableScale>
+        ) : null}
       </View>
 
-      {/* 4 Quick-Action Tiles */}
       <View style={styles.actionsRow}>
         {quickActions.map((action) => (
           <PressableScale
@@ -172,53 +179,101 @@ export function HomeAiHubSection({
             onPress={action.onPress}
             style={({ pressed }) => [styles.actionTile, pressed && styles.pressed]}
           >
-            <View style={styles.actionIconCircle}>
-              <Text style={styles.actionIcon}>{action.icon}</Text>
+            <View style={styles.actionIconBox}>
+              <AppIcon name={action.icon} color={palette.primary} size={24} />
             </View>
-            <Text style={styles.actionLabel} numberOfLines={2}>
-              {action.label}
-            </Text>
+            <Text style={styles.actionLabel} numberOfLines={2}>{action.label}</Text>
           </PressableScale>
         ))}
       </View>
 
-      {/* AI Suggestion Card */}
-      <View style={styles.panelCard}>
-        <View style={styles.panelHeader}>
-          <View style={styles.panelTitleGroup}>
-            <View style={styles.tipBadge}>
-              <Text style={styles.tipBadgeText}>MẸO HAY</Text>
-            </View>
-            <Text style={styles.panelTitle}>Gợi ý từ AI</Text>
+      <View style={styles.balanceCard}>
+        <View style={styles.metricsRow}>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel={isBalanceVisible ? 'Ẩn số dư ngân sách' : 'Hiện số dư ngân sách'}
+            onPress={ledger?.toggleBalanceVisibility}
+            style={styles.balanceEye}
+          >
+            <AppIcon name={isBalanceVisible ? 'eye' : 'eyeOff'} color={palette.muted} size={20} />
+          </PressableScale>
+          <View style={styles.metricCard}>
+            <Text style={styles.metricLabel}>Ngân sách</Text>
+            <Text testID="hub-metric-budget" style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+              {isBalanceVisible ? formatVND(availableBalance) : '•••••••• ₫'}
+            </Text>
           </View>
+          <View style={[styles.metricCard, styles.metricDivider]}>
+            <Text style={styles.metricLabel}>Chi hôm nay</Text>
+            <Text testID="hub-metric-spent" style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+              {formatVND(todaySpentVnd)}
+            </Text>
+          </View>
+          <View style={[styles.metricCard, styles.metricDivider]}>
+            <Text style={styles.metricLabel}>Heo đất</Text>
+            <Text testID="hub-metric-piggy" style={[styles.metricValue, styles.metricAccent]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+              {formatVND(piggyBankVnd)}
+            </Text>
+          </View>
+        </View>
+        <PressableScale
+          onPress={onWalletPress ?? onAskAiPress}
+          accessibilityRole="button"
+          accessibilityLabel="Trung tâm tài chính AI của bạn"
+          style={styles.hubLink}
+        >
+          <AppIcon name="wallet" color={palette.primary} size={19} />
+          <Text accessibilityRole="header" style={styles.hubHeading}>Trung tâm tài chính AI của bạn</Text>
+          <AppIcon name="chevronRight" color={palette.primary} size={17} />
+        </PressableScale>
+      </View>
+
+      <View style={styles.section}>
+        <View style={styles.panelHeader}>
+          <Text accessibilityRole="header" style={styles.panelTitle}>Gợi ý từ AI</Text>
           <PressableScale
             testID="hub-tips-see-all"
             accessibilityRole="button"
             accessibilityLabel="Xem tất cả gợi ý từ AI"
             onPress={onSeeAllTipsPress}
-            style={({ pressed }) => [styles.seeAllButton, pressed && styles.pressed]}
+            style={styles.seeAllButton}
           >
             <Text style={styles.seeAllText}>Xem tất cả</Text>
+            <AppIcon name="chevronRight" color={palette.muted} size={13} />
           </PressableScale>
         </View>
-        <Text style={styles.tipBody}>{tipCopy}</Text>
+        <View style={styles.panelCard}>
+          <View style={styles.tipRow}>
+            <View style={styles.tipIconBox}>
+              <AppIcon name="target" color={palette.primary} size={25} />
+            </View>
+            <View style={styles.tipDetails}>
+              <View style={styles.tipBadge}><Text style={styles.tipBadgeText}>MẸO HAY</Text></View>
+              <Text style={styles.tipBody}>{tipCopy}</Text>
+            </View>
+          </View>
+          {progress !== null ? (
+            <View style={styles.tipProgressBlock}>
+              <View style={styles.tipTrack}><View style={[styles.tipFill, { width: `${progress}%` }]} /></View>
+              <Text style={styles.tipProgress}>{progress}% mục tiêu</Text>
+            </View>
+          ) : null}
+        </View>
       </View>
 
-      {/* Recent Transactions Preview */}
-      <View style={styles.panelCard}>
+      <View style={styles.section}>
         <View style={styles.panelHeader}>
-          <Text style={styles.panelTitle}>Giao dịch gần đây</Text>
+          <Text accessibilityRole="header" style={styles.panelTitle}>Giao dịch gần đây</Text>
           <PressableScale
             testID="hub-recent-see-all"
             accessibilityRole="button"
             accessibilityLabel="Xem tất cả giao dịch gần đây"
             onPress={onSeeAllTransactionsPress}
-            style={({ pressed }) => [styles.seeAllButton, pressed && styles.pressed]}
+            style={styles.seeAllButton}
           >
             <Text style={styles.seeAllText}>Xem tất cả</Text>
           </PressableScale>
         </View>
-
         {recentTransactions.length === 0 ? (
           <View testID="hub-recent-empty" style={styles.emptyBox}>
             <Text style={styles.emptyText}>Chưa có giao dịch gần đây.</Text>
@@ -228,26 +283,20 @@ export function HomeAiHubSection({
             {recentTransactions.map((tx) => {
               const cat = CATEGORIES[tx.categoryId] ?? CATEGORIES.other;
               const isIncome = tx.kind === 'income';
+              const icon: AppIconName = tx.categoryId === 'food' ? 'coffee'
+                : tx.categoryId === 'transport' ? 'bike'
+                : isIncome ? 'wallet' : 'receipt';
               return (
-                <View
-                  key={tx.id}
-                  testID={`hub-recent-tx-${tx.id}`}
-                  style={styles.txRow}
-                >
+                <View key={tx.id} testID={`hub-recent-tx-${tx.id}`} style={styles.txRow}>
                   <View style={styles.txIconBox}>
-                    <Text style={styles.txIcon}>{cat.iconSymbol}</Text>
+                    <AppIcon name={icon} color={palette.muted} size={20} />
                   </View>
                   <View style={styles.txInfo}>
-                    <Text style={styles.txTitle} numberOfLines={1}>
-                      {tx.note ? `${cat.name} · ${tx.note}` : cat.name}
-                    </Text>
-                    <Text style={styles.txMeta}>
-                      {tx.time} · {tx.date}
-                    </Text>
+                    <Text style={styles.txTitle} numberOfLines={1}>{tx.note || cat.name}</Text>
+                    <Text style={styles.txMeta}>{tx.time} · {tx.date}</Text>
                   </View>
                   <Text style={[styles.txAmount, isIncome && styles.txAmountIncome]}>
-                    {isIncome ? '+' : '-'}
-                    {formatVND(tx.amount)}
+                    {isIncome ? '+' : '-'}{formatVND(tx.amount)}
                   </Text>
                 </View>
               );
@@ -259,207 +308,73 @@ export function HomeAiHubSection({
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    marginHorizontal: 20,
-    padding: spacing.lg,
-    borderRadius: radius.xl,
-    backgroundColor: darkColors.background,
-    borderWidth: 1,
-    borderColor: darkColors.border,
-    gap: spacing.md,
-  },
-  hubHeading: {
-    ...typography.subheading,
-    color: darkColors.text,
-    fontWeight: '700',
-  },
-  askAiBar: {
-    minHeight: 48,
-    minWidth: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.full,
-    backgroundColor: darkColors.surface,
-    borderWidth: 1,
-    borderColor: darkColors.border,
-  },
-  askAiIcon: {
-    fontSize: 16,
-  },
-  askAiPlaceholder: {
-    ...typography.body,
-    color: darkColors.textSecondary,
-    flex: 1,
-  },
-  askAiArrow: {
-    color: darkColors.textSecondary,
-    fontSize: 18,
-  },
-  metricsRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  metricCard: {
-    flex: 1,
-    backgroundColor: darkColors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: darkColors.border,
-    padding: spacing.sm,
-    gap: 2,
-  },
-  metricLabel: {
-    ...typography.caption,
-    color: darkColors.textSecondary,
-    fontSize: 11,
-  },
-  metricValue: {
-    ...typography.captionBold,
-    color: darkColors.text,
-    fontSize: 13,
-  },
-  metricAccent: {
-    color: darkColors.accent,
-  },
-  actionsRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  actionTile: {
-    flex: 1,
-    minWidth: 48,
-    minHeight: 72,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.xs,
-    borderRadius: radius.md,
-    backgroundColor: darkColors.surface,
-    borderWidth: 1,
-    borderColor: darkColors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-  },
-  actionIconCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.full,
-    backgroundColor: darkColors.accentSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actionIcon: {
-    fontSize: 16,
-  },
-  actionLabel: {
-    ...typography.captionBold,
-    color: darkColors.text,
-    fontSize: 11,
-    textAlign: 'center',
-  },
-  panelCard: {
-    backgroundColor: darkColors.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: darkColors.border,
-    padding: spacing.md,
-    gap: spacing.sm,
-  },
-  panelHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  panelTitleGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  tipBadge: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
-    borderRadius: radius.sm,
-    backgroundColor: darkColors.accentSoft,
-  },
-  tipBadgeText: {
-    ...typography.captionBold,
-    color: darkColors.accent,
-    fontSize: 10,
-  },
-  panelTitle: {
-    ...typography.bodyBold,
-    color: darkColors.text,
-  },
-  seeAllButton: {
-    minWidth: 48,
-    minHeight: 48,
-    justifyContent: 'center',
-    alignItems: 'flex-end',
-  },
-  seeAllText: {
-    ...typography.captionBold,
-    color: darkColors.accent,
-  },
-  tipBody: {
-    ...typography.body,
-    color: darkColors.textSecondary,
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  txList: {
-    gap: spacing.sm,
-  },
-  txRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  txIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.md,
-    backgroundColor: darkColors.background,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  txIcon: {
-    fontSize: 16,
-  },
-  txInfo: {
-    flex: 1,
-    gap: 2,
-  },
-  txTitle: {
-    ...typography.bodyBold,
-    color: darkColors.text,
-    fontSize: 13,
-  },
-  txMeta: {
-    ...typography.caption,
-    color: darkColors.textSecondary,
-    fontSize: 11,
-  },
-  txAmount: {
-    ...typography.captionBold,
-    color: darkColors.dangerText,
-  },
-  txAmountIncome: {
-    color: darkColors.accent,
-  },
-  emptyBox: {
-    paddingVertical: spacing.md,
-    alignItems: 'center',
-  },
-  emptyText: {
-    ...typography.body,
-    color: darkColors.textSecondary,
-  },
-  pressed: {
-    opacity: 0.78,
-  },
-});
+function makeStyles(palette: ThemePalette) {
+  return StyleSheet.create({
+    container: { paddingHorizontal: 16, paddingTop: 12, gap: 14 },
+    heroGradient: { position: 'absolute', top: 0, left: 0, right: 0, height: 340 },
+    topRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    askAiBar: {
+      flex: 1, minHeight: 48, minWidth: 48, flexDirection: 'row', alignItems: 'center', gap: 8,
+      paddingHorizontal: 16, borderRadius: radius.full,
+      backgroundColor: palette.isDark ? 'rgba(255,255,255,0.07)' : palette.surface,
+      borderWidth: 1, borderColor: palette.isDark ? '#467660' : palette.border,
+    },
+    askAiPlaceholder: { ...typography.caption, color: palette.muted, flex: 1 },
+    headerButton: {
+      width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
+      backgroundColor: palette.isDark ? 'rgba(24,36,31,0.75)' : palette.surface,
+      borderWidth: 1, borderColor: palette.isDark ? '#375D4C' : palette.border,
+    },
+    actionsRow: { flexDirection: 'row', gap: 8, marginTop: 4, marginBottom: 16 },
+    actionTile: { flex: 1, minWidth: 48, minHeight: 82, alignItems: 'center', gap: 7 },
+    actionIconBox: {
+      width: 52, height: 52, borderRadius: 15, borderWidth: 1,
+      borderColor: palette.isDark ? '#396C58' : palette.primaryLight,
+      backgroundColor: palette.isDark ? 'rgba(53,210,163,0.1)' : palette.primaryTint,
+      alignItems: 'center', justifyContent: 'center',
+    },
+    actionLabel: { ...typography.caption, color: palette.text, textAlign: 'center', fontSize: 11, lineHeight: 14 },
+    balanceCard: { backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.border, borderRadius: 18, padding: 12, gap: 12 },
+    metricsRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+    balanceEye: { minWidth: 32, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+    metricCard: { flex: 1, gap: 3, minWidth: 0, paddingHorizontal: 4 },
+    metricDivider: { borderLeftColor: palette.border, borderLeftWidth: 1, paddingLeft: 8 },
+    metricLabel: { ...typography.caption, fontSize: 10, lineHeight: 14, color: palette.muted },
+    metricValue: { ...typography.bodyBold, fontSize: 15, lineHeight: 20, color: palette.text },
+    metricAccent: { color: palette.primary },
+    hubLink: {
+      minHeight: 48, borderRadius: 13, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center',
+      gap: 9, backgroundColor: palette.primaryTint, borderWidth: 1, borderColor: palette.primaryLight,
+    },
+    hubHeading: { ...typography.captionBold, color: palette.primary, flex: 1, fontSize: 12 },
+    section: { gap: 4 },
+    panelHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+    panelTitle: { ...typography.subheading, color: palette.text, fontSize: 15, fontWeight: '700' },
+    seeAllButton: { minWidth: 48, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 3 },
+    seeAllText: { ...typography.captionBold, color: palette.primary, fontSize: 11 },
+    panelCard: { backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.border, borderRadius: 16, padding: 12, gap: 14 },
+    tipRow: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
+    tipIconBox: { width: 45, height: 45, borderRadius: 23, backgroundColor: palette.primaryTint, alignItems: 'center', justifyContent: 'center' },
+    tipDetails: { flex: 1, alignItems: 'flex-start', gap: 4 },
+    tipBadge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 5, backgroundColor: palette.primaryTint },
+    tipBadgeText: { ...typography.captionBold, color: palette.primary, fontSize: 10, lineHeight: 14 },
+    tipBody: { ...typography.body, fontSize: 13, lineHeight: 19, color: palette.text },
+    tipProgressBlock: { gap: 4 },
+    tipTrack: { height: 4, borderRadius: 3, backgroundColor: palette.borderStrong, overflow: 'hidden' },
+    tipFill: { height: '100%', backgroundColor: palette.primary },
+    tipProgress: { ...typography.caption, fontSize: 10, color: palette.muted },
+    txList: { gap: 1, backgroundColor: palette.surface, borderRadius: 13, overflow: 'hidden' },
+    txRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 55, paddingVertical: 9, paddingHorizontal: 10, backgroundColor: palette.background },
+    txIconBox: { width: 40, height: 40, borderRadius: 12, backgroundColor: palette.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
+    txInfo: { flex: 1, gap: 2, minWidth: 0 },
+    txTitle: { ...typography.bodyBold, color: palette.text, fontSize: 13 },
+    txMeta: { ...typography.caption, color: palette.muted, fontSize: 10 },
+    txAmount: { ...typography.bodyBold, color: palette.text, fontSize: 13 },
+    txAmountIncome: { color: palette.primary },
+    emptyBox: { paddingVertical: spacing.md, alignItems: 'center' },
+    emptyText: { ...typography.body, color: palette.muted },
+    pressed: { opacity: 0.78 },
+  });
+}
 
 export default HomeAiHubSection;

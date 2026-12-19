@@ -1,6 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { getThemePalette, lightPalette, type ThemeMode, type ThemePalette } from '../theme';
+import { getComponentColors, getThemePalette, lightPalette, type ThemeMode, type ThemePalette } from '../theme';
 
 export const THEME_MODE_STORAGE_KEY = 'carenta.ui.theme_mode.v1';
 
@@ -128,4 +128,9 @@ export function useOptionalThemeMode(): ThemeContextValue | null {
 /** Returns the active ThemeContext, falling back safely to the Light palette outside ThemeProvider. */
 export function useThemeMode(): ThemeContextValue {
   return useContext(ThemeContext) ?? FALLBACK_THEME_VALUE;
+}
+
+export function useComponentColors() {
+  const { palette } = useThemeMode();
+  return useMemo(() => getComponentColors(palette), [palette]);
 }

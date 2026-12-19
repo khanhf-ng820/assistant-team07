@@ -16,7 +16,8 @@ import { ApiError } from '../../src/api/errors';
 import { useAuth } from '../../src/auth/AuthContext';
 import { useTransport } from '../../src/context/TransportContext';
 import type { SavedPlaceInput } from '../../src/transport/localStorage';
-import { colors, radius, shadows, spacing, typography } from '../../src/theme';
+import { radius, shadows, spacing, typography } from '../../src/theme';
+import { useComponentColors } from '../../src/context/ThemeContext';
 import {
   TRANSPORT_PRESETS,
   type TransportPreset,
@@ -60,6 +61,8 @@ function PlaceInputSection({
   onClearValidationError,
   showGpsButton = false,
 }: PlaceInputSectionProps) {
+  const colors = useComponentColors();
+  const styles = makeStyles(colors);
   const { apiClient } = useAuth();
   const { fetchCurrentGpsOrigin } = useTransport();
   const [gpsNotice, setGpsNotice] = useState<string | null>(null);
@@ -310,6 +313,8 @@ function PlaceInputSection({
 }
 
 export default function TransportInputScreen() {
+  const colors = useComponentColors();
+  const styles = makeStyles(colors);
   const router = useRouter();
   const {
     requestRecommendation,
@@ -647,7 +652,7 @@ export default function TransportInputScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background },
   topBar: {
     flexDirection: 'row',

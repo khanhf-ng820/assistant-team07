@@ -3,8 +3,8 @@ import { Platform } from 'react-native';
 export const fontFamilies = {
   // On iOS, 'System' uses SF Pro Display / Text natively.
   // On Android/Web, fallback gracefully to Inter / system sans-serif.
-  heading: Platform.select({ ios: 'System', default: 'Inter' }),
-  body: Platform.select({ ios: 'System', default: 'Inter' }),
+  heading: Platform.select({ ios: 'System', android: 'sans-serif', default: 'Inter' }),
+  body: Platform.select({ ios: 'System', android: 'sans-serif', default: 'Inter' }),
 };
 
 export const colors = {
@@ -73,16 +73,16 @@ export const colors = {
 };
 
 export const darkColors = {
-  background: '#141416',
-  surface: '#222428',
-  surfaceElevated: '#2A2D33',
-  border: '#32353B',
-  accent: '#4ADE80',
-  accentSoft: 'rgba(74, 222, 128, 0.16)',
-  onAccent: '#141416',
+  background: '#171819',
+  surface: '#262729',
+  surfaceElevated: '#303133',
+  border: '#393B3D',
+  accent: '#35D2A3',
+  accentSoft: 'rgba(53, 210, 163, 0.14)',
+  onAccent: '#10251F',
   text: '#FFFFFF',
-  textSecondary: '#9CA3AF',
-  muted: '#9CA3AF',
+  textSecondary: '#A7A9AD',
+  muted: '#A7A9AD',
   danger: '#EF4444',
   dangerText: '#F87171',
   dangerSoft: 'rgba(239, 68, 68, 0.16)',
@@ -196,8 +196,8 @@ export const darkPalette: ThemePalette = {
   primarySoft: darkColors.accentSoft,
   primaryTint: darkColors.accentSoft,
   onPrimary: darkColors.onAccent,
-  savings: '#FB7185',
-  savingsTint: 'rgba(251, 113, 133, 0.16)',
+  savings: darkColors.accent,
+  savingsTint: darkColors.accentSoft,
   successText: darkColors.accent,
   successSoft: darkColors.accentSoft,
   danger: darkColors.danger,
@@ -215,6 +215,63 @@ export const darkPalette: ThemePalette = {
 /** Returns the semantic WCAG 2.1 AA theme palette for the requested mode. */
 export function getThemePalette(mode: ThemeMode): ThemePalette {
   return mode === 'dark' ? darkPalette : lightPalette;
+}
+
+/** Semantic equivalents for legacy components that still consume the original color keys. */
+export function getComponentColors(palette: ThemePalette): typeof colors {
+  if (!palette.isDark) return colors;
+  return {
+    ...colors,
+    primary: palette.primary,
+    primaryDark: palette.primaryDark,
+    primaryButton: palette.primary,
+    primaryLight: palette.primaryLight,
+    primarySoft: palette.primarySoft,
+    primaryTint: palette.primaryTint,
+    blue: palette.info,
+    accentBlue: palette.info,
+    savings: palette.savings,
+    savingsTint: palette.savingsTint,
+    coral: palette.savings,
+    emerald: palette.successText,
+    success: palette.successText,
+    successText: palette.successText,
+    successLight: palette.successSoft,
+    successSoft: palette.successSoft,
+    successBorder: palette.border,
+    amber: palette.warningText,
+    warning: palette.warningText,
+    warningText: palette.warningText,
+    warningSoft: palette.warningSoft,
+    warningLight: palette.warningSoft,
+    warningBorder: palette.border,
+    danger: palette.dangerText,
+    error: palette.dangerText,
+    dangerText: palette.dangerText,
+    dangerLight: palette.dangerSoft,
+    dangerSoft: palette.dangerSoft,
+    infoSoft: palette.infoSoft,
+    background: palette.background,
+    surface: palette.surface,
+    surfaceCard: palette.surfaceCard,
+    surfaceAlt: palette.surfaceAlt,
+    surfaceSubtle: palette.surfaceSubtle,
+    text: palette.text,
+    textSecondary: palette.textSecondary,
+    muted: palette.muted,
+    subtle: palette.subtle,
+    border: palette.border,
+    borderSubtle: palette.borderSubtle,
+    borderStrong: palette.borderStrong,
+    pillBg: palette.surfaceAlt,
+    pillActive: palette.primary,
+    keypadBg: palette.surface,
+    keypadBorder: palette.borderStrong,
+    overlay: palette.overlay,
+    overlayBackdrop: palette.overlayBackdrop,
+    overlayBackdropDark: palette.overlayBackdrop,
+    shadow: palette.shadow,
+  };
 }
 
 export const spacing = {

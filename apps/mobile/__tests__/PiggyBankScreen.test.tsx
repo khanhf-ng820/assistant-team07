@@ -19,7 +19,7 @@ it('shows the piggy bank progress, three metric cards and the deposit history', 
   expect(screen.getByLabelText('Hạn mức trong ngày: 100.000 ₫')).toBeVisible();
   expect(screen.getByRole('header', { name: 'Lịch sử đút heo' })).toBeVisible();
   expect(screen.getByLabelText('Đút heo +250.000 ₫ ngày 2026-07-11')).toBeVisible();
-  expect(screen.getAllByText('Đút heo')).toHaveLength(3);
+  expect(screen.getAllByText('Đút heo thành công')).toHaveLength(3);
 });
 
 it('opens the goal editor with a read-only balance and the recommended saving', async () => {

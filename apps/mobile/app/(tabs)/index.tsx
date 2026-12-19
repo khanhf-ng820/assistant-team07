@@ -7,7 +7,6 @@ import { ApiHealthCheck } from '../../src/components/ApiHealthCheck';
 import { PressableScale } from '../../src/components/PressableScale';
 import { MonthCalendar } from '../../src/components/calendar/MonthCalendar';
 import { GreetingHeader } from '../../src/components/dashboard/GreetingHeader';
-import { HomeAiHubSection } from '../../src/components/dashboard/HomeAiHubSection';
 import { ItemizedStatsCard } from '../../src/components/dashboard/ItemizedStatsCard';
 import { MonthlyBudgetSummaryCard } from '../../src/components/dashboard/MonthlyBudgetSummaryCard';
 import { PendingCaptureBanner } from '../../src/components/ingest/PendingCaptureBanner';
@@ -114,32 +113,23 @@ export default function StatsScreen() {
         <GreetingHeader
           userName="Minh"
           onWalletPress={() => router.push('/onboarding')}
-          onNotificationsPress={() => router.push('/notifications')}
           onProfilePress={() => router.push('/profile')}
+          showThemeToggle={false}
         />
-        <HomeAiHubSection
-          onAskAiPress={() => router.push('/ai-chat')}
-          onScanReceiptPress={() => router.push('/capture/ocr')}
-          onVoicePress={() => router.push('/capture/voice')}
-          onManualPress={() => router.push('/capture/manual')}
-          onTransportPress={() => router.push('/transport')}
-          onSeeAllTipsPress={() => router.push('/reports')}
-          onSeeAllTransactionsPress={() => router.push('/transactions')}
-        />
-        <PendingCaptureBanner
-          onPress={() => router.push('/pending-review')}
-          refreshTrigger={refreshTrigger}
-        />
-        <HabitPrompt />
-
-        {/* Proactive Overspending & Evening Check-in Banners */}
-        <ProactiveAlertBannerList />
 
         {/* Compact Calendar */}
         <MonthCalendar
           mode="compact"
           onOpenDetailed={() => router.push('/calendar-detail')}
         />
+
+        <MonthlyBudgetSummaryCard />
+        <PendingCaptureBanner
+          onPress={() => router.push('/pending-review')}
+          refreshTrigger={refreshTrigger}
+        />
+        <HabitPrompt />
+        <ProactiveAlertBannerList />
 
         {/* Visible Action Button for Page 17 (docs/carenta-implementation-plan §4 line 100) */}
         <View style={styles.actionContainer}>
@@ -210,9 +200,6 @@ export default function StatsScreen() {
           })}
         </View>
 
-        {/* Monthly Budget Summary Card */}
-        <MonthlyBudgetSummaryCard />
-
         {/* Itemized Shopee Purchases Card ("Bạn đã mua gì?") */}
         <ItemizedStatsCard refreshTrigger={refreshTrigger} />
 
@@ -232,7 +219,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingVertical: 12,
-    gap: 16,
+    gap: 10,
     paddingBottom: 32,
   },
   actionContainer: {

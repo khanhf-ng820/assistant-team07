@@ -8,7 +8,8 @@ import {
 import { isOfflineFallbackError } from '../../api/errors';
 import { useAuth } from '../../auth/AuthContext';
 import { todayInVietnam } from '../../savings/goal';
-import { colors, radius, spacing, type } from '../../theme';
+import { radius, spacing, type } from '../../theme';
+import { useComponentColors } from '../../context/ThemeContext';
 import { formatVND } from '../../types/transaction';
 
 type ItemizedPeriod = Extract<ReportPeriod, 'week' | 'month'>;
@@ -23,6 +24,8 @@ interface ItemizedStatsCardProps {
 }
 
 export function ItemizedStatsCard({ refreshTrigger = 0 }: ItemizedStatsCardProps) {
+  const colors = useComponentColors();
+  const styles = makeStyles(colors);
   const { apiClient, isApiConfigured, status } = useAuth();
   const isApiSessionReady =
     isApiConfigured && (status === 'authenticated' || status === 'local_dev');
@@ -189,7 +192,7 @@ export function ItemizedStatsCard({ refreshTrigger = 0 }: ItemizedStatsCardProps
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.xl,

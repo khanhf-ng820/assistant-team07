@@ -1,8 +1,12 @@
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { formatVnd, parseLocalDate, parseVnd, recommendSavings, type SavingsRecommendation } from '../savings/goal';
-import { colors, type } from '../theme';
+import { formatVnd, parseLocalDate, parseVnd, progressPercent, recommendSavings, type SavingsRecommendation } from '../savings/goal';
+import { type } from '../theme';
+import { useComponentColors, useThemeMode } from '../context/ThemeContext';
+import { AppIcon } from './AppIcon';
+import { GoalDeadlinePickerModal } from './onboarding/GoalDeadlinePickerModal';
 
 export type GoalDraft = { targetVnd: number; deadline: string };
 
@@ -17,8 +21,12 @@ type Props = {
 
 /** Set/Edit Goal ("Đặt/Thay đổi Goal"). Cancelling discards the draft. */
 export function GoalEditorModal({ goal, savedVnd, cashVnd, today, onCancel, onSave }: Props) {
-  const [targetText, setTargetText] = useState(String(goal.targetVnd));
+  const colors = useComponentColors();
+  const { palette } = useThemeMode();
+  const styles = makeStyles(colors);
+  const [targetText, setTargetText] = useState(goal.targetVnd.toLocaleString('vi-VN'));
   const [deadline, setDeadline] = useState(goal.deadline);
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
 
   const targetVnd = parseVnd(targetText);
   const deadlineValid = parseLocalDate(deadline) !== null;
@@ -34,70 +42,87 @@ export function GoalEditorModal({ goal, savedVnd, cashVnd, today, onCancel, onSa
       ? 'Hạn mục tiêu không được trước hôm nay.'
       : null;
   const valid = targetVnd !== null && plan !== null && !pastDeadline;
+  const percent = progressPercent(targetVnd ?? goal.targetVnd, savedVnd);
 
   return (
-    <Modal testID="goal-editor" visible transparent animationType="slide" onRequestClose={onCancel}>
+    <Modal testID="goal-editor" visible animationType="slide" onRequestClose={onCancel}>
+      <StatusBar style={palette.statusBarStyle} />
       <SafeAreaView style={styles.overlay}>
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <View accessibilityViewIsModal style={styles.sheet}>
-            <Text accessibilityRole="header" style={styles.heading}>Đặt/Thay đổi mục tiêu</Text>
-
-            <View style={styles.readOnly}>
-              <Text style={styles.label}>Số tiền thực tế</Text>
-              <Text accessibilityLabel={`Số tiền thực tế ${formatVnd(cashVnd)}, chỉ đọc`} style={styles.value}>
-                {formatVnd(cashVnd)}
-              </Text>
-              <Text style={styles.label}>Đã tiết kiệm: {formatVnd(savedVnd)}</Text>
+            <View style={styles.header}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Hủy" onPress={onCancel} style={styles.backButton}>
+                <AppIcon name="chevronLeft" color={colors.text} />
+              </Pressable>
+              <Text accessibilityRole="header" style={styles.heading}>Đổi mục tiêu tiết kiệm</Text>
             </View>
-
-            <Text style={styles.label}>Số tiền mục tiêu (₫)</Text>
-            <TextInput
-              accessibilityLabel="Số tiền mục tiêu"
-              keyboardType="number-pad"
-              value={targetText}
-              onChangeText={setTargetText}
-              style={styles.input}
-            />
+            <View style={styles.readOnly}>
+              <Text style={styles.label}>Đã tiết kiệm</Text>
+              <View style={styles.progressHeader}>
+                <Text style={styles.value}>{formatVnd(savedVnd)}</Text>
+                <Text style={styles.progressLabel}>{percent}%</Text>
+              </View>
+              <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${percent}%` }]} /></View>
+              <Text style={styles.label}>Mục tiêu {formatVnd(targetVnd ?? goal.targetVnd)}</Text>
+            </View>
+            <View style={styles.fieldRow}>
+              <View style={styles.field}>
+                <Text style={styles.label}>Số tiền thực tế</Text>
+                <View style={styles.readOnlyField}>
+                  <Text accessibilityLabel={`Số tiền thực tế ${formatVnd(cashVnd)}, chỉ đọc`} style={styles.fieldValue}>
+                    {formatVnd(cashVnd)}
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.field}>
+                <Text style={styles.label}>Số tiền mục tiêu (₫)</Text>
+                <TextInput accessibilityLabel="Số tiền mục tiêu" keyboardType="number-pad" value={targetText} onChangeText={setTargetText} style={styles.input} />
+              </View>
+            </View>
             {targetError ? <Text style={styles.error}>{targetError}</Text> : null}
 
             <Text style={styles.label}>Hạn mục tiêu</Text>
-            <TextInput
-              accessibilityLabel="Hạn mục tiêu"
-              placeholder="YYYY-MM-DD"
-              value={deadline}
-              onChangeText={setDeadline}
-              autoCapitalize="none"
-              style={styles.input}
-            />
+            <View style={styles.dateRow}>
+              <TextInput accessibilityLabel="Hạn mục tiêu" placeholder="YYYY-MM-DD" placeholderTextColor={colors.muted} value={deadline} onChangeText={setDeadline} autoCapitalize="none" style={[styles.input, styles.dateInput]} />
+              <Pressable accessibilityRole="button" accessibilityLabel="Chọn ngày hoàn thành" onPress={() => setDatePickerOpen(true)} style={styles.backButton}>
+                <AppIcon name="calendar" color={colors.primary} />
+              </Pressable>
+            </View>
             {deadlineError ? <Text style={styles.error}>{deadlineError}</Text> : null}
 
             {plan ? <Recommendation plan={plan} /> : null}
 
-            <View style={styles.actions}>
-              <Pressable accessibilityRole="button" accessibilityLabel="Hủy" onPress={onCancel} style={[styles.button, styles.secondary]}>
-                <Text style={styles.secondaryText}>Hủy</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Lưu mục tiêu"
-                accessibilityState={{ disabled: !valid }}
-                disabled={!valid}
-                onPress={() => {
-                  if (valid) onSave({ targetVnd, deadline: deadline.trim() });
-                }}
-                style={[styles.button, styles.primary, !valid && styles.disabled]}
-              >
-                <Text style={styles.primaryText}>Lưu mục tiêu</Text>
-              </Pressable>
-            </View>
           </View>
         </ScrollView>
+        <View style={styles.actions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Lưu mục tiêu"
+            accessibilityState={{ disabled: !valid }}
+            disabled={!valid}
+            onPress={() => {
+              if (valid) onSave({ targetVnd, deadline: deadline.trim() });
+            }}
+            style={[styles.button, styles.primary, !valid && styles.disabled]}
+          >
+            <Text style={styles.primaryText}>Lưu mục tiêu</Text>
+          </Pressable>
+        </View>
+        <GoalDeadlinePickerModal
+          visible={datePickerOpen}
+          selectedDate={deadline}
+          today={today}
+          onCancel={() => setDatePickerOpen(false)}
+          onConfirm={(date) => { setDeadline(date); setDatePickerOpen(false); }}
+        />
       </SafeAreaView>
     </Modal>
   );
 }
 
 function Recommendation({ plan }: { plan: SavingsRecommendation }) {
+  const colors = useComponentColors();
+  const styles = makeStyles(colors);
   return (
     <View style={styles.recommendation}>
       <Text style={styles.label}>Mức tiết kiệm đề xuất</Text>
@@ -108,6 +133,8 @@ function Recommendation({ plan }: { plan: SavingsRecommendation }) {
 }
 
 function RecommendationBody({ plan }: { plan: SavingsRecommendation }) {
+  const colors = useComponentColors();
+  const styles = makeStyles(colors);
   switch (plan.status) {
     case 'completed':
       return <Text style={styles.value}>Đã đạt mục tiêu</Text>;
@@ -125,7 +152,7 @@ function RecommendationBody({ plan }: { plan: SavingsRecommendation }) {
     case 'on_track':
       return (
         <>
-          <Text style={styles.value}>{formatVnd(plan.dailyVnd)} / ngày</Text>
+          <Text style={styles.recommendationValue}>{formatVnd(plan.dailyVnd)} / ngày</Text>
           <Text style={styles.body}>
             {formatVnd(plan.thirtyDayVnd)} / tháng (30 ngày) · còn {plan.savingDays} ngày
           </Text>
@@ -134,25 +161,36 @@ function RecommendationBody({ plan }: { plan: SavingsRecommendation }) {
   }
 }
 
-const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.5)' },
-  scrollContent: { flexGrow: 1, justifyContent: 'flex-end' },
-  sheet: { backgroundColor: colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, gap: 10 },
-  heading: { ...type.heading, color: colors.text, marginBottom: 6 },
-  readOnly: { backgroundColor: colors.background, borderRadius: 12, padding: 12, gap: 4 },
+const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
+  overlay: { flex: 1, backgroundColor: colors.background },
+  scrollContent: { flexGrow: 1 },
+  sheet: { backgroundColor: colors.background, padding: 16, gap: 10 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  heading: { ...type.heading, color: colors.text, flex: 1 },
+  backButton: { width: 48, height: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.borderStrong, alignItems: 'center', justifyContent: 'center' },
+  readOnly: { backgroundColor: colors.surface, borderRadius: 16, padding: 14, gap: 7, borderWidth: 1, borderColor: colors.borderStrong },
+  progressHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  progressLabel: { ...type.captionBold, color: colors.primary, paddingVertical: 4, paddingHorizontal: 10, borderRadius: 20, backgroundColor: colors.primaryTint },
+  progressTrack: { height: 5, borderRadius: 4, backgroundColor: colors.borderStrong, overflow: 'hidden' },
+  progressFill: { height: '100%', backgroundColor: colors.primary },
+  fieldRow: { flexDirection: 'row', gap: 8 },
+  field: { flex: 1, gap: 5 },
+  readOnlyField: { minHeight: 48, backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.borderStrong, paddingHorizontal: 10, justifyContent: 'center' },
+  fieldValue: { ...type.bodyBold, color: colors.text, fontSize: 13 },
+  dateRow: { flexDirection: 'row', gap: 8 },
+  dateInput: { flex: 1 },
   label: { ...type.caption, color: colors.muted },
   value: { ...type.heading, color: colors.text },
+  recommendationValue: { ...type.title, color: colors.primary },
   body: { ...type.body, color: colors.text },
   caption: { ...type.caption, color: colors.muted },
-  input: { ...type.body, minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 12, color: colors.text },
+  input: { ...type.body, minHeight: 48, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface, borderRadius: 12, paddingHorizontal: 12, color: colors.text },
   error: { ...type.caption, color: colors.danger },
   overdue: { color: colors.danger },
-  recommendation: { borderLeftWidth: 3, borderLeftColor: colors.savings, paddingLeft: 12, gap: 2, marginTop: 6 },
-  actions: { flexDirection: 'row', gap: 12, marginTop: 10 },
+  recommendation: { backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.borderStrong, padding: 14, gap: 7 },
+  actions: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.border },
   button: { flex: 1, minHeight: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   primary: { backgroundColor: colors.savings },
-  secondary: { borderWidth: 1, borderColor: colors.border },
   disabled: { opacity: 0.5 },
   primaryText: { ...type.body, fontWeight: '600', color: colors.surface },
-  secondaryText: { ...type.body, fontWeight: '600', color: colors.text },
 });

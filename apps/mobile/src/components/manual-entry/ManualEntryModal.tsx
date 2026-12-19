@@ -13,7 +13,9 @@ import { isApiError } from '../../api/errors';
 import { useOptionalAuth } from '../../auth/AuthContext';
 import { useLedger } from '../../context/LedgerContext';
 import { formatVndDigits } from '../../format';
-import { colors, type } from '../../theme';
+import { type } from '../../theme';
+import { useComponentColors, useThemeMode } from '../../context/ThemeContext';
+import { StatusBar } from 'expo-status-bar';
 import { todayInVietnam } from '../../savings/goal';
 import {
   CATEGORIES,
@@ -25,6 +27,12 @@ import {
 } from '../../types/transaction';
 import { CategoryPickerModal } from './CategoryPickerModal';
 import { VirtualNumpad } from './VirtualNumpad';
+import { AppIcon, type AppIconName } from '../AppIcon';
+
+const CATEGORY_ICONS: Record<CategoryId, AppIconName> = {
+  food: 'fork', transport: 'bike', shopping: 'bag', bills: 'receipt',
+  education: 'book', entertainment: 'game', other: 'wallet',
+};
 
 interface ManualEntryModalProps {
   visible?: boolean;
@@ -32,6 +40,9 @@ interface ManualEntryModalProps {
 }
 
 export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
+  const colors = useComponentColors();
+  const { palette } = useThemeMode();
+  const styles = makeStyles(colors);
   const auth = useOptionalAuth();
   const isApiConfigured = auth?.isApiConfigured ?? false;
   const {
@@ -193,6 +204,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
       animationType="slide"
       onRequestClose={() => { if (!saving.current) handleClose(); }}
     >
+      <StatusBar style={palette.statusBarStyle} />
       <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
         {/* Top Header with >= 48dp Back Button */}
         <View style={styles.topHeader}>
@@ -273,9 +285,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
                   { backgroundColor: selectedCategory.backgroundColor },
                 ]}
               >
-                <Text style={styles.fieldIconSymbol}>
-                  {selectedCategory.iconSymbol}
-                </Text>
+                <AppIcon name={CATEGORY_ICONS[selectedCategory.id]} color={selectedCategory.color} size={24} />
               </View>
 
               <View style={styles.fieldInfo}>
@@ -294,7 +304,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
             {/* Note Input Row */}
             <View style={styles.formRow}>
               <View style={[styles.fieldIconBox, styles.noteIconBg]}>
-                <Text style={styles.fieldIconSymbol}>📝</Text>
+                <AppIcon name="edit" color={palette.primary} size={21} />
               </View>
 
               <View style={styles.fieldInfo}>
@@ -329,11 +339,15 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
               </Pressable>
 
               <View style={styles.dateValueGroup}>
-                <Text style={styles.calendarIcon}>📅</Text>
-                <Text style={styles.dateValueText} testID="manual-entry-date-value">
-                  {!isApiConfigured && entryDate === '2024-07-10'
-                    ? 'Hôm nay (10 tháng 7, 2024)'
-                    : formatVietnameseDate(entryDate)}
+                <AppIcon name="calendar" color={palette.primary} size={16} />
+                <Text
+                  accessibilityLabel={formatVietnameseDate(entryDate)}
+                  numberOfLines={2}
+                  style={styles.dateValueText}
+                  testID="manual-entry-date-value"
+                >
+                  {entryDate === todayInVietnam() || (!isApiConfigured && entryDate === '2024-07-10') ? 'Hôm nay\n' : ''}
+                  {entryDate.split('-').reverse().join('/')}
                 </Text>
               </View>
 
@@ -357,7 +371,9 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
             onDeletePress={handleDeletePress}
           />
 
-          {/* Submit Action Button */}
+        </ScrollView>
+
+        <View style={styles.saveFooter}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={isSaving ? 'Đang lưu khoản chi' : saveLabel}
@@ -376,7 +392,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
               {isSaving ? 'Đang lưu...' : saveLabel}
             </Text>
           </Pressable>
-        </ScrollView>
+        </View>
 
         {/* Category Picker Modal */}
         <CategoryPickerModal
@@ -390,7 +406,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -399,8 +415,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 4,
   },
   backButton: {
     minWidth: 48,
@@ -426,21 +442,21 @@ const styles = StyleSheet.create({
     width: 48,
   },
   accentDivider: {
-    height: 3,
-    backgroundColor: colors.accentBlue,
+    height: 1,
+    backgroundColor: colors.borderStrong,
     marginHorizontal: 20,
     borderRadius: 2,
     marginBottom: 8,
   },
   scrollContent: {
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingBottom: 24,
-    gap: 16,
+    gap: 10,
   },
   amountSection: {
     alignItems: 'center',
-    paddingVertical: 16,
-    gap: 10,
+    paddingVertical: 8,
+    gap: 7,
   },
   amountLabel: {
     ...type.captionBold,
@@ -488,9 +504,9 @@ const styles = StyleSheet.create({
   },
   formCard: {
     backgroundColor: colors.surface,
-    borderRadius: 20,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     paddingHorizontal: 16,
     paddingVertical: 4,
     shadowColor: colors.shadow,
@@ -502,7 +518,7 @@ const styles = StyleSheet.create({
   formRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 12,
+    paddingVertical: 8,
     gap: 12,
   },
   fieldIconBox: {
@@ -514,9 +530,6 @@ const styles = StyleSheet.create({
   },
   noteIconBg: {
     backgroundColor: colors.surfaceSubtle,
-  },
-  fieldIconSymbol: {
-    fontSize: 20,
   },
   fieldInfo: {
     flex: 1,
@@ -558,17 +571,23 @@ const styles = StyleSheet.create({
   dateLabel: {
     ...type.body,
     color: colors.muted,
-    fontSize: 14,
+    fontSize: 12,
+    maxWidth: 90,
   },
   dateControls: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
+    flexGrow: 1,
     flexShrink: 1,
+    flexBasis: 0,
+    minWidth: 0,
   },
   dateStepButton: {
     minWidth: 48,
     minHeight: 48,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 12,
@@ -584,17 +603,20 @@ const styles = StyleSheet.create({
   dateValueGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
+    flexGrow: 1,
     flexShrink: 1,
-  },
-  calendarIcon: {
-    fontSize: 16,
+    flexBasis: 0,
+    minWidth: 0,
   },
   dateValueText: {
     ...type.bodyBold,
     color: colors.text,
-    fontSize: 13,
+    fontSize: 11,
+    lineHeight: 16,
+    flex: 1,
   },
+  saveFooter: { paddingHorizontal: 16, paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.background },
   saveButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -602,7 +624,7 @@ const styles = StyleSheet.create({
     gap: 8,
     height: 54,
     backgroundColor: colors.primaryButton,
-    borderRadius: 16,
+    borderRadius: 12,
     marginTop: 4,
     shadowColor: colors.shadow,
     shadowOffset: { width: 0, height: 4 },
