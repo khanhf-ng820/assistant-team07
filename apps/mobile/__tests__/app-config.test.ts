@@ -84,25 +84,37 @@ it('declares iOS LSApplicationQueriesSchemes and Android <queries> for ride-hail
   ).toEqual(['grab', 'be', 'begroup', 'xanhsm']);
 });
 
-it('configures a 1024x1024 8-bit RGB PNG app icon and matching Android adaptiveIcon (#174)', () => {
+function expectSquareRgbPng(relativePath: string): void {
+  const iconPath = path.resolve(process.cwd(), relativePath);
+  expect(fs.existsSync(iconPath)).toBe(true);
+
+  const png = fs.readFileSync(iconPath);
+  const signature = png.subarray(0, 8);
+  const chunkType = png.toString('ascii', 12, 16);
+  const width = png.readUInt32BE(16);
+  const height = png.readUInt32BE(20);
+  const bitDepth = png.readUInt8(24);
+  const colorType = png.readUInt8(25); // 2 = RGB (no alpha channel)
+
+  expect(signature).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  expect(chunkType).toBe('IHDR');
+  expect(width).toBe(1024);
+  expect(height).toBe(1024);
+  expect(bitDepth).toBe(8);
+  expect(colorType).toBe(2);
+}
+
+it('configures 1024x1024 8-bit RGB PNG app icon and safe-area Android adaptiveIcon (#174)', () => {
   const { exp } = getConfig(process.cwd(), { isPublicConfig: true });
 
   expect(exp.icon).toBe('./assets/icon.png');
   expect(exp.android?.adaptiveIcon).toEqual(
     expect.objectContaining({
-      foregroundImage: './assets/icon.png',
+      foregroundImage: './assets/adaptive-icon.png',
       backgroundColor: '#FFFFFF',
     })
   );
 
-  const iconPath = path.resolve(process.cwd(), exp.icon!);
-  expect(fs.existsSync(iconPath)).toBe(true);
-
-  const png = fs.readFileSync(iconPath);
-  expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-  expect(png.toString('ascii', 12, 16)).toBe('IHDR');
-  expect(png.readUInt32BE(16)).toBe(1024);
-  expect(png.readUInt32BE(20)).toBe(1024);
-  expect(png.readUInt8(24)).toBe(8);
-  expect(png.readUInt8(25)).toBe(2);
+  expectSquareRgbPng(exp.icon!);
+  expectSquareRgbPng(exp.android!.adaptiveIcon!.foregroundImage!);
 });

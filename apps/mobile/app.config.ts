@@ -12,7 +12,7 @@ const config: ExpoConfig = {
   android: {
     package: 'com.carenta.app',
     adaptiveIcon: {
-      foregroundImage: './assets/icon.png',
+      foregroundImage: './assets/adaptive-icon.png',
       backgroundColor: '#FFFFFF',
     },
   },
