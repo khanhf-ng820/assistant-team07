@@ -9,7 +9,13 @@ const config: ExpoConfig = {
   userInterfaceStyle: 'light',
   platforms: ['android', 'ios'],
   icon: './assets/icon.png',
-  android: { package: 'com.carenta.app' },
+  android: {
+    package: 'com.carenta.app',
+    adaptiveIcon: {
+      foregroundImage: './assets/icon.png',
+      backgroundColor: '#FFFFFF',
+    },
+  },
   ios: {
     infoPlist: {
       LSApplicationQueriesSchemes: ['grab', 'be', 'begroup', 'xanhsm'],
