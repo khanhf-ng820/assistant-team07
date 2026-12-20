@@ -4,9 +4,9 @@ import React from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
-import StatsScreen from '../app/(tabs)/index';
+import MenuScreen from '../app/(tabs)/index';
+import StatsScreen from '../app/(tabs)/stats';
 import SavingsScreen from '../app/(tabs)/savings';
-import MenuScreen from '../app/(tabs)/menu';
 import AiChatRoute from '../app/ai-chat';
 import { AiChatboxScreen } from '../src/components/ai-chat/AiChatboxScreen';
 import { type ChatTurnResponse } from '../src/api/contracts';
@@ -181,15 +181,15 @@ describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
       {
         _layout: RootLayout,
         '(tabs)/_layout': TabsLayout,
-        '(tabs)/index': StatsScreen,
-        '(tabs)/menu': MenuScreen,
+        '(tabs)/index': MenuScreen,
+        '(tabs)/stats': StatsScreen,
         '(tabs)/savings': SavingsScreen,
         'ai-chat': AiChatRoute,
       },
       { initialUrl: '/' }
     );
 
-    await fireEvent.press(screen.getByRole('tab', { name: 'Menu' }));
+    expect(screen.getByRole('tab', { name: 'Menu' })).toBeSelected();
     await fireEvent.press(screen.getByTestId('hub-ask-ai-button'));
 
     await waitFor(() => {

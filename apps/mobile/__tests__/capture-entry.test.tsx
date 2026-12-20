@@ -2,7 +2,8 @@ import { fireEvent, renderRouter, screen, testRouter } from 'expo-router/testing
 import { waitFor } from '@testing-library/react-native';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
-import StatsScreen from '../app/(tabs)/index';
+import MenuScreen from '../app/(tabs)/index';
+import StatsScreen from '../app/(tabs)/stats';
 import SavingsScreen from '../app/(tabs)/savings';
 import CaptureIndex from '../app/capture/index';
 import CaptureOcr from '../app/capture/ocr';
@@ -32,7 +33,8 @@ jest.mock('../src/voice/voiceRecorderAdapter', () => ({
 const routes = {
   _layout: RootLayout,
   '(tabs)/_layout': TabsLayout,
-  '(tabs)/index': StatsScreen,
+  '(tabs)/index': MenuScreen,
+  '(tabs)/stats': StatsScreen,
   '(tabs)/savings': SavingsScreen,
   'capture/index': CaptureIndex,
   'capture/ocr': CaptureOcr,
@@ -68,7 +70,7 @@ it('returns home after leaving the OCR capture entry', async () => {
   await fireEvent.press(screen.getByRole('button', { name: 'Quay lại' }));
 
   expect(screen).toHavePathname('/');
-  expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();
+  expect(screen.getByRole('tab', { name: 'Menu' })).toBeSelected();
 });
 
 it('opens ManualEntryModal from carenta://capture/manual and restores home on back', async () => {
@@ -80,7 +82,7 @@ it('opens ManualEntryModal from carenta://capture/manual and restores home on ba
 
   await fireEvent.press(screen.getByTestId('manual-entry-back'));
   expect(screen.queryByText('Thêm khoản chi')).toBeNull();
-  expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();
+  expect(screen.getByRole('tab', { name: 'Menu' })).toBeSelected();
 });
 
 it('resolves App Actions feature parameter query to the matching capture route', async () => {
@@ -112,27 +114,27 @@ it.each([
     await renderRouter(routes, { initialUrl: url });
 
     expect(screen).toHavePathname('/');
-    expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();
+    expect(screen.getByRole('tab', { name: 'Menu' })).toBeSelected();
   },
 );
 
-it('returns to the Statistics tab after cancelling Voice Capture opened from a deep link', async () => {
+it('returns to the Menu tab after cancelling Voice Capture opened from a deep link', async () => {
   await renderRouter(routes, { initialUrl: capturePath('voice') });
 
   await fireEvent.press(await screen.findByRole('button', { name: 'Hủy ghi âm' }));
 
   await waitFor(() => expect(screen).toHavePathname('/'));
-  expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();
+  expect(screen.getByRole('tab', { name: 'Menu' })).toBeSelected();
   expect(screen.queryByRole('button', { name: 'Dừng ghi âm' })).toBeNull();
 });
 
-it('returns to the Statistics tab after closing Voice Capture opened from a deep link', async () => {
+it('returns to the Menu tab after closing Voice Capture opened from a deep link', async () => {
   await renderRouter(routes, { initialUrl: capturePath('voice') });
 
   await fireEvent.press(screen.getByRole('button', { name: 'Đóng ghi âm' }));
 
   await waitFor(() => expect(screen).toHavePathname('/'));
-  expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();
+  expect(screen.getByRole('tab', { name: 'Menu' })).toBeSelected();
 });
 
 it('returns home after dismissing Voice Capture opened while the app is running', async () => {
@@ -143,5 +145,5 @@ it('returns home after dismissing Voice Capture opened while the app is running'
   await fireEvent.press(await screen.findByRole('button', { name: 'Hủy ghi âm' }));
 
   await waitFor(() => expect(screen).toHavePathname('/'));
-  expect(screen.getByRole('tab', { name: 'Thống kê' })).toBeSelected();
+  expect(screen.getByRole('tab', { name: 'Menu' })).toBeSelected();
 });

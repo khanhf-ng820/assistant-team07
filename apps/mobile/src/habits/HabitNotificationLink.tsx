@@ -30,7 +30,7 @@ function NotificationListener() {
       return;
     }
     clearLastNotificationResponse();
-    router.navigate('/');
+    router.navigate('/stats');
   }, [navigationKey, owner, response, router]);
   return null;
 }
