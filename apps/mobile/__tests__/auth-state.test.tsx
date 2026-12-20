@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Pressable, Text, View } from 'react-native';
-import StatsScreen from '../app/(tabs)/index';
+import StatsScreen from '../app/(tabs)/stats';
 
 jest.mock('expo-router', () => ({
   ...jest.requireActual('expo-router'),

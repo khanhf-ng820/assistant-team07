@@ -97,7 +97,7 @@ export const darkColors = {
   dangerSoft: 'rgba(239, 68, 68, 0.16)',
   amber: '#F59E0B',
   amberSoft: 'rgba(245, 158, 11, 0.16)',
-  info: '#3B82F6',
+  info: '#60A5FA',
   infoSoft: 'rgba(59, 130, 246, 0.16)',
   overlay: 'rgba(0, 0, 0, 0.7)',
 } as const;

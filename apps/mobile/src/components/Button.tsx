@@ -172,6 +172,7 @@ export function Button({
             <Text
               style={[
                 typography.bodyBold,
+                styles.label,
                 { color: textColors[variant] },
                 disabled && { color: colors.muted },
                 textStyle,
@@ -206,6 +207,10 @@ const styles = StyleSheet.create({
   },
   disabled: {
     opacity: 0.5,
+  },
+  label: {
+    flexShrink: 1,
+    textAlign: 'center',
   },
 });
 

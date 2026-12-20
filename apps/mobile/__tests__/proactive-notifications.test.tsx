@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
 import { AppState, AppStateStatus, Pressable, StyleSheet, Text } from 'react-native';
+import { ThemeToggleButton } from '../src/components/ThemeToggleButton';
 import { DayTransactionsSheet } from '../src/components/calendar/DayTransactionsSheet';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
 import { BudgetRecoveryModal } from '../src/components/notifications/BudgetRecoveryModal';
@@ -8,9 +9,12 @@ import { NotificationSettingsModal } from '../src/components/notifications/Notif
 import { ProactiveAlertBannerList } from '../src/components/notifications/ProactiveAlertBannerList';
 import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
 import { NotificationProvider, useNotifications } from '../src/context/NotificationContext';
+import { ThemeProvider, type ThemeStorage } from '../src/context/ThemeContext';
 import {
   EVENING_CHECKIN_MESSAGE,
+  EVENING_CHECKIN_TITLE,
   GENERIC_SCHEDULED_REMINDER_BODY,
+  OVERSPENDING_ALERT_TITLE,
   OVERSPENDING_PRIVATE_PUSH_MESSAGE,
   ReminderPreferences,
   ServerBudgetRecoveryInput,
@@ -21,7 +25,7 @@ import {
   ReminderPreferencesStorage,
   ReminderStorageError,
 } from '../src/notifications/localNotifications';
-import { colors } from '../src/theme';
+import { colors, darkPalette, getComponentColors, type ThemeMode } from '../src/theme';
 
 function createMemoryStorage(
   initial: ReminderPreferences | null = null
@@ -121,23 +125,32 @@ function HarnessControls() {
 
 const DEFAULT_TEST_NOW = () => new Date('2024-07-10T20:15:00+07:00');
 
+const noopThemeStorage: ThemeStorage = {
+  getMode: async () => null,
+  setMode: async () => {},
+};
+
 function TestApp({
   adapter,
   storage,
   nowProvider = DEFAULT_TEST_NOW,
   serverBudgetSummary,
+  initialThemeMode,
+  showThemeToggle = false,
 }: {
   adapter: NotificationAdapter;
   storage?: ReminderPreferencesStorage;
   nowProvider?: () => Date;
   serverBudgetSummary?: ServerBudgetRecoveryInput | null;
+  initialThemeMode?: ThemeMode;
+  showThemeToggle?: boolean;
 }) {
   const resolvedStorage = React.useMemo(
     () => storage ?? createMemoryStorage(),
     [storage]
   );
 
-  return (
+  const appTree = (
     <LedgerProvider initialDate="2024-07-10">
       <NotificationProvider
         adapter={adapter}
@@ -145,6 +158,7 @@ function TestApp({
         nowProvider={nowProvider}
         serverBudgetSummary={serverBudgetSummary}
       >
+        {showThemeToggle ? <ThemeToggleButton /> : null}
         <HarnessControls />
         <ProactiveAlertBannerList />
         <BudgetRecoveryModal />
@@ -154,6 +168,16 @@ function TestApp({
       </NotificationProvider>
     </LedgerProvider>
   );
+
+  if (initialThemeMode) {
+    return (
+      <ThemeProvider initialMode={initialThemeMode} storage={noopThemeStorage}>
+        {appTree}
+      </ThemeProvider>
+    );
+  }
+
+  return appTree;
 }
 
 describe('Phase 3 proactive push notifications & overspending alert UI', () => {
@@ -713,5 +737,199 @@ describe('Phase 3 proactive push notifications & overspending alert UI', () => {
     const errorBannerText = screen.getByText('Lỗi bộ nhớ');
     const errorTextStyle = StyleSheet.flatten(errorBannerText.props.style);
     expect(contrast(errorTextStyle.color, colors.dangerLight)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  const parseHexRgb = (hex: string): [number, number, number] => {
+    const clean = hex.replace('#', '');
+    return [
+      parseInt(clean.slice(0, 2), 16),
+      parseInt(clean.slice(2, 4), 16),
+      parseInt(clean.slice(4, 6), 16),
+    ];
+  };
+
+  const resolveColorOver = (color: string, backgroundHex: string): [number, number, number] => {
+    if (color.startsWith('#')) {
+      return parseHexRgb(color);
+    }
+    const match = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+    if (!match) {
+      throw new Error(`Unsupported color format in contrast check: ${color}`);
+    }
+    const r = Number(match[1]);
+    const g = Number(match[2]);
+    const b = Number(match[3]);
+    const alpha = match[4] !== undefined ? Number(match[4]) : 1;
+    const [bgR, bgG, bgB] = parseHexRgb(backgroundHex);
+    return [
+      Math.round(r * alpha + bgR * (1 - alpha)),
+      Math.round(g * alpha + bgG * (1 - alpha)),
+      Math.round(b * alpha + bgB * (1 - alpha)),
+    ];
+  };
+
+  const getRelativeLuminance = ([r, g, b]: [number, number, number]): number => {
+    const linearize = (channel: number) => {
+      const srgb = channel / 255;
+      return srgb <= 0.03928 ? srgb / 12.92 : Math.pow((srgb + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
+  };
+
+  const getContrastRatio = (fg: string, bg: string, containerHex = bg): number => {
+    const resolvedBg = resolveColorOver(bg, containerHex);
+    const bgAsHex = `#${resolvedBg.map((c) => c.toString(16).padStart(2, '0')).join('')}`;
+    const fgLum = getRelativeLuminance(resolveColorOver(fg, bgAsHex));
+    const bgLum = getRelativeLuminance(resolvedBg);
+    return (Math.max(fgLum, bgLum) + 0.05) / (Math.min(fgLum, bgLum) + 0.05);
+  };
+
+  it('adapts danger overspending banner and smart reminder settings bar to dark mode and runtime toggle', async () => {
+    const darkColors = getComponentColors(darkPalette);
+    const { adapter } = createMockAdapter();
+
+    await render(<TestApp adapter={adapter} initialThemeMode="dark" showThemeToggle />);
+
+    const banner = await screen.findByTestId('alert-banner-overspending');
+    const settingsBar = screen.getByTestId('open-notification-settings-button');
+    const badge = screen.getByTestId('alert-badge-overspending');
+    const primaryAction = screen.getByTestId('alert-primary-action-overspending');
+    const dismissButton = screen.getByTestId('alert-dismiss-overspending');
+
+    expect(StyleSheet.flatten(settingsBar.props.style)).toMatchObject({
+      backgroundColor: darkColors.surface,
+      borderColor: darkColors.border,
+    });
+    const settingsTitleStyle = StyleSheet.flatten(screen.getByText('Nhắc nhở thông minh').props.style);
+    const settingsSummaryStyle = StyleSheet.flatten(
+      screen.getByTestId('notification-settings-summary').props.style
+    );
+    expect(settingsTitleStyle.color).toBe(darkColors.text);
+    expect(settingsSummaryStyle.color).toBe(darkColors.muted);
+    expect(StyleSheet.flatten(screen.getByText('›').props.style).color).toBe(darkColors.muted);
+
+    expect(StyleSheet.flatten(banner.props.style)).toMatchObject({
+      backgroundColor: darkColors.dangerLight,
+      borderColor: darkColors.dangerSoft,
+    });
+    expect(StyleSheet.flatten(badge.props.style).backgroundColor).toBe(darkColors.dangerSoft);
+    expect(StyleSheet.flatten(primaryAction.props.style).backgroundColor).toBe(
+      darkColors.dangerText
+    );
+    expect(StyleSheet.flatten(dismissButton.props.style)).toMatchObject({
+      backgroundColor: darkColors.surface,
+      borderColor: darkColors.border,
+    });
+
+    const dangerTitleStyle = StyleSheet.flatten(screen.getByText(OVERSPENDING_ALERT_TITLE).props.style);
+    const dangerMsgStyle = StyleSheet.flatten(
+      screen.getByTestId('alert-message-overspending').props.style
+    );
+    const primaryActionTextStyle = StyleSheet.flatten(
+      screen.getByText('Xem kế hoạch điều chỉnh').props.style
+    );
+    const dismissTextStyle = StyleSheet.flatten(screen.getByText('Bỏ qua').props.style);
+
+    expect(
+      getContrastRatio(dangerTitleStyle.color, darkColors.dangerLight, darkPalette.background)
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      getContrastRatio(dangerMsgStyle.color, darkColors.dangerLight, darkPalette.background)
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      getContrastRatio(primaryActionTextStyle.color, darkColors.dangerText)
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(getContrastRatio(dismissTextStyle.color, darkColors.surface)).toBeGreaterThanOrEqual(
+      4.5
+    );
+    expect(getContrastRatio(settingsTitleStyle.color, darkColors.surface)).toBeGreaterThanOrEqual(
+      4.5
+    );
+    expect(
+      getContrastRatio(settingsSummaryStyle.color, darkColors.surface)
+    ).toBeGreaterThanOrEqual(4.5);
+
+    // Toggle to light mode at runtime without remounting
+    await fireEvent.press(screen.getByTestId('theme-toggle-button'));
+
+    expect(StyleSheet.flatten(screen.getByTestId('open-notification-settings-button').props.style)).toMatchObject({
+      backgroundColor: colors.surface,
+      borderColor: colors.border,
+    });
+    expect(StyleSheet.flatten(screen.getByTestId('alert-banner-overspending').props.style)).toMatchObject({
+      backgroundColor: colors.dangerLight,
+      borderColor: colors.dangerSoft,
+    });
+    expect(StyleSheet.flatten(screen.getByTestId('alert-badge-overspending').props.style).backgroundColor).toBe(
+      colors.dangerSoft
+    );
+    expect(StyleSheet.flatten(screen.getByTestId('alert-primary-action-overspending').props.style).backgroundColor).toBe(
+      colors.dangerText
+    );
+    expect(StyleSheet.flatten(screen.getByTestId('alert-dismiss-overspending').props.style)).toMatchObject({
+      backgroundColor: colors.surface,
+      borderColor: colors.border,
+    });
+  });
+
+  it('adapts warning evening check-in banner to dark mode and runtime toggle with AA contrast', async () => {
+    const darkColors = getComponentColors(darkPalette);
+    const { adapter } = createMockAdapter();
+
+    await render(<TestApp adapter={adapter} initialThemeMode="dark" showThemeToggle />);
+    await fireEvent.press(screen.getByTestId('select-empty-day-16'));
+
+    const warningBanner = await screen.findByTestId('alert-banner-evening_checkin');
+    const badge = screen.getByTestId('alert-badge-evening_checkin');
+    const primaryAction = screen.getByTestId('alert-primary-action-evening_checkin');
+    const dismissButton = screen.getByTestId('alert-dismiss-evening_checkin');
+
+    expect(StyleSheet.flatten(warningBanner.props.style)).toMatchObject({
+      backgroundColor: darkColors.warningLight,
+      borderColor: darkColors.warningBorder,
+    });
+    expect(StyleSheet.flatten(badge.props.style).backgroundColor).toBe(darkColors.warningSoft);
+    expect(StyleSheet.flatten(primaryAction.props.style).backgroundColor).toBe(
+      darkColors.warningText
+    );
+    expect(StyleSheet.flatten(dismissButton.props.style).backgroundColor).toBe(darkColors.surface);
+
+    const warningTitleStyle = StyleSheet.flatten(
+      screen.getByText(EVENING_CHECKIN_TITLE).props.style
+    );
+    const warningMsgStyle = StyleSheet.flatten(
+      screen.getByTestId('alert-message-evening_checkin').props.style
+    );
+    const primaryTextStyle = StyleSheet.flatten(screen.getByText('Ghi chi tiêu ngay').props.style);
+    const dismissTextStyle = StyleSheet.flatten(screen.getByText('Bỏ qua').props.style);
+
+    expect(warningTitleStyle.color).toBe(darkColors.warningText);
+    expect(warningMsgStyle.color).toBe(darkColors.text);
+    expect(
+      getContrastRatio(warningTitleStyle.color, darkColors.warningLight, darkPalette.background)
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      getContrastRatio(warningMsgStyle.color, darkColors.warningLight, darkPalette.background)
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(getContrastRatio(primaryTextStyle.color, darkColors.warningText)).toBeGreaterThanOrEqual(
+      4.5
+    );
+    expect(getContrastRatio(dismissTextStyle.color, darkColors.surface)).toBeGreaterThanOrEqual(
+      4.5
+    );
+
+    // Toggle to light mode at runtime without remounting
+    await fireEvent.press(screen.getByTestId('theme-toggle-button'));
+
+    expect(StyleSheet.flatten(screen.getByTestId('alert-banner-evening_checkin').props.style)).toMatchObject({
+      backgroundColor: colors.warningLight,
+      borderColor: colors.warningBorder,
+    });
+    expect(StyleSheet.flatten(screen.getByTestId('alert-badge-evening_checkin').props.style).backgroundColor).toBe(
+      colors.warningSoft
+    );
+    expect(StyleSheet.flatten(screen.getByTestId('alert-primary-action-evening_checkin').props.style).backgroundColor).toBe(
+      colors.warningText
+    );
   });
 });

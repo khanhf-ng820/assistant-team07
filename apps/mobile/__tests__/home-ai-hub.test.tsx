@@ -4,9 +4,9 @@ import React from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
-import StatsScreen from '../app/(tabs)/index';
+import MenuScreen from '../app/(tabs)/index';
+import StatsScreen from '../app/(tabs)/stats';
 import SavingsScreen from '../app/(tabs)/savings';
-import MenuScreen from '../app/(tabs)/menu';
 import TransactionsHistoryScreen from '../app/transactions';
 import { GreetingHeader } from '../src/components/dashboard/GreetingHeader';
 import { HomeAiHubSection } from '../src/components/dashboard/HomeAiHubSection';
@@ -229,14 +229,17 @@ describe('HomeAiHubSection (Issue #161)', () => {
       {
         _layout: RootLayout,
         '(tabs)/_layout': TabsLayout,
-        '(tabs)/index': StatsScreen,
-        '(tabs)/menu': MenuScreen,
+        '(tabs)/index': MenuScreen,
+        '(tabs)/stats': StatsScreen,
         '(tabs)/savings': SavingsScreen,
         transactions: TransactionsHistoryScreen,
       },
       { initialUrl: '/' }
     );
 
+    expect(screen.getByTestId('home-ai-hub-section')).toBeVisible();
+
+    await fireEvent.press(screen.getByRole('tab', { name: 'Thống kê' }));
     expect(screen.getByTestId('greeting-header')).toBeVisible();
     expect(screen.getByTestId('view-detailed-calendar-button')).toBeVisible();
     expect(screen.getByTestId('view-reports-button')).toBeVisible();
