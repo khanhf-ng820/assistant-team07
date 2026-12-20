@@ -1,8 +1,13 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { type AiChatMessage } from '../../ai-chat/chatAssistant';
+import {
+  type MarkdownBlock,
+  type MarkdownInlineToken,
+  parseChatMarkdown,
+} from '../../ai-chat/chatMarkdown';
 import { useThemeMode } from '../../context/ThemeContext';
-import { type ThemePalette, radius, spacing, typography } from '../../theme';
+import { type ThemePalette, fontFamilies, radius, spacing, typography } from '../../theme';
 
 export interface AiChatMessageBubbleProps {
   message: AiChatMessage;
@@ -12,6 +17,86 @@ export function AiChatMessageBubble({ message }: AiChatMessageBubbleProps) {
   const { palette } = useThemeMode();
   const styles = useMemo(() => createStyles(palette), [palette]);
   const isUser = message.sender === 'user';
+  const markdownBlocks = useMemo(
+    () => (isUser ? [] : parseChatMarkdown(message.text)),
+    [isUser, message.text]
+  );
+
+  const renderInlineTokens = (
+    tokens: readonly MarkdownInlineToken[],
+    keyPrefix: string
+  ) =>
+    tokens.map((token, idx) => {
+      if (token.type === 'text') {
+        return token.text;
+      }
+      const tokenStyle =
+        token.type === 'bold'
+          ? styles.inlineBold
+          : token.type === 'italic'
+            ? styles.inlineItalic
+            : styles.inlineCode;
+      return (
+        <Text key={`${keyPrefix}-${idx}`} style={tokenStyle}>
+          {token.text}
+        </Text>
+      );
+    });
+
+  const renderMarkdownBlock = (block: MarkdownBlock, blockIdx: number) => {
+    switch (block.type) {
+      case 'heading': {
+        const headingStyle =
+          block.level === 1
+            ? styles.heading1
+            : block.level === 2
+              ? styles.heading2
+              : styles.heading3;
+        return (
+          <Text key={`md-b-${blockIdx}`} style={[styles.assistantText, headingStyle]}>
+            {renderInlineTokens(block.tokens, `md-h-${blockIdx}`)}
+          </Text>
+        );
+      }
+      case 'bullet_list':
+        return (
+          <View key={`md-b-${blockIdx}`} style={styles.list}>
+            {block.items.map((itemTokens, itemIdx) => (
+              <View key={`md-li-${blockIdx}-${itemIdx}`} style={styles.listRow}>
+                <Text style={styles.bulletMarker}>•</Text>
+                <Text style={[styles.assistantText, styles.listItemText]}>
+                  {renderInlineTokens(itemTokens, `md-li-${blockIdx}-${itemIdx}`)}
+                </Text>
+              </View>
+            ))}
+          </View>
+        );
+      case 'numbered_list':
+        return (
+          <View key={`md-b-${blockIdx}`} style={styles.list}>
+            {block.items.map((item, itemIdx) => (
+              <View key={`md-ol-${blockIdx}-${itemIdx}`} style={styles.listRow}>
+                <Text style={styles.numberMarker}>{item.marker}</Text>
+                <Text style={[styles.assistantText, styles.listItemText]}>
+                  {renderInlineTokens(item.tokens, `md-ol-${blockIdx}-${itemIdx}`)}
+                </Text>
+              </View>
+            ))}
+          </View>
+        );
+      case 'paragraph':
+        return (
+          <Text key={`md-b-${blockIdx}`} style={styles.assistantText}>
+            {block.lines.map((lineTokens, lineIdx) => (
+              <React.Fragment key={`md-l-${blockIdx}-${lineIdx}`}>
+                {lineIdx > 0 ? '\n' : null}
+                {renderInlineTokens(lineTokens, `md-l-${blockIdx}-${lineIdx}`)}
+              </React.Fragment>
+            ))}
+          </Text>
+        );
+    }
+  };
 
   return (
     <View
@@ -24,9 +109,15 @@ export function AiChatMessageBubble({ message }: AiChatMessageBubbleProps) {
           isUser ? styles.userBubble : styles.assistantBubble,
         ]}
       >
-        <Text style={isUser ? styles.userText : styles.assistantText}>
-          {message.text}
-        </Text>
+        {isUser ? (
+          <Text style={styles.userText}>{message.text}</Text>
+        ) : markdownBlocks.length === 0 ? (
+          <Text style={styles.assistantText}>{message.text}</Text>
+        ) : (
+          <View style={styles.markdownContainer}>
+            {markdownBlocks.map((block, idx) => renderMarkdownBlock(block, idx))}
+          </View>
+        )}
 
         {message.breakdown && message.breakdown.length > 0 ? (
           <View testID="ai-chat-breakdown-card" style={styles.breakdownCard}>
@@ -86,6 +177,59 @@ const createStyles = (palette: ThemePalette) => StyleSheet.create({
     ...typography.body,
     color: palette.text,
     lineHeight: 21,
+  },
+  markdownContainer: {
+    gap: spacing.xs + 2,
+  },
+  heading1: {
+    fontSize: 17,
+    fontWeight: '700',
+    lineHeight: 24,
+  },
+  heading2: {
+    fontSize: 16,
+    fontWeight: '700',
+    lineHeight: 22,
+  },
+  heading3: {
+    fontSize: 15,
+    fontWeight: '700',
+    lineHeight: 21,
+  },
+  inlineBold: {
+    fontWeight: '700',
+  },
+  inlineItalic: {
+    fontStyle: 'italic',
+  },
+  inlineCode: {
+    fontFamily: fontFamilies.mono,
+    fontSize: 13,
+    backgroundColor: palette.primarySoft,
+    color: palette.primaryDark,
+  },
+  list: {
+    gap: spacing.xs,
+  },
+  listRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.xs + 2,
+  },
+  bulletMarker: {
+    ...typography.bodyBold,
+    color: palette.primary,
+    width: 12,
+    lineHeight: 21,
+  },
+  numberMarker: {
+    ...typography.bodyBold,
+    color: palette.primary,
+    minWidth: 18,
+    lineHeight: 21,
+  },
+  listItemText: {
+    flexShrink: 1,
   },
   userText: {
     ...typography.bodyBold,
