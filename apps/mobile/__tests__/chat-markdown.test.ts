@@ -109,6 +109,48 @@ describe('parseChatMarkdown', () => {
       ]);
     });
 
+    it('falls back on unclosed openers before closed spans of the same delimiter', () => {
+      expect(parseInlineMarkdown('**unclosed **bold**')).toEqual([
+        { type: 'text', text: '**unclosed ' },
+        { type: 'bold', text: 'bold' },
+      ]);
+      expect(parseInlineMarkdown('**unclosed **bold**.')).toEqual([
+        { type: 'text', text: '**unclosed ' },
+        { type: 'bold', text: 'bold' },
+        { type: 'text', text: '.' },
+      ]);
+      expect(parseInlineMarkdown('**a **b **bold**')).toEqual([
+        { type: 'text', text: '**a **b ' },
+        { type: 'bold', text: 'bold' },
+      ]);
+      expect(parseInlineMarkdown('*unclosed *italic*')).toEqual([
+        { type: 'text', text: '*unclosed ' },
+        { type: 'italic', text: 'italic' },
+      ]);
+      expect(parseInlineMarkdown('_unclosed _italic_')).toEqual([
+        { type: 'text', text: '_unclosed ' },
+        { type: 'italic', text: 'italic' },
+      ]);
+    });
+
+    it('keeps valid intraword and adjacent formatted spans intact', () => {
+      expect(parseInlineMarkdown('foo**bar**baz')).toEqual([
+        { type: 'text', text: 'foo' },
+        { type: 'bold', text: 'bar' },
+        { type: 'text', text: 'baz' },
+      ]);
+      expect(parseInlineMarkdown('**a** **b**')).toEqual([
+        { type: 'bold', text: 'a' },
+        { type: 'text', text: ' ' },
+        { type: 'bold', text: 'b' },
+      ]);
+      expect(parseInlineMarkdown('foo*bar*baz')).toEqual([
+        { type: 'text', text: 'foo' },
+        { type: 'italic', text: 'bar' },
+        { type: 'text', text: 'baz' },
+      ]);
+    });
+
     it('does not treat arithmetic or currency multiplication as italic', () => {
       expect(parseInlineMarkdown('2 * 50.000đ')).toEqual([
         { type: 'text', text: '2 * 50.000đ' },

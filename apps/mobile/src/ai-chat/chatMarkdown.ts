@@ -39,8 +39,8 @@ function countRun(text: string, start: number, char: string): number {
   return end - start;
 }
 
-function nextCloser(closers: readonly number[], ptr: number, minIdx: number): number {
-  while (ptr < closers.length && closers[ptr] < minIdx) {
+function nextPosition(positions: readonly number[], ptr: number, minIdx: number): number {
+  while (ptr < positions.length && positions[ptr] < minIdx) {
     ptr += 1;
   }
   return ptr;
@@ -54,10 +54,13 @@ export function parseInlineMarkdown(text: string): MarkdownInlineToken[] {
     return [];
   }
 
-  // Pre-scan candidate closer indices once so malformed/unclosed delimiters never backtrack quadratically.
+  // Pre-scan candidate closer and opener indices once so malformed/unclosed delimiters never backtrack quadratically.
   const backtickClosers: number[] = [];
+  const boldOpeners: number[] = [];
   const boldClosers: number[] = [];
+  const starItalicOpeners: number[] = [];
   const starItalicClosers: number[] = [];
+  const underscoreItalicOpeners: number[] = [];
   const underscoreItalicClosers: number[] = [];
 
   for (let idx = 0; idx < text.length; idx += 1) {
@@ -71,11 +74,18 @@ export function parseInlineMarkdown(text: string): MarkdownInlineToken[] {
     } else if (ch === '*') {
       const len = countRun(text, idx, '*');
       if (len === 2) {
-        if (!isWhitespace(text[idx - 1])) {
+        if (idx + 2 < text.length && !isWhitespace(text[idx + 2])) {
+          boldOpeners.push(idx);
+        }
+        if (idx > 0 && !isWhitespace(text[idx - 1])) {
           boldClosers.push(idx);
         }
       } else if (len === 1) {
-        if (!isWhitespace(text[idx - 1]) && !(isDigit(text[idx - 1]) && isDigit(text[idx + 1]))) {
+        const betweenDigits = isDigit(text[idx - 1]) && isDigit(text[idx + 1]);
+        if (idx + 1 < text.length && !isWhitespace(text[idx + 1]) && !betweenDigits) {
+          starItalicOpeners.push(idx);
+        }
+        if (idx > 0 && !isWhitespace(text[idx - 1]) && !betweenDigits) {
           starItalicClosers.push(idx);
         }
       }
@@ -83,7 +93,10 @@ export function parseInlineMarkdown(text: string): MarkdownInlineToken[] {
     } else if (ch === '_') {
       const len = countRun(text, idx, '_');
       if (len === 1) {
-        if (!isWhitespace(text[idx - 1]) && !isWordChar(text[idx + 1])) {
+        if (idx + 1 < text.length && !isWordChar(text[idx - 1]) && !isWhitespace(text[idx + 1])) {
+          underscoreItalicOpeners.push(idx);
+        }
+        if (idx > 0 && !isWhitespace(text[idx - 1]) && !isWordChar(text[idx + 1])) {
           underscoreItalicClosers.push(idx);
         }
       }
@@ -94,8 +107,11 @@ export function parseInlineMarkdown(text: string): MarkdownInlineToken[] {
   const tokens: MarkdownInlineToken[] = [];
   const plainChunks: string[] = [];
   let backtickPtr = 0;
+  let boldOpenPtr = 0;
   let boldPtr = 0;
+  let starOpenPtr = 0;
   let starPtr = 0;
+  let underOpenPtr = 0;
   let underPtr = 0;
 
   const flushPlain = () => {
@@ -112,7 +128,7 @@ export function parseInlineMarkdown(text: string): MarkdownInlineToken[] {
     if (ch === '`') {
       const len = countRun(text, i, '`');
       if (len === 1) {
-        backtickPtr = nextCloser(backtickClosers, backtickPtr, i + 2);
+        backtickPtr = nextPosition(backtickClosers, backtickPtr, i + 2);
         const closeIdx = backtickPtr < backtickClosers.length ? backtickClosers[backtickPtr] : -1;
         if (closeIdx > i + 1) {
           flushPlain();
@@ -129,9 +145,11 @@ export function parseInlineMarkdown(text: string): MarkdownInlineToken[] {
     if (ch === '*') {
       const len = countRun(text, i, '*');
       if (len === 2 && !isWhitespace(text[i + 2])) {
-        boldPtr = nextCloser(boldClosers, boldPtr, i + 3);
+        boldPtr = nextPosition(boldClosers, boldPtr, i + 3);
         const closeIdx = boldPtr < boldClosers.length ? boldClosers[boldPtr] : -1;
-        if (closeIdx > i + 2) {
+        boldOpenPtr = nextPosition(boldOpeners, boldOpenPtr, i + 2);
+        const nextOpenIdx = boldOpenPtr < boldOpeners.length ? boldOpeners[boldOpenPtr] : -1;
+        if (closeIdx > i + 2 && (nextOpenIdx === -1 || nextOpenIdx >= closeIdx)) {
           flushPlain();
           tokens.push({ type: 'bold', text: text.slice(i + 2, closeIdx) });
           i = closeIdx + 2;
@@ -142,9 +160,12 @@ export function parseInlineMarkdown(text: string): MarkdownInlineToken[] {
         !isWhitespace(text[i + 1]) &&
         !(isDigit(text[i - 1]) && isDigit(text[i + 1]))
       ) {
-        starPtr = nextCloser(starItalicClosers, starPtr, i + 2);
+        starPtr = nextPosition(starItalicClosers, starPtr, i + 2);
         const closeIdx = starPtr < starItalicClosers.length ? starItalicClosers[starPtr] : -1;
-        if (closeIdx > i + 1) {
+        starOpenPtr = nextPosition(starItalicOpeners, starOpenPtr, i + 1);
+        const nextOpenIdx =
+          starOpenPtr < starItalicOpeners.length ? starItalicOpeners[starOpenPtr] : -1;
+        if (closeIdx > i + 1 && (nextOpenIdx === -1 || nextOpenIdx >= closeIdx)) {
           flushPlain();
           tokens.push({ type: 'italic', text: text.slice(i + 1, closeIdx) });
           i = closeIdx + 1;
@@ -159,10 +180,13 @@ export function parseInlineMarkdown(text: string): MarkdownInlineToken[] {
     if (ch === '_') {
       const len = countRun(text, i, '_');
       if (len === 1 && !isWordChar(text[i - 1]) && !isWhitespace(text[i + 1])) {
-        underPtr = nextCloser(underscoreItalicClosers, underPtr, i + 2);
+        underPtr = nextPosition(underscoreItalicClosers, underPtr, i + 2);
         const closeIdx =
           underPtr < underscoreItalicClosers.length ? underscoreItalicClosers[underPtr] : -1;
-        if (closeIdx > i + 1) {
+        underOpenPtr = nextPosition(underscoreItalicOpeners, underOpenPtr, i + 1);
+        const nextOpenIdx =
+          underOpenPtr < underscoreItalicOpeners.length ? underscoreItalicOpeners[underOpenPtr] : -1;
+        if (closeIdx > i + 1 && (nextOpenIdx === -1 || nextOpenIdx >= closeIdx)) {
           flushPlain();
           tokens.push({ type: 'italic', text: text.slice(i + 1, closeIdx) });
           i = closeIdx + 1;
