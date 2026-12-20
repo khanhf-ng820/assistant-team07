@@ -8,8 +8,9 @@ import {
   View,
 } from 'react-native';
 import { useOptionalNotifications } from '../../context/NotificationContext';
+import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { formatReminderTime, ProactiveAlert } from '../../notifications/alertEngine';
-import { colors, type } from '../../theme';
+import { type } from '../../theme';
 
 const AlertBannerCard = React.memo(function AlertBannerCard({
   alert,
@@ -20,6 +21,7 @@ const AlertBannerCard = React.memo(function AlertBannerCard({
   onPrimaryPress: (alert: ProactiveAlert) => void;
   onDismiss: (alertId: string) => void;
 }) {
+  const styles = useThemedStyles(makeStyles);
   const isDanger = alert.severity === 'danger';
   const fadeAnim = useRef(new Animated.Value(1)).current;
 
@@ -73,6 +75,7 @@ const AlertBannerCard = React.memo(function AlertBannerCard({
     >
       <View style={styles.bannerHeader}>
         <View
+          testID={`alert-badge-${alert.kind}`}
           style={[
             styles.badgeIconCircle,
             isDanger ? styles.dangerIconCircle : styles.warningIconCircle,
@@ -125,6 +128,7 @@ const AlertBannerCard = React.memo(function AlertBannerCard({
 });
 
 export function ProactiveAlertBannerList() {
+  const styles = useThemedStyles(makeStyles);
   const notifications = useOptionalNotifications();
 
   if (!notifications) {
@@ -183,7 +187,7 @@ export function ProactiveAlertBannerList() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   container: {
     paddingHorizontal: 20,
     gap: 10,

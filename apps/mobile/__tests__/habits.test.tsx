@@ -1,14 +1,18 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
+import { StyleSheet } from 'react-native';
 import type { HttpTransport } from '../src/api/transport';
 import { AuthProvider } from '../src/auth/AuthContext';
+import { ThemeToggleButton } from '../src/components/ThemeToggleButton';
 import { GreetingHeader } from '../src/components/dashboard/GreetingHeader';
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
 import { LedgerProvider } from '../src/context/LedgerContext';
+import { ThemeProvider, type ThemeStorage } from '../src/context/ThemeContext';
 import { HabitPrompt } from '../src/habits/HabitPrompt';
 import { readHabitReminders, scheduleHabitReminder, setHabitReminders } from '../src/habits/reminders';
 import { createCarentaRuntime } from '../src/runtime/carentaRuntime';
+import { colors, darkPalette, getComponentColors, lightPalette } from '../src/theme';
 
 let mockPathname = '/stats';
 jest.mock('expo-router', () => ({
@@ -222,6 +226,11 @@ it('keeps reminders disabled when the user declines the permission prompt', asyn
   expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
 });
 
+const noopThemeStorage: ThemeStorage = {
+  getMode: async () => null,
+  setMode: async () => {},
+};
+
 it('surfaces a failed schedule-marker read without sending another reminder', async () => {
   jest.useFakeTimers().setSystemTime(new Date('2026-11-26T09:00:00Z'));
   try {
@@ -232,4 +241,114 @@ it('surfaces a failed schedule-marker read without sending another reminder', as
   } finally {
     jest.useRealTimers();
   }
+});
+
+it('adapts habit suggestion card, buttons, and preference switch to dark mode and updates at runtime', async () => {
+  const darkColors = getComponentColors(darkPalette);
+  const runtime = createCarentaRuntime({
+    apiBaseUrl: 'http://example.test',
+    authMode: { kind: 'local_dev' },
+    httpTransport: {
+      send: async () => ({ status: 200, ok: true, body: { ok: true, data: { suggestion } } }),
+    },
+  });
+
+  await render(
+    <AuthProvider runtime={runtime}>
+      <ThemeProvider initialMode="dark" storage={noopThemeStorage}>
+        <LedgerProvider>
+          <ThemeToggleButton />
+          <HabitPrompt />
+        </LedgerProvider>
+      </ThemeProvider>
+    </AuthProvider>
+  );
+
+  await screen.findByText('Trà sữa · Ăn uống');
+  const reminderSwitch = await screen.findByRole('switch', { name: 'Nhắc gợi ý thói quen' });
+
+  const card = screen.getByTestId('habit-prompt-card');
+  expect(StyleSheet.flatten(card.props.style)).toMatchObject({
+    backgroundColor: darkColors.surface,
+    borderColor: darkColors.border,
+  });
+  expect(StyleSheet.flatten(screen.getByText('Gợi ý khoản chi hôm nay').props.style).color).toBe(
+    darkColors.primaryDark
+  );
+  expect(StyleSheet.flatten(screen.getByText('30.000 ₫').props.style).color).toBe(darkColors.text);
+  expect(StyleSheet.flatten(screen.getByText('Trà sữa · Ăn uống').props.style).color).toBe(
+    darkColors.text
+  );
+  expect(StyleSheet.flatten(screen.getByText(/Lặp lại 5\/7 ngày/).props.style).color).toBe(
+    darkColors.muted
+  );
+
+  const primaryButton = screen.getByRole('button', { name: 'Duyệt 1 chạm' });
+  expect(StyleSheet.flatten(primaryButton.props.style).backgroundColor).toBe(
+    darkColors.primaryButton
+  );
+  expect(StyleSheet.flatten(screen.getByText('Duyệt 1 chạm').props.style).color).toBe(
+    darkColors.surface
+  );
+  expect(StyleSheet.flatten(screen.getByText('Chỉnh sửa').props.style).color).toBe(
+    darkColors.muted
+  );
+  expect(StyleSheet.flatten(screen.getByText('Bỏ qua').props.style).color).toBe(darkColors.muted);
+  expect(reminderSwitch.props.tintColor).toBe(darkColors.borderStrong);
+  expect(reminderSwitch.props.onTintColor).toBe(darkColors.primary);
+  expect(reminderSwitch.props.thumbTintColor).toBe(darkColors.surface);
+
+  // Switch to light mode at runtime without remounting
+  await fireEvent.press(screen.getByTestId('theme-toggle-button'));
+
+  expect(StyleSheet.flatten(screen.getByTestId('habit-prompt-card').props.style)).toMatchObject({
+    backgroundColor: lightPalette.surface,
+    borderColor: colors.border,
+  });
+  expect(
+    StyleSheet.flatten(screen.getByRole('button', { name: 'Duyệt 1 chạm' }).props.style)
+      .backgroundColor
+  ).toBe(colors.primaryButton);
+  expect(StyleSheet.flatten(screen.getByText('Duyệt 1 chạm').props.style).color).toBe(
+    colors.surface
+  );
+  expect(StyleSheet.flatten(screen.getByText('Trà sữa · Ăn uống').props.style).color).toBe(
+    colors.text
+  );
+  const lightSwitch = screen.getByRole('switch', { name: 'Nhắc gợi ý thói quen' });
+  expect(lightSwitch.props.tintColor).toBe(colors.borderStrong);
+  expect(lightSwitch.props.onTintColor).toBe(colors.primary);
+  expect(lightSwitch.props.thumbTintColor).toBe(colors.surface);
+});
+
+it('renders unreadable reminder retry state with dark-mode surface and readable text', async () => {
+  const darkColors = getComponentColors(darkPalette);
+  const runtime = createCarentaRuntime({
+    apiBaseUrl: 'http://example.test',
+    authMode: { kind: 'local_dev' },
+    httpTransport: {
+      send: async () => ({ status: 200, ok: true, body: { ok: true, data: { suggestion: null } } }),
+    },
+  });
+  jest.mocked(SecureStore.getItemAsync).mockRejectedValueOnce(new Error('store locked'));
+
+  await render(
+    <AuthProvider runtime={runtime}>
+      <ThemeProvider initialMode="dark" storage={noopThemeStorage}>
+        <LedgerProvider>
+          <HabitPrompt />
+        </LedgerProvider>
+      </ThemeProvider>
+    </AuthProvider>
+  );
+
+  const alertText = await screen.findByText('Không thể đọc cài đặt nhắc nhở.');
+  expect(StyleSheet.flatten(screen.getByTestId('habit-prompt-card').props.style)).toMatchObject({
+    backgroundColor: darkColors.surface,
+    borderColor: darkColors.border,
+  });
+  expect(StyleSheet.flatten(alertText.props.style).color).toBe(darkColors.muted);
+  expect(StyleSheet.flatten(screen.getByText('Thử đọc lại').props.style).color).toBe(
+    darkColors.muted
+  );
 });
