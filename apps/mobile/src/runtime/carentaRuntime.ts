@@ -341,6 +341,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
     for (const key of [...offlineCache.keys()]) {
       if (
         key.startsWith(`${prefix}budget:summary:`) ||
+        key.startsWith(`${prefix}goal:active:`) ||
         key.startsWith(`${prefix}transactions:list:`) ||
         key.startsWith(`${prefix}reports:`) ||
         key.startsWith(`${prefix}assistant:`)
@@ -1121,12 +1122,15 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       requestJson(`/api/v1/goals${buildQuery({ today })}`, parseGoalList, {
         signal: reqOptions?.signal,
       }),
-    createGoal: (payload, today, reqOptions) =>
-      requestJson(`/api/v1/goals${buildQuery({ today })}`, parseGoal, {
+    createGoal: async (payload, today, reqOptions) => {
+      const res = await requestJson(`/api/v1/goals${buildQuery({ today })}`, parseGoal, {
         method: 'POST',
         body: payload,
         signal: reqOptions?.signal,
-      }),
+      });
+      invalidateLedgerCache();
+      return res;
+    },
     getActiveGoal: (today, readOptions) => {
       const qs = buildQuery({ today });
       return readWithFallback(
@@ -1138,24 +1142,33 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
         readOptions
       );
     },
-    setActiveGoal: (payload, today, reqOptions) =>
-      requestJson(`/api/v1/goal${buildQuery({ today })}`, parseGoal, {
+    setActiveGoal: async (payload, today, reqOptions) => {
+      const res = await requestJson(`/api/v1/goal${buildQuery({ today })}`, parseGoal, {
         method: 'POST',
         body: payload,
         signal: reqOptions?.signal,
-      }),
-    updateActiveGoal: (payload, today, reqOptions) =>
-      requestJson(`/api/v1/goal${buildQuery({ today })}`, parseGoal, {
+      });
+      invalidateLedgerCache();
+      return res;
+    },
+    updateActiveGoal: async (payload, today, reqOptions) => {
+      const res = await requestJson(`/api/v1/goal${buildQuery({ today })}`, parseGoal, {
         method: 'PATCH',
         body: payload,
         signal: reqOptions?.signal,
-      }),
-    allocateToActiveGoal: (payload, today, reqOptions) =>
-      requestJson(`/api/v1/goal/allocate${buildQuery({ today })}`, parseGoal, {
+      });
+      invalidateLedgerCache();
+      return res;
+    },
+    allocateToActiveGoal: async (payload, today, reqOptions) => {
+      const res = await requestJson(`/api/v1/goal/allocate${buildQuery({ today })}`, parseGoal, {
         method: 'POST',
         body: payload,
         signal: reqOptions?.signal,
-      }),
+      });
+      invalidateLedgerCache();
+      return res;
+    },
     getAssistantSnapshot: (readOptions) =>
       readWithFallback(
         'assistant:snapshot',

@@ -9,26 +9,45 @@ import { useComponentColors, useThemeMode, useThemedStyles } from '../context/Th
 import { AppIcon } from './AppIcon';
 import { GoalDeadlinePickerModal } from './onboarding/GoalDeadlinePickerModal';
 
-export type GoalDraft = { targetVnd: number; deadline: string };
+export type GoalDraft = { title: string; targetVnd: number; deadline: string };
+
+export type GoalSaveResult = { ok: boolean; error?: string };
 
 type Props = {
   goal: GoalDraft;
   savedVnd: number;
   cashVnd: number;
   today: string;
+  mode?: 'create' | 'edit';
   onCancel: () => void;
-  onSave: (goal: GoalDraft) => void;
+  onSave: (goal: GoalDraft) => Promise<GoalSaveResult | void> | GoalSaveResult | void;
 };
 
 /** Set/Edit Goal ("Đặt/Thay đổi Goal"). Cancelling discards the draft. */
-export function GoalEditorModal({ goal, savedVnd, cashVnd, today, onCancel, onSave }: Props) {
+export function GoalEditorModal({
+  goal,
+  savedVnd,
+  cashVnd,
+  today,
+  mode = 'edit',
+  onCancel,
+  onSave,
+}: Props) {
   const colors = useComponentColors();
   const { palette } = useThemeMode();
   const styles = useThemedStyles(makeStyles);
+  const [title, setTitle] = useState(goal.title);
   const [targetText, setTargetText] = useState(formatVndDigits(goal.targetVnd));
   const [deadline, setDeadline] = useState(goal.deadline);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
+  const trimmedTitle = title.trim();
+  const titleError =
+    trimmedTitle.length < 1 || trimmedTitle.length > 100
+      ? 'Nhập tên mục tiêu (1–100 ký tự).'
+      : null;
   const targetVnd = parseVnd(targetText);
   const deadlineValid = parseLocalDate(deadline) !== null;
   // An existing goal may already be past its deadline: still show its overdue
@@ -42,20 +61,59 @@ export function GoalEditorModal({ goal, savedVnd, cashVnd, today, onCancel, onSa
     : pastDeadline
       ? 'Hạn mục tiêu không được trước hôm nay.'
       : null;
-  const valid = targetVnd !== null && plan !== null && !pastDeadline;
+  const valid = titleError === null && targetVnd !== null && plan !== null && !pastDeadline;
   const percent = progressPercent(targetVnd ?? goal.targetVnd, savedVnd);
 
+  async function handleSave() {
+    if (!valid || isSaving) return;
+    setIsSaving(true);
+    setSaveError(null);
+    try {
+      const result = await onSave({
+        title: trimmedTitle,
+        targetVnd,
+        deadline: deadline.trim(),
+      });
+      if (result && !result.ok) {
+        setSaveError(result.error ?? 'Không thể lưu mục tiêu tiết kiệm.');
+      }
+    } catch (error) {
+      setSaveError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'Không thể lưu mục tiêu tiết kiệm.'
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
   return (
-    <Modal testID="goal-editor" visible animationType="slide" onRequestClose={onCancel}>
+    <Modal
+      testID="goal-editor"
+      visible
+      animationType="slide"
+      onRequestClose={() => {
+        if (!isSaving) onCancel();
+      }}
+    >
       <StatusBar style={palette.statusBarStyle} />
       <SafeAreaView style={styles.overlay}>
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <View accessibilityViewIsModal style={styles.sheet}>
             <View style={styles.header}>
-              <Pressable accessibilityRole="button" accessibilityLabel="Hủy" onPress={onCancel} style={styles.backButton}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Hủy"
+                disabled={isSaving}
+                onPress={onCancel}
+                style={styles.backButton}
+              >
                 <AppIcon name="chevronLeft" color={colors.text} />
               </Pressable>
-              <Text accessibilityRole="header" style={styles.heading}>Đổi mục tiêu tiết kiệm</Text>
+              <Text accessibilityRole="header" style={styles.heading}>
+                {mode === 'create' ? 'Đặt mục tiêu tiết kiệm' : 'Đổi mục tiêu tiết kiệm'}
+              </Text>
             </View>
             <View style={styles.readOnly}>
               <Text style={styles.label}>Đã tiết kiệm</Text>
@@ -66,6 +124,25 @@ export function GoalEditorModal({ goal, savedVnd, cashVnd, today, onCancel, onSa
               <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${percent}%` }]} /></View>
               <Text style={styles.label}>Mục tiêu {formatVnd(targetVnd ?? goal.targetVnd)}</Text>
             </View>
+
+            <View style={styles.fieldFull}>
+              <Text style={styles.label}>Tên mục tiêu</Text>
+              <TextInput
+                accessibilityLabel="Tên mục tiêu"
+                placeholder="Heo đất"
+                placeholderTextColor={colors.muted}
+                maxLength={100}
+                value={title}
+                onChangeText={(next) => {
+                  setTitle(next);
+                  if (saveError) setSaveError(null);
+                }}
+                editable={!isSaving}
+                style={styles.input}
+              />
+            </View>
+            {titleError ? <Text style={styles.error}>{titleError}</Text> : null}
+
             <View style={styles.fieldRow}>
               <View style={styles.field}>
                 <Text style={styles.label}>Số tiền thực tế</Text>
@@ -77,21 +154,54 @@ export function GoalEditorModal({ goal, savedVnd, cashVnd, today, onCancel, onSa
               </View>
               <View style={styles.field}>
                 <Text style={styles.label}>Số tiền mục tiêu (₫)</Text>
-                <TextInput accessibilityLabel="Số tiền mục tiêu" keyboardType="number-pad" value={targetText} onChangeText={setTargetText} style={styles.input} />
+                <TextInput
+                  accessibilityLabel="Số tiền mục tiêu"
+                  keyboardType="number-pad"
+                  value={targetText}
+                  onChangeText={(next) => {
+                    setTargetText(next);
+                    if (saveError) setSaveError(null);
+                  }}
+                  editable={!isSaving}
+                  style={styles.input}
+                />
               </View>
             </View>
             {targetError ? <Text style={styles.error}>{targetError}</Text> : null}
 
             <Text style={styles.label}>Hạn mục tiêu</Text>
             <View style={styles.dateRow}>
-              <TextInput accessibilityLabel="Hạn mục tiêu" placeholder="YYYY-MM-DD" placeholderTextColor={colors.muted} value={deadline} onChangeText={setDeadline} autoCapitalize="none" style={[styles.input, styles.dateInput]} />
-              <Pressable accessibilityRole="button" accessibilityLabel="Chọn ngày hoàn thành" onPress={() => setDatePickerOpen(true)} style={styles.backButton}>
+              <TextInput
+                accessibilityLabel="Hạn mục tiêu"
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor={colors.muted}
+                value={deadline}
+                onChangeText={(next) => {
+                  setDeadline(next);
+                  if (saveError) setSaveError(null);
+                }}
+                autoCapitalize="none"
+                editable={!isSaving}
+                style={[styles.input, styles.dateInput]}
+              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Chọn ngày hoàn thành"
+                disabled={isSaving}
+                onPress={() => setDatePickerOpen(true)}
+                style={styles.backButton}
+              >
                 <AppIcon name="calendar" color={colors.primary} />
               </Pressable>
             </View>
             {deadlineError ? <Text style={styles.error}>{deadlineError}</Text> : null}
 
             {plan ? <Recommendation plan={plan} /> : null}
+            {saveError ? (
+              <Text accessibilityRole="alert" style={styles.error}>
+                {saveError}
+              </Text>
+            ) : null}
 
           </View>
         </ScrollView>
@@ -99,14 +209,14 @@ export function GoalEditorModal({ goal, savedVnd, cashVnd, today, onCancel, onSa
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Lưu mục tiêu"
-            accessibilityState={{ disabled: !valid }}
-            disabled={!valid}
+            accessibilityState={{ disabled: !valid || isSaving, busy: isSaving }}
+            disabled={!valid || isSaving}
             onPress={() => {
-              if (valid) onSave({ targetVnd, deadline: deadline.trim() });
+              void handleSave();
             }}
-            style={[styles.button, styles.primary, !valid && styles.disabled]}
+            style={[styles.button, styles.primary, (!valid || isSaving) && styles.disabled]}
           >
-            <Text style={styles.primaryText}>Lưu mục tiêu</Text>
+            <Text style={styles.primaryText}>{isSaving ? 'Đang lưu...' : 'Lưu mục tiêu'}</Text>
           </Pressable>
         </View>
         <GoalDeadlinePickerModal
@@ -174,6 +284,7 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
   progressFill: { height: '100%', backgroundColor: colors.primary },
   fieldRow: { flexDirection: 'row', gap: 8 },
   field: { flex: 1, gap: 5 },
+  fieldFull: { gap: 5 },
   readOnlyField: { minHeight: 48, backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.borderStrong, paddingHorizontal: 10, justifyContent: 'center' },
   fieldValue: { ...type.bodyBold, color: colors.text, fontSize: 13 },
   dateRow: { flexDirection: 'row', gap: 8 },

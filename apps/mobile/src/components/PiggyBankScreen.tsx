@@ -1,30 +1,80 @@
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import type { SavingsSnapshot } from '../savings/demoData';
-import { formatVnd, progressPercent } from '../savings/goal';
-import { type, type ThemePalette } from '../theme';
+import { useLedger } from '../context/LedgerContext';
 import { useThemeMode } from '../context/ThemeContext';
+import { formatVndDigits } from '../format';
+import { addDays, formatVnd, parseVnd, progressPercent, todayInVietnam } from '../savings/goal';
+import { type, type ThemePalette } from '../theme';
 import { AppIcon, type AppIconName } from './AppIcon';
+import { GoalEditorModal, type GoalDraft, type GoalSaveResult } from './GoalEditorModal';
 import { PiggyIllustration, PiggyMascot } from './PiggyIllustration';
-import { GoalEditorModal, type GoalDraft } from './GoalEditorModal';
 
-type Props = { initialSnapshot: SavingsSnapshot; today: string; isSampleData?: boolean };
+type Props = { today?: string };
 
-/** Piggy Bank savings screen ("Heo tiết kiệm"). */
-export function PiggyBankScreen({ initialSnapshot, today, isSampleData = false }: Props) {
-  const [snapshot, setSnapshot] = useState(initialSnapshot);
+const ALLOCATION_PRESETS = [50_000, 100_000, 200_000] as const;
+
+/** Piggy Bank savings screen ("Heo tiết kiệm") backed by live LedgerContext state. */
+export function PiggyBankScreen({ today }: Props) {
+  const effectiveToday = useMemo(() => today ?? todayInVietnam(), [today]);
+  const {
+    activeGoal,
+    availableBalance,
+    safeToSpend,
+    protectedFunds,
+    savingsAllocated,
+    savingsReserved,
+    unpaidCommitments,
+    spentToday,
+    dailyBudgetLimit,
+    isOfflineFallback,
+    budgetSyncError,
+    isHydratingBudget,
+    refreshBudgetAndGoal,
+    saveActiveGoal,
+    allocateToActiveGoal,
+  } = useLedger();
   const [editing, setEditing] = useState(false);
+  const [allocating, setAllocating] = useState(false);
   const { palette } = useThemeMode();
   const styles = useMemo(() => makeStyles(palette), [palette]);
-  const { goal, savedVnd } = snapshot;
-  const percent = progressPercent(goal.targetVnd, savedVnd);
 
-  function saveGoal(next: GoalDraft) {
-    // Only target and deadline change; cash and saved amount are preserved.
-    setSnapshot((current) => ({ ...current, goal: { ...current.goal, ...next } }));
-    setEditing(false);
+  const savedVnd = activeGoal?.allocated_amount ?? savingsAllocated;
+  const percent = activeGoal ? progressPercent(activeGoal.target_amount, savedVnd) : 0;
+  const isCompleted =
+    activeGoal !== null &&
+    (activeGoal.is_completed || activeGoal.allocated_amount >= activeGoal.target_amount);
+  const allocatablePoolVnd = Math.max(0, availableBalance - unpaidCommitments - savingsAllocated);
+
+  async function handleSaveGoal(next: GoalDraft): Promise<GoalSaveResult> {
+    const result = await saveActiveGoal(next, effectiveToday);
+    if (result.ok) {
+      setEditing(false);
+      return { ok: true };
+    }
+    return { ok: false, error: result.error };
   }
+
+  async function handleAllocate(amountVnd: number): Promise<GoalSaveResult> {
+    const result = await allocateToActiveGoal(amountVnd, effectiveToday);
+    if (result.ok) {
+      setAllocating(false);
+      return { ok: true };
+    }
+    return { ok: false, error: result.error };
+  }
+
+  const editorInitialGoal: GoalDraft = activeGoal
+    ? {
+        title: activeGoal.title,
+        targetVnd: activeGoal.target_amount,
+        deadline: activeGoal.deadline,
+      }
+    : {
+        title: 'Heo đất',
+        targetVnd: 2_000_000,
+        deadline: addDays(effectiveToday, 30),
+      };
 
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
@@ -35,82 +85,319 @@ export function PiggyBankScreen({ initialSnapshot, today, isSampleData = false }
             <Text style={styles.caption}>Từng bước nhỏ, đến gần mục tiêu.</Text>
           </View>
           <PiggyMascot size={42} />
-          <Pressable accessibilityRole="button" accessibilityLabel="Đặt/Thay đổi mục tiêu" onPress={() => setEditing(true)} style={styles.editButton}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Đặt/Thay đổi mục tiêu"
+            accessibilityState={{ disabled: isOfflineFallback }}
+            disabled={isOfflineFallback}
+            onPress={() => setEditing(true)}
+            style={[styles.editButton, isOfflineFallback && styles.disabled]}
+          >
             <AppIcon name="calendar" color={palette.primary} size={23} />
           </Pressable>
         </View>
-        {isSampleData ? <Text style={styles.caption}>Dữ liệu mẫu — chưa kết nối máy chủ</Text> : null}
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Con heo đất ${percent}%. Chạm để thay đổi mục tiêu`}
-          onPress={() => setEditing(true)}
-          style={styles.pigCard}
-        >
-          <Text style={styles.goalTitle}>Mục tiêu hiện tại</Text>
-          <Text style={styles.caption}>{goal.name}</Text>
-          <View style={styles.pig}><PiggyIllustration /></View>
-          <View style={styles.savedRow}>
-            <View style={styles.savedColumn}>
-              <Text style={styles.saved}>{formatVnd(savedVnd)}</Text>
-              <Text style={styles.caption}>Đã tiết kiệm được</Text>
-            </View>
-            <View style={styles.percentColumn}>
-              <Text style={styles.percent}>{percent}%</Text>
-              <Text style={styles.caption}>Hoàn thành mục tiêu</Text>
-            </View>
-          </View>
+        {isOfflineFallback || budgetSyncError ? (
           <View
-            accessible
-            accessibilityRole="progressbar"
-            accessibilityLabel="Tiến độ tiết kiệm"
-            accessibilityValue={{ min: 0, max: 100, now: percent, text: `${percent}%` }}
-            style={styles.track}
+            testID="offline-fallback-banner"
+            accessibilityRole="alert"
+            style={styles.offlineBanner}
           >
-            <View style={[styles.fill, { width: `${percent}%` }]} />
+            <View style={styles.offlineTextBlock}>
+              <Text style={styles.offlineTitle}>Đang ở chế độ chỉ đọc</Text>
+              <Text style={styles.offlineMessage}>
+                {budgetSyncError ?? 'Không thể kết nối máy chủ. Đang hiển thị dữ liệu gần nhất.'}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Thử lại"
+              disabled={isHydratingBudget}
+              onPress={() => {
+                void refreshBudgetAndGoal();
+              }}
+              style={[styles.retryButton, isHydratingBudget && styles.disabled]}
+            >
+              <Text style={styles.retryText}>{isHydratingBudget ? 'Đang tải...' : 'Thử lại'}</Text>
+            </Pressable>
           </View>
-          <Text style={styles.body}>trên mục tiêu {formatVnd(goal.targetVnd)} · hạn {goal.deadline}</Text>
-        </Pressable>
+        ) : null}
+
+        {activeGoal ? (
+          <View style={styles.pigCard}>
+            <View style={styles.goalHeaderRow}>
+              <View style={styles.goalHeaderText}>
+                <Text style={styles.goalTitle}>Mục tiêu hiện tại</Text>
+                <Text style={styles.goalName}>{activeGoal.title}</Text>
+              </View>
+              {isCompleted ? (
+                <View testID="goal-completed-badge" style={styles.completedBadge}>
+                  <AppIcon name="check" color={palette.successText} size={14} />
+                  <Text style={styles.completedText}>Đã đạt mục tiêu</Text>
+                </View>
+              ) : null}
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Con heo đất ${percent}%. Chạm để thay đổi mục tiêu`}
+              accessibilityState={{ disabled: isOfflineFallback }}
+              disabled={isOfflineFallback}
+              onPress={() => setEditing(true)}
+              style={styles.pigPressable}
+            >
+              <View style={styles.pig}><PiggyIllustration /></View>
+              <View style={styles.savedRow}>
+                <View style={styles.savedColumn}>
+                  <Text style={styles.saved}>{formatVnd(savedVnd)}</Text>
+                  <Text style={styles.caption}>Đã tiết kiệm được</Text>
+                </View>
+                <View style={styles.percentColumn}>
+                  <Text style={styles.percent}>{percent}%</Text>
+                  <Text style={styles.caption}>Hoàn thành mục tiêu</Text>
+                </View>
+              </View>
+              <View
+                accessible
+                accessibilityRole="progressbar"
+                accessibilityLabel="Tiến độ tiết kiệm"
+                accessibilityValue={{ min: 0, max: 100, now: percent, text: `${percent}%` }}
+                style={styles.track}
+              >
+                <View style={[styles.fill, { width: `${percent}%` }]} />
+              </View>
+              <Text style={styles.body}>
+                trên mục tiêu {formatVnd(activeGoal.target_amount)} · hạn {activeGoal.deadline}
+              </Text>
+            </Pressable>
+
+            <View style={styles.goalActions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Đút heo"
+                accessibilityState={{ disabled: isOfflineFallback }}
+                disabled={isOfflineFallback}
+                onPress={() => setAllocating(true)}
+                style={[styles.primaryAction, isOfflineFallback && styles.disabled]}
+              >
+                <Text style={styles.primaryActionText}>Đút heo</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Sửa mục tiêu"
+                accessibilityState={{ disabled: isOfflineFallback }}
+                disabled={isOfflineFallback}
+                onPress={() => setEditing(true)}
+                style={[styles.secondaryAction, isOfflineFallback && styles.disabled]}
+              >
+                <Text style={styles.secondaryActionText}>Sửa mục tiêu</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : (
+          <View testID="empty-goal-card" style={styles.pigCard}>
+            <Text style={styles.goalTitle}>Chưa có mục tiêu tiết kiệm</Text>
+            <Text style={styles.body}>
+              Đặt một mục tiêu để theo dõi tiến độ và tự động bảo vệ khoản tiền dành dụm của bạn.
+            </Text>
+            <View style={styles.pig}><PiggyIllustration /></View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Đặt mục tiêu tiết kiệm"
+              accessibilityState={{ disabled: isOfflineFallback }}
+              disabled={isOfflineFallback}
+              onPress={() => setEditing(true)}
+              style={[styles.primaryAction, isOfflineFallback && styles.disabled]}
+            >
+              <Text style={styles.primaryActionText}>Đặt mục tiêu tiết kiệm</Text>
+            </Pressable>
+          </View>
+        )}
 
         <Text accessibilityRole="header" style={styles.heading}>Chỉ số tài chính hôm nay</Text>
         <View style={styles.metrics}>
-          <Metric label="Tiền còn lại (Safe-to-Spend)" shortLabel="Tiền còn lại" value={snapshot.safeToSpendVnd} icon="wallet" tone={palette.primary} />
-          <Metric label="Tiền đã chi hôm nay" shortLabel="Đã chi" value={snapshot.spentTodayVnd} icon="receipt" tone={palette.warningText} />
-          <Metric label="Hạn mức trong ngày" shortLabel="Hạn mức" value={snapshot.dailyBudgetVnd} icon="target" tone={palette.accentPurple} />
+          <Metric label="Tiền còn lại (Safe-to-Spend)" shortLabel="Tiền còn lại" value={safeToSpend} icon="wallet" tone={palette.primary} />
+          <Metric label="Tiền đã chi hôm nay" shortLabel="Đã chi" value={spentToday} icon="receipt" tone={palette.warningText} />
+          <Metric label="Hạn mức trong ngày" shortLabel="Hạn mức" value={dailyBudgetLimit} icon="target" tone={palette.accentPurple} />
         </View>
 
-        <Text accessibilityRole="header" style={styles.heading}>Lịch sử đút heo</Text>
-        {snapshot.history.length === 0 ? (
-          <Text style={styles.body}>Chưa có lần đút heo nào.</Text>
-        ) : (
-          snapshot.history.map((entry) => {
-            const signed = entry.kind === 'allocation' ? `+${formatVnd(entry.amountVnd)}` : `-${formatVnd(entry.amountVnd)}`;
-            const label = entry.kind === 'allocation' ? 'Đút heo' : 'Rút heo';
-            return (
-              <View key={entry.id} accessibilityLabel={`${label} ${signed} ngày ${entry.date}`} style={styles.historyRow}>
-                <View style={styles.historyIcon}><AppIcon name="check" color={palette.primary} size={18} /></View>
-                <View style={styles.historyDetails}>
-                  <Text style={styles.historyKind}>{label}{entry.kind === 'allocation' ? ' thành công' : ''}</Text>
-                  <Text style={styles.caption}>{entry.date}</Text>
-                </View>
-                <Text style={[styles.historyAmount, entry.kind === 'release' && styles.release]}>{signed}</Text>
-              </View>
-            );
-          })
-        )}
+        <Text accessibilityRole="header" style={styles.heading}>Quỹ được bảo vệ (Protected Funds)</Text>
+        <View testID="protected-funds-card" style={styles.protectedCard}>
+          <BreakdownRow label="Đã đút heo" value={savingsAllocated} />
+          <BreakdownRow label="Dự phòng tiết kiệm kỳ này" value={savingsReserved} />
+          <BreakdownRow label="Khoản cố định chưa thanh toán" value={unpaidCommitments} />
+          <View style={styles.divider} />
+          <BreakdownRow label="Tổng quỹ được bảo vệ" value={protectedFunds} emphasize />
+        </View>
       </ScrollView>
 
       {editing ? (
         <GoalEditorModal
-          goal={{ targetVnd: goal.targetVnd, deadline: goal.deadline }}
+          mode={activeGoal ? 'edit' : 'create'}
+          goal={editorInitialGoal}
           savedVnd={savedVnd}
-          cashVnd={snapshot.cashVnd}
-          today={today}
+          cashVnd={availableBalance}
+          today={effectiveToday}
           onCancel={() => setEditing(false)}
-          onSave={saveGoal}
+          onSave={handleSaveGoal}
+        />
+      ) : null}
+
+      {allocating && activeGoal ? (
+        <AllocateSavingsModal
+          goalTitle={activeGoal.title}
+          allocatablePoolVnd={allocatablePoolVnd}
+          safeToSpendVnd={safeToSpend}
+          savingsReservedVnd={savingsReserved}
+          onCancel={() => setAllocating(false)}
+          onConfirm={handleAllocate}
         />
       ) : null}
     </SafeAreaView>
+  );
+}
+
+function AllocateSavingsModal({
+  goalTitle,
+  allocatablePoolVnd,
+  safeToSpendVnd,
+  savingsReservedVnd,
+  onCancel,
+  onConfirm,
+}: {
+  goalTitle: string;
+  allocatablePoolVnd: number;
+  safeToSpendVnd: number;
+  savingsReservedVnd: number;
+  onCancel: () => void;
+  onConfirm: (amountVnd: number) => Promise<GoalSaveResult>;
+}) {
+  const { palette } = useThemeMode();
+  const styles = useMemo(() => makeStyles(palette), [palette]);
+  const [amountText, setAmountText] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const parsedAmount = parseVnd(amountText);
+  const poolEmpty = allocatablePoolVnd <= 0;
+  const validationError = poolEmpty
+    ? 'Hiện không còn tiền khả dụng (0 ₫) để đút heo.'
+    : amountText.trim().length > 0 && parsedAmount === null
+      ? 'Nhập số tiền nguyên dương hợp lệ (VND).'
+      : parsedAmount !== null && parsedAmount > allocatablePoolVnd
+        ? `Số tiền vượt quá mức khả dụng (${formatVnd(allocatablePoolVnd)}).`
+        : null;
+  const canConfirm = !poolEmpty && parsedAmount !== null && validationError === null && !isSubmitting;
+
+  async function handleSubmit() {
+    if (!canConfirm || parsedAmount === null) return;
+    setIsSubmitting(true);
+    setSubmitError(null);
+    try {
+      const result = await onConfirm(parsedAmount);
+      if (!result.ok) {
+        setSubmitError(result.error ?? 'Không thể đút heo lúc này.');
+      }
+    } catch (error) {
+      setSubmitError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'Không thể đút heo lúc này.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <Modal
+      testID="allocate-savings-modal"
+      visible
+      transparent
+      animationType="fade"
+      onRequestClose={() => {
+        if (!isSubmitting) onCancel();
+      }}
+    >
+      <View style={styles.modalOverlay}>
+        <View accessibilityViewIsModal style={styles.modalSheet}>
+          <Text accessibilityRole="header" style={styles.heading}>Đút heo</Text>
+          <Text style={styles.body}>Chuyển tiền vào mục tiêu “{goalTitle}”.</Text>
+          <Text style={styles.poolHint}>
+            Khả dụng để đút heo: {formatVnd(allocatablePoolVnd)}
+          </Text>
+          <Text style={styles.caption}>
+            {safeToSpendVnd + savingsReservedVnd === allocatablePoolVnd
+              ? `(Safe-to-Spend ${formatVnd(safeToSpendVnd)} + dự phòng tiết kiệm ${formatVnd(savingsReservedVnd)})`
+              : 'Giới hạn bởi tiền mặt còn lại sau khoản cố định và tiền đã đút heo.'}
+          </Text>
+
+          <TextInput
+            accessibilityLabel="Số tiền đút heo"
+            placeholder="Nhập số tiền VND"
+            placeholderTextColor={palette.muted}
+            keyboardType="number-pad"
+            value={amountText}
+            onChangeText={(next) => {
+              setAmountText(next);
+              if (submitError) setSubmitError(null);
+            }}
+            editable={!isSubmitting && !poolEmpty}
+            style={styles.input}
+          />
+
+          <View style={styles.presetRow}>
+            {ALLOCATION_PRESETS.map((preset) => (
+              <Pressable
+                key={preset}
+                accessibilityRole="button"
+                accessibilityLabel={`Chọn ${formatVnd(preset)}`}
+                disabled={isSubmitting || poolEmpty}
+                onPress={() => {
+                  setAmountText(formatVndDigits(preset));
+                  if (submitError) setSubmitError(null);
+                }}
+                style={[styles.presetChip, (isSubmitting || poolEmpty) && styles.disabled]}
+              >
+                <Text style={styles.presetText}>{formatVnd(preset)}</Text>
+              </Pressable>
+            ))}
+          </View>
+
+          {validationError ? (
+            <Text accessibilityRole="alert" style={styles.errorText}>{validationError}</Text>
+          ) : null}
+          {submitError ? (
+            <Text accessibilityRole="alert" style={styles.errorText}>{submitError}</Text>
+          ) : null}
+
+          <View style={styles.modalActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Hủy đút heo"
+              disabled={isSubmitting}
+              onPress={onCancel}
+              style={[styles.secondaryAction, styles.modalActionButton]}
+            >
+              <Text style={styles.secondaryActionText}>Hủy</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Xác nhận đút heo"
+              accessibilityState={{ disabled: !canConfirm, busy: isSubmitting }}
+              disabled={!canConfirm}
+              onPress={() => {
+                void handleSubmit();
+              }}
+              style={[styles.primaryAction, styles.modalActionButton, !canConfirm && styles.disabled]}
+            >
+              <Text style={styles.primaryActionText}>
+                {isSubmitting ? 'Đang lưu...' : 'Xác nhận đút heo'}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -126,6 +413,25 @@ function Metric({ label, shortLabel, value, icon, tone }: { label: string; short
   );
 }
 
+function BreakdownRow({
+  label,
+  value,
+  emphasize = false,
+}: {
+  label: string;
+  value: number;
+  emphasize?: boolean;
+}) {
+  const { palette } = useThemeMode();
+  const styles = useMemo(() => makeStyles(palette), [palette]);
+  return (
+    <View accessibilityLabel={`${label}: ${formatVnd(value)}`} style={styles.breakdownRow}>
+      <Text style={emphasize ? styles.breakdownLabelBold : styles.breakdownLabel}>{label}</Text>
+      <Text style={emphasize ? styles.breakdownValueBold : styles.breakdownValue}>{formatVnd(value)}</Text>
+    </View>
+  );
+}
+
 const makeStyles = (palette: ThemePalette) => StyleSheet.create({
   screen: { flex: 1, backgroundColor: palette.background },
   content: { padding: 16, gap: 12, paddingBottom: 42 },
@@ -135,8 +441,14 @@ const makeStyles = (palette: ThemePalette) => StyleSheet.create({
   heading: { ...type.subheading, fontWeight: '700', color: palette.text },
   body: { ...type.caption, color: palette.muted },
   caption: { ...type.caption, fontSize: 11, lineHeight: 16, color: palette.muted },
+  goalHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 },
+  goalHeaderText: { flex: 1, gap: 2 },
   goalTitle: { ...type.bodyBold, color: palette.text },
-  pigCard: { backgroundColor: palette.surface, borderRadius: 18, padding: 14, gap: 7, borderWidth: 1, borderColor: palette.borderStrong },
+  goalName: { ...type.caption, color: palette.muted },
+  completedBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: palette.successSoft, borderColor: palette.successText, borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+  completedText: { ...type.captionBold, fontSize: 11, color: palette.successText },
+  pigCard: { backgroundColor: palette.surface, borderRadius: 18, padding: 14, gap: 10, borderWidth: 1, borderColor: palette.borderStrong },
+  pigPressable: { gap: 7 },
   pig: { height: 92, borderRadius: 13, backgroundColor: palette.primarySoft, alignItems: 'center', justifyContent: 'center' },
   savedRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 },
   savedColumn: { flex: 1, gap: 3 },
@@ -145,15 +457,38 @@ const makeStyles = (palette: ThemePalette) => StyleSheet.create({
   track: { alignSelf: 'stretch', height: 9, borderRadius: 5, backgroundColor: palette.borderStrong, overflow: 'hidden' },
   fill: { height: '100%', backgroundColor: palette.primary, borderRadius: 5 },
   percent: { ...type.title, fontSize: 24, lineHeight: 30, color: palette.primary },
+  goalActions: { flexDirection: 'row', gap: 8 },
+  primaryAction: { flex: 1, minHeight: 44, borderRadius: 12, backgroundColor: palette.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  primaryActionText: { ...type.bodyBold, color: palette.surface },
+  secondaryAction: { flex: 1, minHeight: 44, borderRadius: 12, backgroundColor: palette.primaryTint, borderWidth: 1, borderColor: palette.primaryLight, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  secondaryActionText: { ...type.bodyBold, color: palette.primary },
   editButton: { minHeight: 48, minWidth: 48, borderRadius: 13, backgroundColor: palette.primaryTint, borderWidth: 1, borderColor: palette.primaryLight, alignItems: 'center', justifyContent: 'center' },
+  disabled: { opacity: 0.5 },
+  offlineBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: palette.warningSoft, borderWidth: 1, borderColor: palette.warningText, borderRadius: 14, padding: 12 },
+  offlineTextBlock: { flex: 1, gap: 2 },
+  offlineTitle: { ...type.captionBold, color: palette.warningText },
+  offlineMessage: { ...type.caption, color: palette.text },
+  retryButton: { minHeight: 40, paddingHorizontal: 12, borderRadius: 10, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.warningText, alignItems: 'center', justifyContent: 'center' },
+  retryText: { ...type.captionBold, color: palette.warningText },
   metrics: { flexDirection: 'row', gap: 7 },
   metric: { flex: 1, minWidth: 0, backgroundColor: palette.surface, borderRadius: 13, padding: 9, gap: 5, borderWidth: 1, borderColor: palette.border },
   metricIcon: { width: 29, height: 29, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
   metricValue: { ...type.bodyBold, fontSize: 13, color: palette.text },
-  historyRow: { flexDirection: 'row', gap: 8, alignItems: 'center', backgroundColor: palette.surface, borderRadius: 12, padding: 10, minHeight: 56, borderWidth: 1, borderColor: palette.borderStrong },
-  historyIcon: { width: 34, height: 34, borderRadius: 9, backgroundColor: palette.primaryTint, alignItems: 'center', justifyContent: 'center' },
-  historyDetails: { flex: 1, gap: 2 },
-  historyKind: { ...type.body, fontWeight: '600', color: palette.text, fontSize: 12 },
-  historyAmount: { ...type.bodyBold, fontSize: 13, color: palette.primary },
-  release: { color: palette.dangerText },
+  protectedCard: { backgroundColor: palette.surface, borderRadius: 14, padding: 14, gap: 9, borderWidth: 1, borderColor: palette.borderStrong },
+  breakdownRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  breakdownLabel: { ...type.caption, color: palette.muted, flex: 1 },
+  breakdownValue: { ...type.body, fontWeight: '600', color: palette.text, fontSize: 13 },
+  breakdownLabelBold: { ...type.bodyBold, color: palette.text, flex: 1 },
+  breakdownValueBold: { ...type.bodyBold, color: palette.primary, fontSize: 14 },
+  divider: { height: 1, backgroundColor: palette.border },
+  modalOverlay: { flex: 1, backgroundColor: palette.overlay, justifyContent: 'center', padding: 16 },
+  modalSheet: { backgroundColor: palette.surface, borderRadius: 18, padding: 16, gap: 10, borderWidth: 1, borderColor: palette.borderStrong },
+  poolHint: { ...type.bodyBold, color: palette.primary },
+  input: { ...type.body, minHeight: 48, borderWidth: 1, borderColor: palette.borderStrong, backgroundColor: palette.background, borderRadius: 12, paddingHorizontal: 12, color: palette.text },
+  presetRow: { flexDirection: 'row', gap: 6 },
+  presetChip: { flex: 1, minHeight: 38, borderRadius: 10, backgroundColor: palette.primaryTint, borderWidth: 1, borderColor: palette.primaryLight, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  presetText: { ...type.captionBold, fontSize: 11, color: palette.primary },
+  errorText: { ...type.caption, color: palette.dangerText },
+  modalActions: { flexDirection: 'row', gap: 8, marginTop: 4 },
+  modalActionButton: { minHeight: 48 },
 });
