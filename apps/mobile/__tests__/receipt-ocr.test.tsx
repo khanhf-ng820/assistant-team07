@@ -10,6 +10,7 @@ import { LedgerProvider } from '../src/context/LedgerContext';
 const mockExtractReceipt = jest.fn();
 const mockCreateTransaction = jest.fn();
 const mockReplace = jest.fn();
+let mockCanGoBack = true;
 const mockAuth = {
   isApiConfigured: true,
   status: 'local_dev',
@@ -62,7 +63,7 @@ jest.mock('expo-image-picker', () => ({
 }));
 
 jest.mock('expo-router', () => ({
-  useRouter: () => ({ canGoBack: () => true, back: jest.fn(), replace: mockReplace }),
+  useRouter: () => ({ canGoBack: () => mockCanGoBack, back: jest.fn(), replace: mockReplace }),
   useFocusEffect: (callback: () => void | (() => void)) => require('react').useEffect(callback, [callback]),
 }));
 
@@ -94,6 +95,7 @@ const output = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockCanGoBack = true;
   mockCameraGranted = false;
   mockExtractReceipt.mockResolvedValue(parseReceiptOcrDraft(output));
   mockCreateTransaction.mockImplementation(async (payload: TransactionCreate) => ({
@@ -159,6 +161,14 @@ it('keeps an edited receipt after closing and reopening, then saves it once on c
     idempotency_key: expect.any(String),
   });
   expect(screen.queryByTestId('ai-confirmation-modal')).toBeNull();
+  expect(mockReplace).toHaveBeenCalledWith('/stats');
+});
+
+it('falls back to / (Menu home) when pressing back with no navigation stack', async () => {
+  mockCanGoBack = false;
+  await renderReceiptCapture();
+  await fireEvent.press(screen.getByRole('button', { name: 'Quay lại' }));
+
   expect(mockReplace).toHaveBeenCalledWith('/');
 });
 

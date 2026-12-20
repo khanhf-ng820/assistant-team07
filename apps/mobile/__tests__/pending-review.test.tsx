@@ -12,12 +12,13 @@ import type { CarentaApiClient, CarentaRuntime } from '../src/runtime/carentaRun
 
 const mockBack = jest.fn();
 const mockPush = jest.fn();
+const mockReplace = jest.fn();
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({
     back: mockBack,
     push: mockPush,
-    replace: jest.fn(),
+    replace: mockReplace,
   }),
 }));
 
@@ -231,7 +232,7 @@ describe('PendingReviewScreen (#148)', () => {
     );
     const runtime = createMockRuntime({ listPendingCaptures, reviewPendingCapture });
 
-    const { getByTestId, queryByTestId } = await render(
+    const { getByRole, getByTestId, queryByTestId } = await render(
       <AuthProvider runtime={runtime}>
         <PendingReviewScreen />
       </AuthProvider>
@@ -253,6 +254,10 @@ describe('PendingReviewScreen (#148)', () => {
       expect(queryByTestId('pending-capture-card-cap-sp-2')).toBeNull();
       expect(getByTestId('pending-review-empty')).toBeTruthy();
     });
+
+    await fireEvent.press(getByRole('button', { name: 'Quay về Thống kê' }));
+    expect(mockReplace).toHaveBeenCalledWith('/stats');
+    expect(mockBack).not.toHaveBeenCalled();
   });
 
   it('highlights duplicate candidate and allows attaching Order Items to existing transaction without double-counting', async () => {

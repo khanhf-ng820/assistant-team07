@@ -1,6 +1,6 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
-import StatsScreen from '../app/(tabs)/index';
+import StatsScreen from '../app/(tabs)/stats';
 import {
   ITEM_CATEGORY_LABELS,
   parseItemizedStatsResponse,
@@ -19,7 +19,7 @@ jest.mock('expo-router', () => ({
     back: jest.fn(),
     replace: jest.fn(),
   }),
-  usePathname: () => '/',
+  usePathname: () => '/stats',
   useFocusEffect: () => {},
 }));
 

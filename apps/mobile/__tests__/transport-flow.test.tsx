@@ -2,7 +2,8 @@ import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testi
 import { Linking, Platform } from 'react-native';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
-import StatsScreen from '../app/(tabs)/index';
+import MenuScreen from '../app/(tabs)/index';
+import StatsScreen from '../app/(tabs)/stats';
 import SavingsScreen from '../app/(tabs)/savings';
 import CaptureConfirmScreen from '../app/capture/confirm';
 import TransportInputScreen from '../app/transport/index';
@@ -169,7 +170,8 @@ function makeMockRuntime(
 const routes = {
   _layout: RootLayout,
   '(tabs)/_layout': TabsLayout,
-  '(tabs)/index': StatsScreen,
+  '(tabs)/index': MenuScreen,
+  '(tabs)/stats': StatsScreen,
   '(tabs)/savings': SavingsScreen,
   'transport/index': TransportInputScreen,
   'transport/results': TransportResultsScreen,
@@ -194,10 +196,10 @@ describe('Transport Recommendation flow (#128)', () => {
       .spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime')
       .mockReturnValue(makeMockRuntime(recommendTransport));
 
-    await renderRouter(routes, { initialUrl: '/' });
+    await renderRouter(routes, { initialUrl: '/stats' });
 
-    // 3-tab bottom bar remains untouched (2 tab routes + center + button)
-    expect(screen.getAllByRole('tab')).toHaveLength(2);
+    // 3-tab bottom bar + floating + button
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
     expect(screen.getByRole('button', { name: 'Thêm giao dịch' })).toBeTruthy();
 
     const quickAction = screen.getByRole('button', { name: 'Tìm đường tiết kiệm' });
