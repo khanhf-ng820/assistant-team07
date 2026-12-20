@@ -14,9 +14,14 @@ import { readHabitReminders, scheduleHabitReminder, setHabitReminders } from '..
 import { createCarentaRuntime } from '../src/runtime/carentaRuntime';
 import { colors, darkPalette, getComponentColors, lightPalette } from '../src/theme';
 
+let mockPathname = '/stats';
 jest.mock('expo-router', () => ({
-  usePathname: () => '/',
+  usePathname: () => mockPathname,
 }));
+
+beforeEach(() => {
+  mockPathname = '/stats';
+});
 jest.mock('expo-notifications', () => ({
   getPermissionsAsync: jest.fn(),
   requestPermissionsAsync: jest.fn(),
@@ -54,6 +59,25 @@ function withAccountReads(send: HttpTransport['send']): HttpTransport['send'] {
     return send(request);
   };
 }
+
+it('does not fetch habit suggestions on / and refreshes when /stats is active', async () => {
+  const send = jest.fn<ReturnType<HttpTransport['send']>, Parameters<HttpTransport['send']>>(
+    async () => ({ status: 200, ok: true, body: { ok: true, data: { suggestion } } })
+  );
+  const runtime = createCarentaRuntime({
+    apiBaseUrl: 'http://example.test', authMode: { kind: 'local_dev' }, httpTransport: { send: withAccountReads(send) },
+  });
+
+  mockPathname = '/';
+  const view = await render(<AuthProvider runtime={runtime}><LedgerProvider><HabitPrompt /></LedgerProvider></AuthProvider>);
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.queryByText('Trà sữa · Ăn uống')).toBeNull();
+
+  mockPathname = '/stats';
+  await view.rerender(<AuthProvider runtime={runtime}><LedgerProvider><HabitPrompt /></LedgerProvider></AuthProvider>);
+  expect(await screen.findByText('Trà sữa · Ăn uống')).toBeVisible();
+  expect(send).toHaveBeenCalledTimes(1);
+});
 
 it('shows an unreadable reminder preference as unavailable and lets the student retry', async () => {
   const runtime = createCarentaRuntime({

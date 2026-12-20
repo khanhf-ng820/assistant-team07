@@ -30,7 +30,7 @@ function RootOverlays() {
     <>
       <DayTransactionsSheet />
       <ManualEntryModal />
-      <AiConfirmationModal onNavigateToStats={() => router.replace('/')} />
+      <AiConfirmationModal onNavigateToStats={() => router.replace('/stats')} />
       <Toast
         visible={Boolean(toastMessage)}
         message={toastMessage ?? ''}
