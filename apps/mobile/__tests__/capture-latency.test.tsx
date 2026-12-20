@@ -2,7 +2,8 @@ import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
-import StatsScreen from '../app/(tabs)/index';
+import MenuScreen from '../app/(tabs)/index';
+import StatsScreen from '../app/(tabs)/stats';
 import SavingsScreen from '../app/(tabs)/savings';
 import CaptureManual from '../app/capture/manual';
 import { capturePath, parseCaptureDeepLink } from '../src/capture/routes';
@@ -12,7 +13,8 @@ const CAPTURE_LIMIT_MS = 5000;
 const routes = {
   _layout: RootLayout,
   '(tabs)/_layout': TabsLayout,
-  '(tabs)/index': StatsScreen,
+  '(tabs)/index': MenuScreen,
+  '(tabs)/stats': StatsScreen,
   '(tabs)/savings': SavingsScreen,
   'capture/manual': CaptureManual,
 };
@@ -31,7 +33,8 @@ describe('Quick-capture deep-link to save performance and repeat flows', () => {
     await fireEvent.press(screen.getByTestId('submit-expense-button'));
     expect(screen.queryByText('Thêm khoản chi')).toBeNull();
     expect(screen).toHavePathname('/');
-    expect(screen.getByTestId('balance-amount-display')).toHaveTextContent('4.455.000 ₫');
+    expect(screen.getByRole('tab', { name: 'Menu' })).toBeSelected();
+    expect(screen.getByTestId('hub-metric-budget')).toHaveTextContent('4.455.000 ₫');
 
     // Launch carenta://capture/manual a second time in the same session and enter 25.000 đ
     await act(async () => {
@@ -47,7 +50,8 @@ describe('Quick-capture deep-link to save performance and repeat flows', () => {
 
     expect(screen.queryByText('Thêm khoản chi')).toBeNull();
     expect(screen).toHavePathname('/');
-    expect(screen.getByTestId('balance-amount-display')).toHaveTextContent('4.430.000 ₫');
+    expect(screen.getByRole('tab', { name: 'Menu' })).toBeSelected();
+    expect(screen.getByTestId('hub-metric-budget')).toHaveTextContent('4.430.000 ₫');
     expect(elapsedMs).toBeLessThan(CAPTURE_LIMIT_MS);
   });
 });

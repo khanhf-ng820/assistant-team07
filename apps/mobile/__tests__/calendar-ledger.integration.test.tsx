@@ -1,6 +1,7 @@
 import { fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 import { selectCaptureChooserOption } from './helpers/captureChooser';
-import StatsScreen from '../app/(tabs)/index';
+import MenuScreen from '../app/(tabs)/index';
+import StatsScreen from '../app/(tabs)/stats';
 import TabsLayout from '../app/(tabs)/_layout';
 import SavingsScreen from '../app/(tabs)/savings';
 import RootLayout from '../app/_layout';
@@ -18,7 +19,8 @@ afterEach(() => {
 const routes = {
   _layout: RootLayout,
   '(tabs)/_layout': TabsLayout,
-  '(tabs)/index': StatsScreen,
+  '(tabs)/index': MenuScreen,
+  '(tabs)/stats': StatsScreen,
   '(tabs)/savings': SavingsScreen,
   'calendar-detail': CalendarDetailScreen,
 };
@@ -37,7 +39,7 @@ async function clearDefaultAmount() {
 }
 
 it('opens the full calendar, navigates months and shows the selected day ledger', async () => {
-  await renderRouter(routes, { initialUrl: '/' });
+  await renderRouter(routes, { initialUrl: '/stats' });
 
   await fireEvent.press(screen.getByRole('button', { name: 'Xem lịch chi tiết' }));
   expect(screen.getByText('Lịch chi tiêu tháng')).toBeVisible();
@@ -61,7 +63,7 @@ it('opens the full calendar, navigates months and shows the selected day ledger'
 });
 
 it('previews and saves a manual expense on the selected date', async () => {
-  await renderRouter(routes, { initialUrl: '/' });
+  await renderRouter(routes, { initialUrl: '/stats' });
 
   await fireEvent.press(screen.getByTestId('next-month-button'));
   await fireEvent.press(screen.getByTestId('calendar-cell-2024-08-12'));
@@ -88,7 +90,7 @@ it('previews and saves a manual expense on the selected date', async () => {
 });
 
 it('keeps a zero-amount draft open and leaves the day ledger unchanged', async () => {
-  await renderRouter(routes, { initialUrl: '/' });
+  await renderRouter(routes, { initialUrl: '/stats' });
 
   await openManualEntry();
   await clearDefaultAmount();

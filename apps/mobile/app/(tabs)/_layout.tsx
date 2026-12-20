@@ -89,10 +89,10 @@ function TemplateTabBar({ state, descriptors, emitter, navigateToTab, insets }: 
         </View>
         <View style={styles.tabRow}>
           <View style={styles.tabSlot}>
-            {renderTab('index', 'chart')}
+            {renderTab('index', 'menu')}
           </View>
           <View style={styles.tabSlot}>
-            {renderTab('menu', 'menu')}
+            {renderTab('stats', 'chart')}
           </View>
           <View style={styles.tabSlot}>
             {renderTab('savings', 'piggy')}
@@ -115,8 +115,8 @@ export default function TabsLayout() {
       screenOptions={{ headerShown: false }}
       tabBar={(props) => <TemplateTabBar {...props} />}
     >
-      <Tabs.Screen name="index" options={{ title: 'Thống kê' }} />
-      <Tabs.Screen name="menu" options={{ title: 'Menu' }} />
+      <Tabs.Screen name="index" options={{ title: 'Menu' }} />
+      <Tabs.Screen name="stats" options={{ title: 'Thống kê' }} />
       <Tabs.Screen name="savings" options={{ title: 'Tiết kiệm' }} />
     </Tabs>
   );

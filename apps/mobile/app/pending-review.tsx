@@ -351,7 +351,7 @@ export default function PendingReviewScreen() {
             </Text>
             <Button
               title="Quay về Thống kê"
-              onPress={() => router.back()}
+              onPress={() => router.replace('/stats')}
               variant="secondary"
             />
           </Card>

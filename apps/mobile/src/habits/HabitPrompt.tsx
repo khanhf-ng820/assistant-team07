@@ -33,7 +33,7 @@ function HabitCard({ owner }: { owner: string }) {
   const acting = useRef(false);
 
   useEffect(() => {
-    if (pathname !== '/') return;
+    if (pathname !== '/stats') return;
     let request: AbortController | undefined;
     const refresh = async () => {
       request?.abort();
