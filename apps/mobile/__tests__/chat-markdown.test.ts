@@ -44,6 +44,14 @@ describe('parseChatMarkdown', () => {
         },
       ]);
     });
+
+    it('recognizes Unicode line and paragraph separators between blocks', () => {
+      expect(parseChatMarkdown('# Tổng quan\u2028- **Tiền ăn**\u2029Tiếp theo')).toEqual([
+        { type: 'heading', level: 1, tokens: [{ type: 'text', text: 'Tổng quan' }] },
+        { type: 'bullet_list', items: [[{ type: 'bold', text: 'Tiền ăn' }]] },
+        { type: 'paragraph', lines: [[{ type: 'text', text: 'Tiếp theo' }]] },
+      ]);
+    });
   });
 
   describe('inline formatting', () => {
@@ -87,9 +95,83 @@ describe('parseChatMarkdown', () => {
         { type: 'text', text: '.' },
       ]);
     });
+
+    it.each(['https://example.com/a*b*c', 'https://example.com/?q=*tea*'])(
+      'preserves %s as a single plain-text token',
+      (url) => {
+        expect(parseInlineMarkdown(url)).toEqual([{ type: 'text', text: url }]);
+      },
+    );
+
+    it('renders emphasis on both sides of a literal URL', () => {
+      expect(parseInlineMarkdown('*Xem* https://example.com/?q=*tea* *chi tiết*')).toEqual([
+        { type: 'italic', text: 'Xem' },
+        { type: 'text', text: ' https://example.com/?q=*tea* ' },
+        { type: 'italic', text: 'chi tiết' },
+      ]);
+    });
+
+    it('keeps a query asterisk when the emphasis closer follows in prose', () => {
+      expect(parseInlineMarkdown('*Xem https://example.com/?q=*tea* rồi làm tiếp*')).toEqual([
+        { type: 'italic', text: 'Xem https://example.com/?q=*tea* rồi làm tiếp' },
+      ]);
+      expect(parseInlineMarkdown('*chưa đóng https://example.com/?q=*tea*')).toEqual([
+        { type: 'text', text: '*chưa đóng https://example.com/?q=*tea*' },
+      ]);
+    });
+
+    it('closes emphasis directly after URLs and preserves punctuation and URL characters', () => {
+      expect(parseInlineMarkdown('**Xem https://example.com/a*b*c**.')).toEqual([
+        { type: 'bold', text: 'Xem https://example.com/a*b*c' },
+        { type: 'text', text: '.' },
+      ]);
+      expect(parseInlineMarkdown('*Xem (https://example.com)*')).toEqual([
+        { type: 'italic', text: 'Xem (https://example.com)' },
+      ]);
+      expect(parseInlineMarkdown('_https://example.com/a_b_')).toEqual([
+        { type: 'italic', text: 'https://example.com/a_b' },
+      ]);
+      expect(parseInlineMarkdown('**Xem https://example.com/?q=*tea***')).toEqual([
+        { type: 'bold', text: 'Xem https://example.com/?q=*tea*' },
+      ]);
+      expect(parseInlineMarkdown('“**Xem https://example.com**”')).toEqual([
+        { type: 'text', text: '“' },
+        { type: 'bold', text: 'Xem https://example.com' },
+        { type: 'text', text: '”' },
+      ]);
+    });
+
+    it('keeps inline code from closing unmatched emphasis', () => {
+      expect(parseInlineMarkdown('**chưa đóng `A**B` *sau đó*')).toEqual([
+        { type: 'text', text: '**chưa đóng ' },
+        { type: 'code', text: 'A**B' },
+        { type: 'text', text: ' ' },
+        { type: 'italic', text: 'sau đó' },
+      ]);
+    });
+
+    it('keeps inline code styled inside a closed emphasis span', () => {
+      expect(parseInlineMarkdown('**Dùng `A**B` ở đây**')).toEqual([
+        { type: 'bold', text: 'Dùng ' },
+        { type: 'code', text: 'A**B' },
+        { type: 'bold', text: ' ở đây' },
+      ]);
+    });
   });
 
   describe('inline edge cases and linear-time safety', () => {
+    it('renders the full input verbatim above the Markdown processing limit', () => {
+      const atLimit = '**bold**' + 'x'.repeat(16_384 - '**bold**'.length);
+      const overLimit = `${atLimit}\r`;
+      const formatted = [{ type: 'bold', text: 'bold' }, { type: 'text', text: atLimit.slice(8) }];
+      expect(parseInlineMarkdown(atLimit)).toEqual(formatted);
+      expect(parseChatMarkdown(atLimit)).toEqual([{ type: 'paragraph', lines: [formatted] }]);
+      expect(parseInlineMarkdown(overLimit)).toEqual([{ type: 'text', text: overLimit }]);
+      expect(parseChatMarkdown(overLimit)).toEqual([
+        { type: 'paragraph', lines: [[{ type: 'text', text: overLimit }]] },
+      ]);
+    });
+
     it('falls back to plain text for unclosed delimiters without dropping characters', () => {
       expect(parseInlineMarkdown('**unfinished')).toEqual([
         { type: 'text', text: '**unfinished' },
@@ -217,6 +299,16 @@ describe('parseChatMarkdown', () => {
   });
 
   describe('headings, lists, and out-of-scope degradation', () => {
+    it('falls back to paragraph text for unusually long numbered markers', () => {
+      expect(parseChatMarkdown('123456789. Hợp lệ\n1234567890. Giữ nguyên')).toEqual([
+        {
+          type: 'numbered_list',
+          items: [{ marker: '123456789.', tokens: [{ type: 'text', text: 'Hợp lệ' }] }],
+        },
+        { type: 'paragraph', lines: [[{ type: 'text', text: '1234567890. Giữ nguyên' }]] },
+      ]);
+    });
+
     it('parses #, ##, and ### headings with inline formatting and leaves #hashtag or #### as paragraphs', () => {
       const md = [
         '# **Tổng quan** tuần này',
@@ -397,6 +489,53 @@ describe('parseChatMarkdown', () => {
             [{ type: 'text', text: 'Xem thêm https://example.com' }],
           ],
         },
+      ]);
+    });
+
+    it('preserves Markdown markers in table rows and raw HTML while formatting surrounding prose', () => {
+      const literalLines = [
+        '| **Danh mục** |',
+        'Danh mục | **Số tiền**',
+        ':--- | ---:',
+        'Ăn uống | *150k*',
+        'Xem <span title="*ghi chú*">**150k**</span>',
+      ];
+      expect(parseChatMarkdown([...literalLines, '**Lưu ý** | ` <b> `'].join('\n'))).toEqual([
+        {
+          type: 'paragraph',
+          lines: [
+            ...literalLines.map((text) => [{ type: 'text', text }]),
+            [
+              { type: 'bold', text: 'Lưu ý' },
+              { type: 'text', text: ' | ' },
+              { type: 'code', text: ' <b> ' },
+            ],
+          ],
+        },
+      ]);
+    });
+
+    it('preserves standalone raw HTML blocks and formats the prose after them', () => {
+      const html = [
+        '<div title="a < b">', '<div>', '**Tiền ăn**', '</div>', '', '*Ghi chú*',
+        'Cuối khối </div>', '<!-- **ít hơn** khi a > b -->',
+      ];
+      expect(parseChatMarkdown([...html, '**Tiếp theo**'].join('\n'))).toEqual([
+        {
+          type: 'paragraph',
+          lines: [
+            ...html.map((text) => [{ type: 'text', text }]),
+            [{ type: 'bold', text: 'Tiếp theo' }],
+          ],
+        },
+      ]);
+    });
+
+    it('formats ordinary comparisons without treating them as an HTML tag', () => {
+      expect(parseInlineMarkdown('Nếu x<y thì **tiết kiệm**.')).toEqual([
+        { type: 'text', text: 'Nếu x<y thì ' },
+        { type: 'bold', text: 'tiết kiệm' },
+        { type: 'text', text: '.' },
       ]);
     });
   });

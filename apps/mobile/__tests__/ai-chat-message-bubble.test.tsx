@@ -84,6 +84,20 @@ describe('AiChatMessageBubble Markdown rendering (Issue #181)', () => {
     expect(within(bubble).getByText('20.000đ')).toBeVisible();
   });
 
+  it('sizes numbered markers to the longest marker and hides the measuring text', async () => {
+    await renderBubble({
+      id: 'ai-number-width',
+      sender: 'assistant',
+      text: '1. Khoản đầu\n100. Khoản cuối',
+      timestampLabel: '10:02',
+    });
+
+    const bubble = within(screen.getByTestId('ai-chat-bubble-ai-number-width'));
+    expect(bubble.getByText('1.')).toBeVisible();
+    expect(bubble.getByText('100.')).toBeVisible();
+    expect(bubble.getAllByText('100.', { includeHiddenElements: true })).toHaveLength(3);
+  });
+
   it('renders user messages verbatim as plain text without Markdown parsing', async () => {
     const message: AiChatMessage = {
       id: 'user-raw',

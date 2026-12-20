@@ -43,6 +43,28 @@ export function AiChatMessageBubble({ message }: AiChatMessageBubbleProps) {
       );
     });
 
+  const renderListRow = (
+    tokens: readonly MarkdownInlineToken[],
+    key: string,
+    number?: { marker: string; widestMarker: string },
+  ) => (
+    <View key={key} style={styles.listRow}>
+      {number ? (
+        <View style={styles.numberColumn}>
+          <Text aria-hidden style={[styles.numberMarker, styles.numberSizer]}>
+            {number.widestMarker}
+          </Text>
+          <Text style={[styles.numberMarker, styles.numberLabel]}>{number.marker}</Text>
+        </View>
+      ) : (
+        <Text style={styles.bulletMarker}>•</Text>
+      )}
+      <Text style={[styles.assistantText, styles.listItemText]}>
+        {renderInlineTokens(tokens, key)}
+      </Text>
+    </View>
+  );
+
   const renderMarkdownBlock = (block: MarkdownBlock, blockIdx: number) => {
     switch (block.type) {
       case 'heading': {
@@ -61,29 +83,22 @@ export function AiChatMessageBubble({ message }: AiChatMessageBubbleProps) {
       case 'bullet_list':
         return (
           <View key={`md-b-${blockIdx}`} style={styles.list}>
-            {block.items.map((itemTokens, itemIdx) => (
-              <View key={`md-li-${blockIdx}-${itemIdx}`} style={styles.listRow}>
-                <Text style={styles.bulletMarker}>•</Text>
-                <Text style={[styles.assistantText, styles.listItemText]}>
-                  {renderInlineTokens(itemTokens, `md-li-${blockIdx}-${itemIdx}`)}
-                </Text>
-              </View>
-            ))}
+            {block.items.map((tokens, itemIdx) => renderListRow(tokens, `md-li-${blockIdx}-${itemIdx}`))}
           </View>
         );
-      case 'numbered_list':
+      case 'numbered_list': {
+        const widestMarker = block.items.reduce(
+          (widest, { marker }) => (marker.length > widest.length ? marker : widest),
+          '',
+        );
         return (
           <View key={`md-b-${blockIdx}`} style={styles.list}>
-            {block.items.map((item, itemIdx) => (
-              <View key={`md-ol-${blockIdx}-${itemIdx}`} style={styles.listRow}>
-                <Text style={styles.numberMarker}>{item.marker}</Text>
-                <Text style={[styles.assistantText, styles.listItemText]}>
-                  {renderInlineTokens(item.tokens, `md-ol-${blockIdx}-${itemIdx}`)}
-                </Text>
-              </View>
-            ))}
+            {block.items.map(({ marker, tokens }, itemIdx) =>
+              renderListRow(tokens, `md-ol-${blockIdx}-${itemIdx}`, { marker, widestMarker }),
+            )}
           </View>
         );
+      }
       case 'paragraph':
         return (
           <Text key={`md-b-${blockIdx}`} style={styles.assistantText}>
@@ -222,11 +237,25 @@ const createStyles = (palette: ThemePalette) => StyleSheet.create({
     width: 12,
     lineHeight: 21,
   },
+  numberColumn: {
+    flexShrink: 0,
+    minWidth: 18,
+  },
   numberMarker: {
     ...typography.bodyBold,
     color: palette.primary,
-    minWidth: 18,
+    fontVariant: ['tabular-nums'],
     lineHeight: 21,
+    textAlign: 'right',
+  },
+  numberSizer: {
+    opacity: 0,
+  },
+  numberLabel: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
   },
   listItemText: {
     flexShrink: 1,
