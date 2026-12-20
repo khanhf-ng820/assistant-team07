@@ -1,15 +1,23 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import * as Linking from 'expo-linking';
 import React from 'react';
-import { Share } from 'react-native';
+import { Share, StyleSheet } from 'react-native';
 import type {
   ClearVerificationResponse,
   ForwardingAliasResponse,
   PendingCaptureResponse,
 } from '../src/api/contracts';
 import { AuthProvider } from '../src/auth/AuthContext';
+import { ThemeToggleButton } from '../src/components/ThemeToggleButton';
+import { ThemeProvider, type ThemeStorage } from '../src/context/ThemeContext';
 import type { CarentaApiClient, CarentaRuntime } from '../src/runtime/carentaRuntime';
+import { darkPalette, getComponentColors, lightPalette } from '../src/theme';
 import AutoCaptureSettingsScreen from '../app/auto-capture';
+
+const noopThemeStorage: ThemeStorage = {
+  getMode: async () => null,
+  setMode: async () => {},
+};
 
 const mockBack = jest.fn();
 
@@ -208,6 +216,165 @@ describe('Auto-Capture Settings & Gmail verification (#145)', () => {
     await waitFor(() => {
       expect(triggerSampleTestOrder).toHaveBeenCalledTimes(1);
       expect(getByTestId('sample-test-order-result')).toHaveTextContent(/135\.000/);
+    });
+  });
+
+  it('themes all surfaces, badges, inputs, and text for dark mode and updates on runtime toggle', async () => {
+    const darkColors = getComponentColors(darkPalette);
+    const lightColors = getComponentColors(lightPalette);
+    let resolveAlias!: (value: ForwardingAliasResponse) => void;
+    const aliasPromise = new Promise<ForwardingAliasResponse>((resolve) => {
+      resolveAlias = resolve;
+    });
+    const getForwardingAlias = jest.fn(() => aliasPromise);
+    const runtime = createMockRuntime({ getForwardingAlias });
+
+    const { getByTestId, getByText } = await render(
+      <ThemeProvider initialMode="dark" storage={noopThemeStorage}>
+        <AuthProvider runtime={runtime}>
+          <ThemeToggleButton />
+          <AutoCaptureSettingsScreen />
+        </AuthProvider>
+      </ThemeProvider>
+    );
+
+    expect(getByTestId('auto-capture-loading-indicator').props.color).toBe(darkColors.primary);
+
+    resolveAlias({
+      alias_email: 'carenta-a1b2c3d4e5f60708@ingest.carenta.app',
+      created_at: '2026-12-10T10:00:00Z',
+      verification: {
+        code: '48291034',
+        link: 'https://mail-settings.google.com/mail/vf-abc123',
+        received_at: '2026-12-10T10:02:00Z',
+      },
+    });
+
+    await waitFor(() => {
+      expect(getByTestId('forwarding-alias-value')).toBeTruthy();
+      expect(getByTestId('gmail-verification-banner')).toBeTruthy();
+    });
+
+    expect(StyleSheet.flatten(getByTestId('auto-capture-safe-area').props.style).backgroundColor).toBe(
+      darkColors.background
+    );
+    expect(StyleSheet.flatten(getByTestId('auto-capture-header').props.style)).toMatchObject({
+      backgroundColor: darkColors.surface,
+      borderBottomColor: darkColors.border,
+    });
+    expect(StyleSheet.flatten(getByText('Tự động ghi nhận đơn Shopee').props.style).color).toBe(
+      darkColors.text
+    );
+    expect(StyleSheet.flatten(getByText('‹ Quay lại').props.style).color).toBe(darkColors.primary);
+    expect(StyleSheet.flatten(getByTestId('gmail-verification-banner').props.style)).toMatchObject({
+      backgroundColor: darkColors.infoSoft,
+      borderColor: darkColors.primary,
+    });
+    expect(StyleSheet.flatten(getByTestId('gmail-verification-code-box').props.style)).toMatchObject({
+      backgroundColor: darkColors.surface,
+      borderColor: darkColors.border,
+    });
+    expect(StyleSheet.flatten(getByTestId('gmail-verification-code').props.style).color).toBe(
+      darkColors.primary
+    );
+    expect(StyleSheet.flatten(getByTestId('forwarding-alias-box').props.style)).toMatchObject({
+      backgroundColor: darkColors.surfaceSubtle,
+      borderColor: darkColors.border,
+    });
+    expect(StyleSheet.flatten(getByTestId('forwarding-alias-value').props.style).color).toBe(
+      darkColors.text
+    );
+    expect(StyleSheet.flatten(getByText('Địa chỉ chuyển tiếp riêng tư').props.style).color).toBe(
+      darkColors.text
+    );
+    expect(
+      StyleSheet.flatten(getByTestId('gmail-guide-step-1-badge').props.style).backgroundColor
+    ).toBe(darkColors.primary);
+    expect(StyleSheet.flatten(getByText('1').props.style).color).toBe(darkPalette.onPrimary);
+    expect(
+      StyleSheet.flatten(getByText('Thêm địa chỉ chuyển tiếp trong Gmail').props.style).color
+    ).toBe(darkColors.text);
+    expect(
+      StyleSheet.flatten(
+        getByText(
+          'Mở Gmail trên web → Cài đặt → Chuyển tiếp và POP/IMAP → Thêm địa chỉ chuyển tiếp và dán địa chỉ ở trên.'
+        ).props.style
+      ).color
+    ).toBe(darkColors.muted);
+    expect(StyleSheet.flatten(getByText('Kiểm tra email xác nhận Gmail').props.style).color).toBe(
+      darkColors.primary
+    );
+
+    await fireEvent.press(getByTestId('theme-toggle-button'));
+
+    expect(StyleSheet.flatten(getByTestId('auto-capture-safe-area').props.style).backgroundColor).toBe(
+      lightColors.background
+    );
+    expect(StyleSheet.flatten(getByTestId('auto-capture-header').props.style)).toMatchObject({
+      backgroundColor: lightColors.surface,
+      borderBottomColor: lightColors.border,
+    });
+    expect(StyleSheet.flatten(getByText('Tự động ghi nhận đơn Shopee').props.style).color).toBe(
+      lightColors.text
+    );
+    expect(StyleSheet.flatten(getByTestId('gmail-verification-banner').props.style)).toMatchObject({
+      backgroundColor: lightColors.infoSoft,
+      borderColor: lightColors.primary,
+    });
+    expect(StyleSheet.flatten(getByTestId('forwarding-alias-box').props.style)).toMatchObject({
+      backgroundColor: lightColors.surfaceSubtle,
+      borderColor: lightColors.border,
+    });
+    expect(StyleSheet.flatten(getByText('1').props.style).color).toBe(lightPalette.onPrimary);
+  });
+
+  it('constrains header title, alias box, action buttons, and guide steps to avoid narrow-viewport overflow', async () => {
+    const getForwardingAlias = jest.fn(
+      async (): Promise<ForwardingAliasResponse> => ({
+        alias_email: 'carenta-a1b2c3d4e5f60708999900001111@ingest.carenta.app',
+        created_at: '2026-12-10T10:00:00Z',
+        verification: null,
+      })
+    );
+    const runtime = createMockRuntime({ getForwardingAlias });
+
+    const { getByTestId, getByText } = await render(
+      <ThemeProvider initialMode="dark" storage={noopThemeStorage}>
+        <AuthProvider runtime={runtime}>
+          <AutoCaptureSettingsScreen />
+        </AuthProvider>
+      </ThemeProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('forwarding-alias-value')).toBeTruthy();
+    });
+
+    const headerTitle = getByText('Tự động ghi nhận đơn Shopee');
+    const headerTitleStyle = StyleSheet.flatten(headerTitle.props.style);
+    expect(headerTitleStyle).toMatchObject({
+      flex: 1,
+      flexShrink: 1,
+      minWidth: 0,
+      textAlign: 'center',
+    });
+    expect(headerTitleStyle.fontSize).toBeLessThanOrEqual(18);
+    expect(headerTitle.props.numberOfLines).toBe(2);
+    expect(headerTitle.props.ellipsizeMode).toBe('tail');
+
+    expect(StyleSheet.flatten(getByTestId('auto-capture-back-button').props.style).flexShrink).toBe(0);
+    expect(StyleSheet.flatten(getByTestId('forwarding-alias-box').props.style).minWidth).toBe(0);
+    expect(StyleSheet.flatten(getByTestId('forwarding-alias-value').props.style).flexShrink).toBe(1);
+    expect(StyleSheet.flatten(getByTestId('auto-capture-action-row').props.style)).toMatchObject({
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+    });
+    expect(
+      StyleSheet.flatten(getByTestId('gmail-guide-step-1-badge').props.style).flexShrink
+    ).toBe(0);
+    expect(StyleSheet.flatten(getByTestId('gmail-guide-step-1-body').props.style)).toMatchObject({
+      flex: 1,
+      minWidth: 0,
     });
   });
 });

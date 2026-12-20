@@ -1,5 +1,6 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 import PendingReviewScreen from '../app/pending-review';
 import type {
   PendingCaptureListResponse,
@@ -8,7 +9,62 @@ import type {
 } from '../src/api/contracts';
 import { ApiError } from '../src/api/errors';
 import { AuthProvider } from '../src/auth/AuthContext';
+import { ThemeToggleButton } from '../src/components/ThemeToggleButton';
+import { ThemeProvider, type ThemeStorage } from '../src/context/ThemeContext';
 import type { CarentaApiClient, CarentaRuntime } from '../src/runtime/carentaRuntime';
+import { darkPalette, getComponentColors, lightPalette } from '../src/theme';
+
+const noopThemeStorage: ThemeStorage = {
+  getMode: async () => null,
+  setMode: async () => {},
+};
+
+function parseHex(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function resolveColorOver(color: string, backgroundHex: string): [number, number, number] {
+  if (color.startsWith('#')) {
+    return parseHex(color);
+  }
+  const match = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+  if (!match) {
+    throw new Error(`Unsupported color format in contrast check: ${color}`);
+  }
+  const r = Number(match[1]);
+  const g = Number(match[2]);
+  const b = Number(match[3]);
+  const alpha = match[4] !== undefined ? Number(match[4]) : 1;
+  const [bgR, bgG, bgB] = parseHex(backgroundHex);
+  return [
+    Math.round(r * alpha + bgR * (1 - alpha)),
+    Math.round(g * alpha + bgG * (1 - alpha)),
+    Math.round(b * alpha + bgB * (1 - alpha)),
+  ];
+}
+
+function getRelativeLuminance([r, g, b]: [number, number, number]): number {
+  const linearize = (channel: number) => {
+    const srgb = channel / 255;
+    return srgb <= 0.03928 ? srgb / 12.92 : Math.pow((srgb + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
+}
+
+function getContrastRatio(fg: string, bgHex: string, containerHex = bgHex): number {
+  const resolvedBg = resolveColorOver(bgHex, containerHex);
+  const bgLum = getRelativeLuminance(resolvedBg);
+  const bgAsHex = `#${resolvedBg.map((c) => c.toString(16).padStart(2, '0')).join('')}`;
+  const fgLum = getRelativeLuminance(resolveColorOver(fg, bgAsHex));
+  const brighter = Math.max(fgLum, bgLum);
+  const darker = Math.min(fgLum, bgLum);
+  return (brighter + 0.05) / (darker + 0.05);
+}
 
 const mockBack = jest.fn();
 const mockPush = jest.fn();
@@ -856,5 +912,217 @@ describe('PendingReviewScreen (#148)', () => {
       expect(queryByTestId('duplicate-banner-cap-ref-err-2')).toBeNull();
     });
     expect(getByTestId('note-input-cap-ref-err-2').props.value).toBe('Keep draft on refresh error');
+  });
+
+  it('themes surfaces, badges, chips, fee summary, and inputs for dark mode with WCAG AA info contrast and updates on runtime toggle', async () => {
+    const darkColors = getComponentColors(darkPalette);
+    const lightColors = getComponentColors(lightPalette);
+    const fullCapture: PendingCaptureResponse = {
+      ...SAMPLE_COD_CAPTURE,
+      id: 'cap-dark-1',
+      matched_transaction_id: 'tx-existing-dark',
+      duplicate_candidate: {
+        id: 'tx-existing-dark',
+        amount: 185000,
+        category: 'shopping',
+        date: '2026-12-10',
+        note: 'Shopee manual match',
+      },
+    };
+    let resolveList!: (value: PendingCaptureListResponse) => void;
+    const listPromise = new Promise<PendingCaptureListResponse>((resolve) => {
+      resolveList = resolve;
+    });
+    const listPendingCaptures = jest.fn(() => listPromise);
+    const runtime = createMockRuntime({ listPendingCaptures });
+
+    const { getByTestId, getByText } = await render(
+      <ThemeProvider initialMode="dark" storage={noopThemeStorage}>
+        <AuthProvider runtime={runtime}>
+          <ThemeToggleButton />
+          <PendingReviewScreen />
+        </AuthProvider>
+      </ThemeProvider>
+    );
+
+    expect(getByTestId('pending-review-loading-indicator').props.color).toBe(darkColors.primary);
+
+    resolveList({
+      items: [fullCapture],
+      total_count: 1,
+      total_amount: 185000,
+    });
+
+    await waitFor(() => {
+      expect(getByTestId('pending-capture-card-cap-dark-1')).toBeTruthy();
+    });
+
+    expect(StyleSheet.flatten(getByTestId('pending-review-safe-area').props.style).backgroundColor).toBe(
+      darkColors.background
+    );
+    expect(StyleSheet.flatten(getByTestId('pending-review-top-bar').props.style)).toMatchObject({
+      backgroundColor: darkColors.surface,
+      borderBottomColor: darkColors.borderSubtle,
+    });
+    expect(StyleSheet.flatten(getByText('Duyệt đơn Shopee').props.style).color).toBe(darkColors.text);
+    expect(StyleSheet.flatten(getByText('‹ Quay lại').props.style).color).toBe(darkColors.primary);
+    expect(StyleSheet.flatten(getByText('Làm mới').props.style).color).toBe(darkColors.primary);
+
+    expect(StyleSheet.flatten(getByTestId('cod-badge-cap-dark-1').props.style).backgroundColor).toBe(
+      darkColors.infoSoft
+    );
+    const codTextColor = StyleSheet.flatten(getByText('COD').props.style).color as string;
+    expect(codTextColor).toBe(darkColors.blue);
+    expect(getContrastRatio(codTextColor, darkColors.infoSoft, darkPalette.surfaceCard)).toBeGreaterThanOrEqual(
+      4.5
+    );
+
+    expect(StyleSheet.flatten(getByTestId('needs-review-badge-cap-dark-1').props.style)).toMatchObject({
+      backgroundColor: darkColors.warningLight,
+      borderColor: darkColors.warning,
+    });
+    expect(StyleSheet.flatten(getByText('Cần kiểm tra').props.style).color).toBe(darkColors.warning);
+
+    expect(StyleSheet.flatten(getByTestId('duplicate-badge-cap-dark-1').props.style)).toMatchObject({
+      backgroundColor: darkColors.warningLight,
+      borderColor: darkColors.warning,
+    });
+    expect(StyleSheet.flatten(getByTestId('duplicate-banner-cap-dark-1').props.style)).toMatchObject({
+      backgroundColor: darkColors.warningLight,
+      borderColor: darkColors.warning,
+    });
+
+    expect(StyleSheet.flatten(getByTestId('item-category-item-1-study').props.style)).toMatchObject({
+      backgroundColor: darkColors.primary,
+      borderColor: darkColors.primary,
+    });
+    expect(StyleSheet.flatten(getByTestId('category-chip-cap-dark-1-shopping').props.style)).toMatchObject({
+      backgroundColor: darkColors.primary,
+      borderColor: darkColors.primary,
+    });
+    expect(StyleSheet.flatten(getByText('Mua sắm').props.style).color).toBe(darkPalette.onPrimary);
+    expect(StyleSheet.flatten(getByTestId('category-chip-cap-dark-1-food').props.style)).toMatchObject({
+      backgroundColor: darkColors.pillBg,
+      borderColor: darkColors.border,
+    });
+    expect(StyleSheet.flatten(getByText('Ăn uống').props.style).color).toBe(darkColors.muted);
+
+    expect(StyleSheet.flatten(getByTestId('fee-summary-cap-dark-1').props.style).backgroundColor).toBe(
+      darkColors.background
+    );
+    expect(StyleSheet.flatten(getByTestId('discount-total-cap-dark-1').props.style).color).toBe(
+      darkColors.success
+    );
+    expect(StyleSheet.flatten(getByTestId('total-paid-cap-dark-1').props.style).color).toBe(
+      darkColors.primary
+    );
+
+    for (const inputId of [
+      'amount-input-cap-dark-1',
+      'date-input-cap-dark-1',
+      'note-input-cap-dark-1',
+    ]) {
+      const input = getByTestId(inputId);
+      expect(StyleSheet.flatten(input.props.style)).toMatchObject({
+        backgroundColor: darkColors.surfaceSubtle,
+        borderColor: darkColors.border,
+        color: darkColors.text,
+      });
+      expect(input.props.placeholderTextColor).toBe(darkColors.muted);
+    }
+
+    await fireEvent.press(getByTestId('theme-toggle-button'));
+
+    expect(StyleSheet.flatten(getByTestId('pending-review-safe-area').props.style).backgroundColor).toBe(
+      lightColors.background
+    );
+    expect(StyleSheet.flatten(getByTestId('pending-review-top-bar').props.style)).toMatchObject({
+      backgroundColor: lightColors.surface,
+      borderBottomColor: lightColors.borderSubtle,
+    });
+    expect(StyleSheet.flatten(getByText('Mua sắm').props.style).color).toBe(lightPalette.onPrimary);
+    expect(StyleSheet.flatten(getByTestId('cod-badge-cap-dark-1').props.style).backgroundColor).toBe(
+      lightColors.infoSoft
+    );
+    expect(StyleSheet.flatten(getByTestId('note-input-cap-dark-1').props.style)).toMatchObject({
+      backgroundColor: lightColors.surfaceSubtle,
+      borderColor: lightColors.border,
+      color: lightColors.text,
+    });
+    expect(getByTestId('note-input-cap-dark-1').props.placeholderTextColor).toBe(lightColors.muted);
+  });
+
+  it('constrains top bar, card header, order item rows, and action rows for narrow viewports', async () => {
+    const fullCapture: PendingCaptureResponse = {
+      ...SAMPLE_COD_CAPTURE,
+      id: 'cap-narrow-1',
+      matched_transaction_id: 'tx-existing-narrow',
+      duplicate_candidate: {
+        id: 'tx-existing-narrow',
+        amount: 185000,
+        category: 'shopping',
+        date: '2026-12-10',
+        note: 'Shopee narrow test',
+      },
+    };
+    const runtime = createMockRuntime({
+      listPendingCaptures: async () => ({
+        items: [fullCapture],
+        total_count: 1,
+        total_amount: 185000,
+      }),
+    });
+
+    const { getByTestId, getByText } = await render(
+      <ThemeProvider initialMode="dark" storage={noopThemeStorage}>
+        <AuthProvider runtime={runtime}>
+          <PendingReviewScreen />
+        </AuthProvider>
+      </ThemeProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('pending-capture-card-cap-narrow-1')).toBeTruthy();
+    });
+
+    const title = getByText('Duyệt đơn Shopee');
+    expect(StyleSheet.flatten(title.props.style)).toMatchObject({
+      flex: 1,
+      flexShrink: 1,
+      minWidth: 0,
+      textAlign: 'center',
+    });
+    expect(title.props.numberOfLines).toBe(1);
+    expect(title.props.ellipsizeMode).toBe('tail');
+    expect(StyleSheet.flatten(getByTestId('pending-review-back-button').props.style).flexShrink).toBe(
+      0
+    );
+    expect(
+      StyleSheet.flatten(getByTestId('pending-review-refresh-button').props.style).flexShrink
+    ).toBe(0);
+
+    expect(StyleSheet.flatten(getByTestId('pending-card-header-cap-narrow-1').props.style)).toMatchObject({
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+    });
+    expect(
+      StyleSheet.flatten(getByTestId('pending-card-header-left-cap-narrow-1').props.style)
+    ).toMatchObject({
+      flex: 1,
+      minWidth: 140,
+    });
+
+    const itemName = getByText('Bút gel Deli');
+    expect(StyleSheet.flatten(itemName.props.style)).toMatchObject({
+      flex: 1,
+      flexShrink: 1,
+      minWidth: 0,
+    });
+    expect(itemName.props.numberOfLines).toBe(2);
+
+    expect(StyleSheet.flatten(getByTestId('pending-action-row-cap-narrow-1').props.style)).toMatchObject({
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+    });
   });
 });

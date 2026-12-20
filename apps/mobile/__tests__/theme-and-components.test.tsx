@@ -10,8 +10,14 @@ import { PiggyIllustration, PiggyMascot } from '../src/components/PiggyIllustrat
 import { PressableScale } from '../src/components/PressableScale';
 import { Toast } from '../src/components/Toast';
 import { selectCaptureChooserOption } from './helpers/captureChooser';
-import { colors, radius, shadows, spacing, theme, typography } from '../src/theme';
+import { ThemeProvider, type ThemeStorage } from '../src/context/ThemeContext';
+import { colors, darkPalette, radius, shadows, spacing, theme, typography } from '../src/theme';
 import { CATEGORIES, type CategoryId } from '../src/types/transaction';
+
+const noopThemeStorage: ThemeStorage = {
+  getMode: async () => null,
+  setMode: async () => {},
+};
 
 describe('Theme and Figma Design Tokens', () => {
   it('defines all required Figma color tokens', () => {
@@ -88,6 +94,20 @@ describe('Button Component', () => {
     expect(btn).toBeDisabled();
     await fireEvent.press(btn);
     expect(onPress).not.toHaveBeenCalled();
+  });
+
+  it('allows button labels to shrink and center-wrap inside narrow dark-mode flex columns', async () => {
+    await render(
+      <ThemeProvider initialMode="dark" storage={noopThemeStorage}>
+        <Button title="Sao chép địa chỉ" variant="primary" style={{ flex: 1, minWidth: 0 }} />
+      </ThemeProvider>
+    );
+    const label = screen.getByText('Sao chép địa chỉ');
+    expect(StyleSheet.flatten(label.props.style)).toMatchObject({
+      flexShrink: 1,
+      textAlign: 'center',
+      color: darkPalette.onPrimary,
+    });
   });
 });
 
