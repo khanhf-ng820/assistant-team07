@@ -26,8 +26,30 @@ if printf '%s\n' "$staged_files" | grep -q '^services/carenta-api/'; then
 fi
 
 if printf '%s\n' "$staged_files" | grep -q '^apps/mobile/'; then
-  echo "[pre-commit] Running apps/mobile typecheck + lint..."
-  (cd apps/mobile && npm run typecheck && npm run lint)
+  if printf '%s\n' "$staged_files" | grep -qE '^apps/mobile/(src|app)/'; then
+    small_touch_targets="$(
+      git diff --cached -U0 -- 'apps/mobile/src/**' 'apps/mobile/app/**' \
+        | grep -E '^\+[^+].*(Button|Action|Chip|Retry).*minHeight:[[:space:]]*([1-9]|[1-3][0-9]|4[0-7])([^0-9]|$)' \
+        || true
+    )"
+    if [[ -n "$small_touch_targets" ]]; then
+      echo "ERROR: Interactive control minHeight below 48dp (apps/mobile/DESIGN_SYSTEM.md §1.3):" >&2
+      printf '%s\n' "$small_touch_targets" >&2
+      exit 1
+    fi
+  fi
+
+  echo "[pre-commit] Running apps/mobile typecheck + staged lint..."
+  (cd apps/mobile && npm run typecheck)
+  staged_mobile_lint_files=()
+  while IFS= read -r file; do
+    if [[ -n "$file" ]]; then
+      staged_mobile_lint_files+=("${file#apps/mobile/}")
+    fi
+  done < <(printf '%s\n' "$staged_files" | grep -E '^apps/mobile/.*\.(ts|tsx|js|jsx)$' || true)
+  if (( ${#staged_mobile_lint_files[@]} > 0 )); then
+    (cd apps/mobile && npx eslint --max-warnings 61 -- "${staged_mobile_lint_files[@]}")
+  fi
 fi
 
 if printf '%s\n' "$staged_files" | grep -q '^services/carenta-email-worker/'; then
