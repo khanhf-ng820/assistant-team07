@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useOptionalLedger } from '../../context/LedgerContext';
+import { useThemeMode } from '../../context/ThemeContext';
 import {
   buildNotificationInboxItems,
   countUnreadNotifications,
@@ -11,7 +12,7 @@ import {
   type NotificationInboxCategory,
   type NotificationInboxItem,
 } from '../../notifications/notificationInbox';
-import { darkColors, radius, spacing, typography } from '../../theme';
+import { radius, spacing, type ThemePalette, typography } from '../../theme';
 import { PressableScale } from '../PressableScale';
 
 export interface NotificationInboxScreenProps {
@@ -27,22 +28,26 @@ const FILTER_TABS: readonly { key: NotificationFilterTab; label: string }[] = [
   { key: 'ai', label: 'AI' },
 ];
 
-const CATEGORY_BADGES: Record<
-  NotificationInboxCategory,
-  { icon: string; bg: string; tint: string }
-> = {
-  ai: { icon: '✨', bg: darkColors.accentSoft, tint: darkColors.accent },
-  alert: { icon: '⚠️', bg: darkColors.dangerSoft, tint: darkColors.dangerText },
-  goal: { icon: '🐷', bg: darkColors.amberSoft, tint: darkColors.amber },
-  transaction: { icon: '🧾', bg: darkColors.infoSoft, tint: darkColors.info },
-  reminder: { icon: '🔔', bg: darkColors.surfaceElevated, tint: darkColors.text },
-};
+function getCategoryBadges(
+  palette: ThemePalette
+): Record<NotificationInboxCategory, { icon: string; bg: string; tint: string }> {
+  return {
+    ai: { icon: '✨', bg: palette.primarySoft, tint: palette.primary },
+    alert: { icon: '⚠️', bg: palette.dangerSoft, tint: palette.dangerText },
+    goal: { icon: '🐷', bg: palette.warningSoft, tint: palette.warningText },
+    transaction: { icon: '🧾', bg: palette.infoSoft, tint: palette.info },
+    reminder: { icon: '🔔', bg: palette.surfaceAlt, tint: palette.text },
+  };
+}
 
 export function NotificationInboxScreen({
   onBack,
   onNavigate,
   initialItems,
 }: NotificationInboxScreenProps) {
+  const { palette } = useThemeMode();
+  const styles = useMemo(() => createStyles(palette), [palette]);
+  const categoryBadges = useMemo(() => getCategoryBadges(palette), [palette]);
   const ledger = useOptionalLedger();
 
   const seededItems = useMemo(() => {
@@ -96,7 +101,7 @@ export function NotificationInboxScreen({
   };
 
   return (
-    <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
+    <SafeAreaView testID="notifications-screen" edges={['top', 'bottom']} style={styles.safeArea}>
       {/* Top Bar */}
       <View style={styles.header}>
         <PressableScale
@@ -195,7 +200,7 @@ export function NotificationInboxScreen({
               <Text style={styles.sectionHeader}>{section.label}</Text>
               <View style={styles.sectionList}>
                 {section.items.map((item) => {
-                  const badge = CATEGORY_BADGES[item.category];
+                  const badge = categoryBadges[item.category];
                   return (
                     <PressableScale
                       key={item.id}
@@ -209,7 +214,10 @@ export function NotificationInboxScreen({
                         pressed && styles.pressed,
                       ]}
                     >
-                      <View style={[styles.badgeCircle, { backgroundColor: badge.bg }]}>
+                      <View
+                        testID={`notification-badge-${item.id}`}
+                        style={[styles.badgeCircle, { backgroundColor: badge.bg }]}
+                      >
                         <Text style={[styles.badgeIcon, { color: badge.tint }]}>
                           {badge.icon}
                         </Text>
@@ -246,187 +254,191 @@ export function NotificationInboxScreen({
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: darkColors.background,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: darkColors.border,
-  },
-  backButton: {
-    minWidth: 48,
-    minHeight: 48,
-    borderRadius: radius.full,
-    backgroundColor: darkColors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  backIcon: {
-    color: darkColors.text,
-    fontSize: 20,
-    fontWeight: '700',
-  },
-  headerTitle: {
-    ...typography.heading,
-    color: darkColors.text,
-    fontWeight: '700',
-  },
-  markReadButton: {
-    minWidth: 48,
-    minHeight: 48,
-    paddingHorizontal: spacing.sm,
-    justifyContent: 'center',
-    alignItems: 'flex-end',
-  },
-  markReadDisabled: {
-    opacity: 0.5,
-  },
-  markReadText: {
-    ...typography.captionBold,
-    color: darkColors.accent,
-  },
-  markReadTextDisabled: {
-    color: darkColors.textSecondary,
-  },
-  filterBar: {
-    paddingVertical: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: darkColors.border,
-  },
-  filterScrollContent: {
-    paddingHorizontal: spacing.lg,
-    gap: spacing.sm,
-  },
-  filterPill: {
-    minWidth: 48,
-    minHeight: 48,
-    paddingHorizontal: spacing.lg,
-    borderRadius: radius.full,
-    backgroundColor: darkColors.surface,
-    borderWidth: 1,
-    borderColor: darkColors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  filterPillActive: {
-    backgroundColor: darkColors.accent,
-    borderColor: darkColors.accent,
-  },
-  filterPillText: {
-    ...typography.bodyBold,
-    color: darkColors.textSecondary,
-  },
-  filterPillTextActive: {
-    color: darkColors.onAccent,
-  },
-  scrollContent: {
-    padding: spacing.lg,
-    gap: spacing.xl,
-    paddingBottom: spacing.xxl,
-  },
-  sectionBlock: {
-    gap: spacing.sm,
-  },
-  sectionHeader: {
-    ...typography.captionBold,
-    color: darkColors.textSecondary,
-    letterSpacing: 0.8,
-  },
-  sectionList: {
-    gap: spacing.sm,
-  },
-  itemCard: {
-    minHeight: 64,
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.md,
-    padding: spacing.md,
-    borderRadius: radius.lg,
-    backgroundColor: darkColors.surface,
-    borderWidth: 1,
-    borderColor: darkColors.border,
-  },
-  itemCardUnread: {
-    borderColor: darkColors.accent,
-  },
-  badgeCircle: {
-    width: 42,
-    height: 42,
-    borderRadius: radius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  badgeIcon: {
-    fontSize: 18,
-  },
-  itemContent: {
-    flex: 1,
-    gap: spacing.xs,
-  },
-  itemTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  itemTitle: {
-    ...typography.subheading,
-    color: darkColors.text,
-    fontSize: 15,
-    flex: 1,
-  },
-  itemMetaRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  itemTime: {
-    ...typography.caption,
-    color: darkColors.textSecondary,
-  },
-  unreadDot: {
-    width: 8,
-    height: 8,
-    borderRadius: radius.full,
-    backgroundColor: darkColors.accent,
-  },
-  itemBody: {
-    ...typography.body,
-    color: darkColors.textSecondary,
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  emptyCard: {
-    backgroundColor: darkColors.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: darkColors.border,
-    padding: spacing.xl,
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  emptyIcon: {
-    fontSize: 32,
-  },
-  emptyTitle: {
-    ...typography.subheading,
-    color: darkColors.text,
-  },
-  emptyBody: {
-    ...typography.body,
-    color: darkColors.textSecondary,
-    textAlign: 'center',
-  },
-  pressed: {
-    opacity: 0.75,
-  },
-});
+function createStyles(palette: ThemePalette) {
+  return StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: palette.background,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.sm,
+      borderBottomWidth: 1,
+      borderBottomColor: palette.border,
+    },
+    backButton: {
+      minWidth: 48,
+      minHeight: 48,
+      borderRadius: radius.full,
+      backgroundColor: palette.surface,
+      borderWidth: 1,
+      borderColor: palette.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    backIcon: {
+      color: palette.text,
+      fontSize: 20,
+      fontWeight: '700',
+    },
+    headerTitle: {
+      ...typography.heading,
+      color: palette.text,
+      fontWeight: '700',
+    },
+    markReadButton: {
+      minWidth: 48,
+      minHeight: 48,
+      paddingHorizontal: spacing.sm,
+      justifyContent: 'center',
+      alignItems: 'flex-end',
+    },
+    markReadDisabled: {
+      opacity: 0.5,
+    },
+    markReadText: {
+      ...typography.captionBold,
+      color: palette.primary,
+    },
+    markReadTextDisabled: {
+      color: palette.textSecondary,
+    },
+    filterBar: {
+      paddingVertical: spacing.md,
+      borderBottomWidth: 1,
+      borderBottomColor: palette.border,
+    },
+    filterScrollContent: {
+      paddingHorizontal: spacing.lg,
+      gap: spacing.sm,
+    },
+    filterPill: {
+      minWidth: 48,
+      minHeight: 48,
+      paddingHorizontal: spacing.lg,
+      borderRadius: radius.full,
+      backgroundColor: palette.surface,
+      borderWidth: 1,
+      borderColor: palette.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    filterPillActive: {
+      backgroundColor: palette.primary,
+      borderColor: palette.primary,
+    },
+    filterPillText: {
+      ...typography.bodyBold,
+      color: palette.textSecondary,
+    },
+    filterPillTextActive: {
+      color: palette.onPrimary,
+    },
+    scrollContent: {
+      padding: spacing.lg,
+      gap: spacing.xl,
+      paddingBottom: spacing.xxl,
+    },
+    sectionBlock: {
+      gap: spacing.sm,
+    },
+    sectionHeader: {
+      ...typography.captionBold,
+      color: palette.textSecondary,
+      letterSpacing: 0.8,
+    },
+    sectionList: {
+      gap: spacing.sm,
+    },
+    itemCard: {
+      minHeight: 64,
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: spacing.md,
+      padding: spacing.md,
+      borderRadius: radius.lg,
+      backgroundColor: palette.surface,
+      borderWidth: 1,
+      borderColor: palette.border,
+    },
+    itemCardUnread: {
+      borderColor: palette.primary,
+    },
+    badgeCircle: {
+      width: 42,
+      height: 42,
+      borderRadius: radius.full,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    badgeIcon: {
+      fontSize: 18,
+    },
+    itemContent: {
+      flex: 1,
+      gap: spacing.xs,
+    },
+    itemTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    itemTitle: {
+      ...typography.subheading,
+      color: palette.text,
+      fontSize: 15,
+      flex: 1,
+    },
+    itemMetaRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    itemTime: {
+      ...typography.caption,
+      color: palette.textSecondary,
+    },
+    unreadDot: {
+      width: 8,
+      height: 8,
+      borderRadius: radius.full,
+      backgroundColor: palette.primary,
+    },
+    itemBody: {
+      ...typography.body,
+      color: palette.textSecondary,
+      fontSize: 13,
+      lineHeight: 19,
+    },
+    emptyCard: {
+      backgroundColor: palette.surface,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: palette.border,
+      padding: spacing.xl,
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    emptyIcon: {
+      fontSize: 32,
+    },
+    emptyTitle: {
+      ...typography.subheading,
+      color: palette.text,
+    },
+    emptyBody: {
+      ...typography.body,
+      color: palette.textSecondary,
+      textAlign: 'center',
+    },
+    pressed: {
+      opacity: 0.75,
+    },
+  });
+}
 
 export default NotificationInboxScreen;
