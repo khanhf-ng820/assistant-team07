@@ -14,6 +14,7 @@ import {
 import { useThemeMode } from '../../context/ThemeContext';
 import { type ThemePalette, radius, spacing, typography } from '../../theme';
 import { PressableScale } from '../PressableScale';
+import { VndAmountInput } from '../VndAmountInput';
 
 export interface ProfileEditModalProps {
   visible: boolean;
@@ -135,15 +136,18 @@ function ProfileEditForm({
           placeholder="Sinh viên · Part-time thu ngân"
           onChangeText={handleFieldChange(setOccupation)}
         />
-        <ProfileField
-          testID="profile-edit-income"
-          label="Thu nhập hàng tháng (VND)"
-          accessibilityLabel="Thu nhập hàng tháng"
-          value={monthlyIncomeText}
-          placeholder="5500000"
-          keyboardType="numeric"
-          onChangeText={handleFieldChange(setMonthlyIncomeText)}
-        />
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Thu nhập hàng tháng (VND)</Text>
+          <VndAmountInput
+            testID="profile-edit-income"
+            accessibilityLabel="Thu nhập hàng tháng"
+            value={monthlyIncomeText}
+            placeholder="5.500.000"
+            placeholderTextColor={palette.textSecondary}
+            onChangeText={handleFieldChange(setMonthlyIncomeText)}
+            style={styles.input}
+          />
+        </View>
         <ProfileField
           testID="profile-edit-source"
           label="Nguồn thu chính"

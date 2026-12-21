@@ -13,6 +13,7 @@ import {
   todayIsoDate,
 } from '../../types/transaction';
 import { Button } from '../Button';
+import { VndAmountInput } from '../VndAmountInput';
 
 export interface VoiceDraftReviewSheetProps {
   draft: VoiceDraftLike;
@@ -439,14 +440,14 @@ export function VoiceDraftReviewSheet({
 
                 {isEditing ? (
                   <View style={styles.inlineEditor} testID={`voice-draft-item-editor-${idx}`}>
-                    <TextInput
+                    <VndAmountInput
                       value={editAmountText}
                       onChangeText={(text) => {
                         setEditAmountText(text);
                         if (editAmountError) setEditAmountError(null);
                       }}
                       editable={!saving}
-                      keyboardType="numeric"
+                      maxDigits={13}
                       placeholder="Số tiền (VND)"
                       placeholderTextColor={colors.subtle}
                       style={styles.inlineInput}

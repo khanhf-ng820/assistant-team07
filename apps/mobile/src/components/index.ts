@@ -7,6 +7,7 @@ export * from './PlaceholderScreen';
 export * from './PressableScale';
 export * from './ThemeToggleButton';
 export * from './Toast';
+export * from './VndAmountInput';
 export * from './dashboard/HomeAiHubSection';
 export * from './onboarding/FinancialOnboardingScreen';
 export * from './onboarding/GoalDeadlinePickerModal';
