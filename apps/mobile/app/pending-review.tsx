@@ -21,7 +21,13 @@ import { Button } from '../src/components/Button';
 import { Card } from '../src/components/Card';
 import { PressableScale } from '../src/components/PressableScale';
 import { useOptionalLedger } from '../src/context/LedgerContext';
-import { colors, radius, spacing, type } from '../src/theme';
+import {
+  type ComponentColors,
+  useComponentColors,
+  useThemeMode,
+  useThemedStyles,
+} from '../src/context/ThemeContext';
+import { radius, spacing, type } from '../src/theme';
 import { CATEGORIES, type CategoryId, formatVND } from '../src/types/transaction';
 
 const PAYMENT_METHOD_LABELS: Record<PendingCaptureResponse['payment_method'], string> = {
@@ -77,6 +83,9 @@ function getDraftFingerprint(draft: CaptureDraft): string {
 
 export default function PendingReviewScreen() {
   const router = useRouter();
+  const componentColors = useComponentColors();
+  const { palette } = useThemeMode();
+  const styles = useThemedStyles(makeStyles);
   const { apiClient, status, isApiConfigured } = useAuth();
   const ledger = useOptionalLedger();
   const isApiSessionReady =
@@ -285,8 +294,8 @@ export default function PendingReviewScreen() {
   const categoryList = Object.values(CATEGORIES);
 
   return (
-    <SafeAreaView edges={['top']} style={styles.safeArea}>
-      <View style={styles.topBar}>
+    <SafeAreaView edges={['top']} style={styles.safeArea} testID="pending-review-safe-area">
+      <View style={styles.topBar} testID="pending-review-top-bar">
         <PressableScale
           accessibilityRole="button"
           accessibilityLabel="Quay lại"
@@ -296,7 +305,14 @@ export default function PendingReviewScreen() {
         >
           <Text style={styles.backText}>‹ Quay lại</Text>
         </PressableScale>
-        <Text style={styles.screenTitle}>Duyệt đơn Shopee</Text>
+        <Text
+          accessibilityRole="header"
+          ellipsizeMode="tail"
+          numberOfLines={1}
+          style={styles.screenTitle}
+        >
+          Duyệt đơn Shopee
+        </Text>
         <PressableScale
           accessibilityRole="button"
           accessibilityLabel="Làm mới"
@@ -315,7 +331,11 @@ export default function PendingReviewScreen() {
       >
         {loading ? (
           <View style={styles.centeredBox}>
-            <ActivityIndicator color={colors.primary} size="small" />
+            <ActivityIndicator
+              color={componentColors.primary}
+              size="small"
+              testID="pending-review-loading-indicator"
+            />
             <Text style={styles.mutedText}>Đang tải đơn chờ duyệt...</Text>
           </View>
         ) : screenError ? (
@@ -331,7 +351,7 @@ export default function PendingReviewScreen() {
             </Text>
             <Button
               title="Quay về Thống kê"
-              onPress={() => router.back()}
+              onPress={() => router.replace('/stats')}
               variant="secondary"
             />
           </Card>
@@ -366,8 +386,8 @@ export default function PendingReviewScreen() {
                 style={[styles.captureCard, duplicateCandidate ? styles.captureCardDuplicate : null]}
                 testID={`pending-capture-card-${capture.id}`}
               >
-                <View style={styles.cardHeader}>
-                  <View style={styles.headerLeft}>
+                <View style={styles.cardHeader} testID={`pending-card-header-${capture.id}`}>
+                  <View style={styles.headerLeft} testID={`pending-card-header-left-${capture.id}`}>
                     <Text style={styles.merchantTitle}>
                       {capture.merchant}
                       {capture.external_order_id ? ` • #${capture.external_order_id}` : ''}
@@ -465,7 +485,12 @@ export default function PendingReviewScreen() {
                                 style={[styles.chip, active && styles.chipActive]}
                                 testID={`item-category-${item.id}-${catKey}`}
                               >
-                                <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                                <Text
+                                  style={[
+                                    styles.chipText,
+                                    active && [styles.chipTextActive, { color: palette.onPrimary }],
+                                  ]}
+                                >
                                   {ITEM_CATEGORY_LABELS[catKey]}
                                 </Text>
                               </PressableScale>
@@ -477,7 +502,7 @@ export default function PendingReviewScreen() {
                   })}
                 </View>
 
-                <View style={styles.feeSummary}>
+                <View style={styles.feeSummary} testID={`fee-summary-${capture.id}`}>
                   <View style={styles.feeRow}>
                     <Text style={styles.mutedText}>Phí vận chuyển</Text>
                     <Text style={styles.feeValue} testID={`shipping-fee-${capture.id}`}>
@@ -506,6 +531,7 @@ export default function PendingReviewScreen() {
                     onChangeText={(text) =>
                       updateDraft(capture.id, (curr) => ({ ...curr, amountText: text }))
                     }
+                    placeholderTextColor={componentColors.muted}
                     style={styles.input}
                     testID={`amount-input-${capture.id}`}
                     value={draft.amountText}
@@ -525,7 +551,12 @@ export default function PendingReviewScreen() {
                           style={[styles.chip, active && styles.chipActive]}
                           testID={`category-chip-${capture.id}-${cat.id}`}
                         >
-                          <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                          <Text
+                            style={[
+                              styles.chipText,
+                              active && [styles.chipTextActive, { color: palette.onPrimary }],
+                            ]}
+                          >
                             {cat.name}
                           </Text>
                         </PressableScale>
@@ -539,6 +570,7 @@ export default function PendingReviewScreen() {
                       updateDraft(capture.id, (curr) => ({ ...curr, date: text }))
                     }
                     placeholder="YYYY-MM-DD"
+                    placeholderTextColor={componentColors.muted}
                     style={styles.input}
                     testID={`date-input-${capture.id}`}
                     value={draft.date}
@@ -550,6 +582,7 @@ export default function PendingReviewScreen() {
                       updateDraft(capture.id, (curr) => ({ ...curr, note: text }))
                     }
                     placeholder="Ghi chú giao dịch"
+                    placeholderTextColor={componentColors.muted}
                     style={styles.input}
                     testID={`note-input-${capture.id}`}
                     value={draft.note}
@@ -581,10 +614,11 @@ export default function PendingReviewScreen() {
                       onPress={() => void handleAttach(capture, duplicateCandidate.id)}
                       testID={`attach-button-${capture.id}`}
                     />
-                    <View style={styles.actionRow}>
+                    <View style={styles.actionRow} testID={`pending-action-row-${capture.id}`}>
                       <View style={styles.actionHalf}>
                         <Button
                           disabled={isBusy}
+                          size="sm"
                           title="Bỏ qua"
                           onPress={() => void handleIgnore(capture)}
                           testID={`ignore-button-${capture.id}`}
@@ -594,6 +628,7 @@ export default function PendingReviewScreen() {
                       <View style={styles.actionHalf}>
                         <Button
                           disabled={isBusy}
+                          size="sm"
                           title={isAwaitingLargeConfirm ? 'Xác nhận khoản chi lớn' : 'Tạo giao dịch mới'}
                           onPress={() => void handleConfirm(capture)}
                           testID={`confirm-button-${capture.id}`}
@@ -603,10 +638,11 @@ export default function PendingReviewScreen() {
                     </View>
                   </View>
                 ) : (
-                  <View style={styles.actionRow}>
+                  <View style={styles.actionRow} testID={`pending-action-row-${capture.id}`}>
                     <View style={styles.actionHalf}>
                       <Button
                         disabled={isBusy}
+                        size="sm"
                         title="Bỏ qua"
                         onPress={() => void handleIgnore(capture)}
                         testID={`ignore-button-${capture.id}`}
@@ -616,6 +652,7 @@ export default function PendingReviewScreen() {
                     <View style={styles.actionHalf}>
                       <Button
                         disabled={isBusy}
+                        size="sm"
                         title={
                           isBusy
                             ? 'Đang xử lý...'
@@ -639,30 +676,40 @@ export default function PendingReviewScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.xs,
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: colors.borderSubtle,
     backgroundColor: colors.surface,
   },
-  backButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
+  backButton: { flexShrink: 0, minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
   backText: { ...type.bodyBold, color: colors.primary, fontSize: 15 },
-  screenTitle: { ...type.bodyBold, color: colors.text, fontSize: 16, fontWeight: '700' },
-  refreshButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
+  screenTitle: {
+    ...type.bodyBold,
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: '700',
+    flex: 1,
+    flexShrink: 1,
+    minWidth: 0,
+    textAlign: 'center',
+  },
+  refreshButton: { flexShrink: 0, minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
   refreshText: { ...type.captionBold, color: colors.primary },
   scrollContent: { padding: 16, gap: 16, paddingBottom: 36 },
   centeredBox: { paddingVertical: 40, alignItems: 'center', gap: spacing.sm },
   emptyCard: { gap: spacing.sm, alignItems: 'flex-start' },
-  emptyTitle: { ...type.bodyBold, fontSize: 16, color: colors.text },
+  emptyTitle: { ...type.bodyBold, fontSize: 16, color: colors.text, flexShrink: 1 },
   errorCard: { gap: spacing.sm },
-  errorText: { ...type.caption, color: colors.danger },
-  mutedText: { ...type.caption, color: colors.muted },
+  errorText: { ...type.caption, color: colors.danger, flexShrink: 1 },
+  mutedText: { ...type.caption, color: colors.muted, flexShrink: 1 },
   captureCard: { gap: spacing.md },
   captureCardDuplicate: {
     borderWidth: 1.5,
@@ -685,21 +732,28 @@ const styles = StyleSheet.create({
     padding: spacing.sm,
     gap: 4,
   },
-  duplicateBannerTitle: { ...type.captionBold, color: colors.text },
-  duplicateBannerMeta: { ...type.bodyBold, color: colors.text },
-  duplicateBannerNote: { ...type.caption, color: colors.text },
-  duplicateBannerHint: { ...type.caption, color: colors.muted },
+  duplicateBannerTitle: { ...type.captionBold, color: colors.text, flexShrink: 1 },
+  duplicateBannerMeta: { ...type.bodyBold, color: colors.text, flexShrink: 1 },
+  duplicateBannerNote: { ...type.caption, color: colors.text, flexShrink: 1 },
+  duplicateBannerHint: { ...type.caption, color: colors.muted, flexShrink: 1 },
   duplicateActions: { gap: spacing.sm, marginTop: spacing.xs },
   cardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     gap: spacing.sm,
   },
-  headerLeft: { flex: 1, gap: 2 },
-  merchantTitle: { ...type.bodyBold, color: colors.text },
-  metaText: { ...type.caption, color: colors.muted },
-  badgeRow: { flexDirection: 'row', gap: spacing.xs, flexWrap: 'wrap' },
+  headerLeft: { flex: 1, flexShrink: 1, minWidth: 140, gap: 2 },
+  merchantTitle: { ...type.bodyBold, color: colors.text, flexShrink: 1 },
+  metaText: { ...type.caption, color: colors.muted, flexShrink: 1 },
+  badgeRow: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+    flexWrap: 'wrap',
+    flexShrink: 1,
+    maxWidth: '100%',
+  },
   codBadge: {
     backgroundColor: colors.infoSoft,
     paddingHorizontal: spacing.sm,
@@ -721,9 +775,14 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     padding: spacing.sm,
   },
-  warningText: { ...type.caption, color: colors.text },
+  warningText: { ...type.caption, color: colors.text, flexShrink: 1 },
   section: { gap: spacing.xs },
-  sectionTitle: { ...type.captionBold, color: colors.text, textTransform: 'uppercase' },
+  sectionTitle: {
+    ...type.captionBold,
+    color: colors.text,
+    textTransform: 'uppercase',
+    flexShrink: 1,
+  },
   orderItemRow: {
     borderTopWidth: 1,
     borderTopColor: colors.borderSubtle,
@@ -733,11 +792,11 @@ const styles = StyleSheet.create({
   orderItemHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: spacing.sm,
   },
-  orderItemName: { ...type.body, color: colors.text, flex: 1 },
-  orderItemPrice: { ...type.captionBold, color: colors.text },
+  orderItemName: { ...type.body, color: colors.text, flex: 1, flexShrink: 1, minWidth: 0 },
+  orderItemPrice: { ...type.captionBold, color: colors.text, flexShrink: 0, textAlign: 'right' },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   chip: {
     paddingHorizontal: spacing.sm,
@@ -745,25 +804,32 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
     borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.pillBg,
   },
   chipActive: {
     backgroundColor: colors.primary,
     borderColor: colors.primary,
   },
-  chipText: { ...type.caption, color: colors.muted },
-  chipTextActive: { ...type.captionBold, color: colors.surface },
+  chipText: { ...type.caption, color: colors.muted, flexShrink: 1 },
+  chipTextActive: { ...type.captionBold },
   feeSummary: {
     backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
     borderRadius: radius.sm,
     padding: spacing.sm,
     gap: 4,
   },
-  feeRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  feeValue: { ...type.captionBold, color: colors.text },
-  discountValue: { ...type.captionBold, color: colors.success },
-  totalLabel: { ...type.bodyBold, color: colors.text },
-  totalValue: { ...type.bodyBold, color: colors.primary },
+  feeRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  feeValue: { ...type.captionBold, color: colors.text, flexShrink: 0, textAlign: 'right' },
+  discountValue: { ...type.captionBold, color: colors.success, flexShrink: 0, textAlign: 'right' },
+  totalLabel: { ...type.bodyBold, color: colors.text, flex: 1, flexShrink: 1, minWidth: 0 },
+  totalValue: { ...type.bodyBold, color: colors.primary, flexShrink: 0, textAlign: 'right' },
   fieldLabel: { ...type.captionBold, color: colors.muted, marginTop: 4 },
   input: {
     borderWidth: 1,
@@ -771,10 +837,10 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     paddingHorizontal: spacing.sm,
     paddingVertical: 8,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceSubtle,
     color: colors.text,
     ...type.body,
   },
-  actionRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
-  actionHalf: { flex: 1 },
+  actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.xs },
+  actionHalf: { flex: 1, minWidth: 132 },
 });

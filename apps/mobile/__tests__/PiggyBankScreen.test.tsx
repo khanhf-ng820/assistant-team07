@@ -847,6 +847,180 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
     });
   });
 
+  it('ignores an older refresh rejection after a newer refresh has succeeded', async () => {
+    let summaryCall = 0;
+    let rejectStale: ((err: Error) => void) | null = null;
+    const getBudgetSummary = jest.fn(() => {
+      summaryCall += 1;
+      if (summaryCall === 1) {
+        return Promise.resolve({
+          data: makeSummary({ cash: 3_000_000, protected: 1_700_000, safe_to_spend: 1_300_000 }),
+          fromCache: false as const,
+          ledgerRevision: 1,
+        });
+      }
+      if (summaryCall === 2) {
+        return new Promise<never>((_, reject) => {
+          rejectStale = reject;
+        });
+      }
+      return Promise.resolve({
+        data: makeSummary({ cash: 3_500_000, protected: 1_700_000, safe_to_spend: 1_800_000 }),
+        fromCache: false as const,
+        ledgerRevision: 2,
+      });
+    });
+    const getActiveGoal = jest.fn(() =>
+      Promise.resolve({
+        data: makeGoal(),
+        fromCache: false as const,
+        ledgerRevision: summaryCall >= 3 ? 2 : 1,
+      })
+    );
+    const runtime = makeRuntime({ getBudgetSummary, getActiveGoal });
+
+    await render(
+      <AuthProvider runtime={runtime}>
+        <LedgerProvider initialDate={today} initialTransactions={[]}>
+          <RefreshAction />
+          <PiggyBankScreen today={today} />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): 1.300.000 ₫')).toBeVisible();
+    });
+
+    // Start Refresh A (will stay pending and reject after Refresh B succeeds).
+    await fireEvent.press(screen.getByTestId('mock-refresh'));
+    await waitFor(() => expect(rejectStale).not.toBeNull());
+
+    // Start Refresh B (resolves first with fresh rev-2 values).
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('mock-refresh'));
+    });
+    await waitFor(() => {
+      expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): 1.800.000 ₫')).toBeVisible();
+    });
+
+    // Reject obsolete Refresh A after Refresh B has already succeeded.
+    await act(async () => {
+      rejectStale?.(
+        new ApiError({
+          code: 'NETWORK_UNAVAILABLE',
+          message: 'Stale failure',
+          retryable: true,
+          userMessage: 'Lỗi cũ không được ghi đè.',
+        })
+      );
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByTestId('offline-fallback-banner')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Đút heo' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Sửa mục tiêu' })).toBeEnabled();
+    expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): 1.800.000 ₫')).toBeVisible();
+  });
+
+  it('ignores an obsolete post-allocation refresh rejection after a newer refresh succeeds', async () => {
+    let summaryCall = 0;
+    let rejectPostWriteRefresh: ((err: Error) => void) | null = null;
+    let currentGoal = makeGoal();
+    const allocateToActiveGoal = jest.fn(async ({ amount }) => {
+      currentGoal = makeGoal({
+        allocated_amount: currentGoal.allocated_amount + amount,
+        remaining_target: Math.max(
+          0,
+          currentGoal.target_amount - (currentGoal.allocated_amount + amount)
+        ),
+      });
+      return currentGoal;
+    });
+    const getBudgetSummary = jest.fn(() => {
+      summaryCall += 1;
+      if (summaryCall === 1) {
+        return Promise.resolve({
+          data: makeSummary({ cash: 3_000_000, protected: 1_700_000, safe_to_spend: 1_300_000 }),
+          fromCache: false as const,
+          ledgerRevision: 1,
+        });
+      }
+      if (summaryCall === 2) {
+        return new Promise<never>((_, reject) => {
+          rejectPostWriteRefresh = reject;
+        });
+      }
+      return Promise.resolve({
+        data: makeSummary({
+          cash: 3_600_000,
+          savings_allocated: 1_200_000,
+          savings_reserved: 0,
+          protected: 1_700_000,
+          safe_to_spend: 1_900_000,
+        }),
+        fromCache: false as const,
+        ledgerRevision: 3,
+      });
+    });
+    const getActiveGoal = jest.fn(() =>
+      Promise.resolve({
+        data: currentGoal,
+        fromCache: false as const,
+        ledgerRevision: summaryCall >= 3 ? 3 : 1,
+      })
+    );
+    const runtime = makeRuntime({
+      getBudgetSummary,
+      getActiveGoal,
+      allocateToActiveGoal,
+    });
+
+    await render(
+      <AuthProvider runtime={runtime}>
+        <LedgerProvider initialDate={today} initialTransactions={[]}>
+          <RefreshAction />
+          <PiggyBankScreen today={today} />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Đút heo' })).toBeEnabled();
+    });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Đút heo' }));
+    await fireEvent.changeText(screen.getByLabelText('Số tiền đút heo'), '200000');
+    await fireEvent.press(screen.getByRole('button', { name: 'Xác nhận đút heo' }));
+
+    await waitFor(() => expect(rejectPostWriteRefresh).not.toBeNull());
+
+    // Newer refresh succeeds before the post-allocation refresh rejects.
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('mock-refresh'));
+    });
+    await waitFor(() => {
+      expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): 1.900.000 ₫')).toBeVisible();
+    });
+
+    await act(async () => {
+      rejectPostWriteRefresh?.(
+        new ApiError({
+          code: 'NETWORK_UNAVAILABLE',
+          message: 'Obsolete post-write refresh error',
+          retryable: true,
+          userMessage: 'Lỗi đồng bộ sau đút heo không được ghi đè.',
+        })
+      );
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByTestId('offline-fallback-banner')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Đút heo' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Sửa mục tiêu' })).toBeEnabled();
+    expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): 1.900.000 ₫')).toBeVisible();
+  });
+
   it('supports coherent goal creation, editing, and allocation in local-only mode (!isApiConfigured)', async () => {
     await render(
       <LedgerProvider initialDate={today} initialTransactions={[]}>

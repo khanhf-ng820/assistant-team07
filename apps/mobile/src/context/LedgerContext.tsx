@@ -321,6 +321,7 @@ export function LedgerProvider({
   const hydrationPublishSeqRef = useRef(0);
   const profileWriteGenRef = useRef(0);
   const budgetRefreshSeqRef = useRef(0);
+  const budgetHydrationSeqRef = useRef(0);
   const deleteRefreshTokenRef = useRef(0);
   const isMountedRef = useRef(true);
   const deleteRefreshTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
@@ -1085,24 +1086,33 @@ export function LedgerProvider({
         const startSeq = ledgerMutationSeqRef.current;
         let goalAbsent = false;
         let goalAbsentRevision: number | undefined;
-        const [summaryResult, goalResult] = await Promise.all([
-          auth.apiClient.getBudgetSummary(
-            { today: effectiveToday },
-            { allowOfflineFallback: false }
-          ),
-          typeof auth.apiClient.getActiveGoal === 'function'
-            ? auth.apiClient
-                .getActiveGoal(effectiveToday, { allowOfflineFallback: false })
-                .catch((err) => {
-                  if (isApiError(err) && (err.status === 404 || err.code === 'NOT_FOUND')) {
-                    goalAbsent = true;
-                    goalAbsentRevision = err.ledgerRevision;
-                    return null;
-                  }
-                  throw err;
-                })
-            : Promise.resolve(null),
-        ]);
+        let summaryResult: Awaited<ReturnType<typeof auth.apiClient.getBudgetSummary>>;
+        let goalResult: Awaited<ReturnType<typeof auth.apiClient.getActiveGoal>> | null;
+        try {
+          [summaryResult, goalResult] = await Promise.all([
+            auth.apiClient.getBudgetSummary(
+              { today: effectiveToday },
+              { allowOfflineFallback: false }
+            ),
+            typeof auth.apiClient.getActiveGoal === 'function'
+              ? auth.apiClient
+                  .getActiveGoal(effectiveToday, { allowOfflineFallback: false })
+                  .catch((err) => {
+                    if (isApiError(err) && (err.status === 404 || err.code === 'NOT_FOUND')) {
+                      goalAbsent = true;
+                      goalAbsentRevision = err.ledgerRevision;
+                      return null;
+                    }
+                    throw err;
+                  })
+              : Promise.resolve(null),
+          ]);
+        } catch (err) {
+          if (isSuperseded()) {
+            return false;
+          }
+          throw err;
+        }
         if (isSuperseded()) {
           return false;
         }
@@ -1144,6 +1154,9 @@ export function LedgerProvider({
         }
         return true;
       }
+      if (isSuperseded()) {
+        return false;
+      }
       throw new Error(STALE_BUDGET_SNAPSHOT_MESSAGE);
     },
     [applyGoalProfile, auth, isApiSessionReady, reconcileBalance, referenceToday]
@@ -1153,10 +1166,25 @@ export function LedgerProvider({
     if (!auth?.isApiConfigured || !isApiSessionReady) {
       return;
     }
+    const startEpoch = sessionEpochRef.current;
+    const hydrationSeq = ++budgetHydrationSeqRef.current;
     setIsHydratingBudget(true);
+    const syncPromise = syncServerBudgetAndGoal(referenceToday);
+    const reqSeq = budgetRefreshSeqRef.current;
+    const isCurrentSync = () =>
+      isMountedRef.current &&
+      startEpoch === sessionEpochRef.current &&
+      reqSeq === budgetRefreshSeqRef.current;
+    const isCurrentHydration = () =>
+      isMountedRef.current &&
+      startEpoch === sessionEpochRef.current &&
+      hydrationSeq === budgetHydrationSeqRef.current;
     try {
-      await syncServerBudgetAndGoal(referenceToday);
+      await syncPromise;
     } catch (err) {
+      if (!isCurrentSync()) {
+        return;
+      }
       setIsOfflineFallback(true);
       setBudgetSyncError(
         isApiError(err)
@@ -1166,7 +1194,9 @@ export function LedgerProvider({
             : 'Không thể kết nối máy chủ. Vui lòng thử lại.'
       );
     } finally {
-      setIsHydratingBudget(false);
+      if (isCurrentHydration()) {
+        setIsHydratingBudget(false);
+      }
     }
   }, [auth?.isApiConfigured, isApiSessionReady, referenceToday, syncServerBudgetAndGoal]);
 

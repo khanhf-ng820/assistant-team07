@@ -16,7 +16,7 @@ export default function CaptureConfirmScreen() {
   const { pendingAiDraft, closeAiConfirmation } = useLedger();
 
   const goToStats = () => {
-    router.replace('/');
+    router.replace('/stats');
   };
 
   if (!pendingAiDraft) {

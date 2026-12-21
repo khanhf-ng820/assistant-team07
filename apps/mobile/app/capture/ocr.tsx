@@ -334,7 +334,7 @@ export default function ReceiptCaptureScreen() {
           visible={draft.isReviewOpen}
           onClose={() => setDraft((current) => current && { ...current, isReviewOpen: false })}
           onDraftChange={(review) => setDraft((current) => current && { ...current, review })}
-          onNavigateToStats={() => router.replace('/')}
+          onNavigateToStats={() => router.replace('/stats')}
         />
       ) : null}
     </SafeAreaView>
