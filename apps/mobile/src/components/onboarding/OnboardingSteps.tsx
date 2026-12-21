@@ -14,6 +14,7 @@ import { useComponentColors, useThemedStyles } from '../../context/ThemeContext'
 import { formatVietnameseDate } from '../../types/transaction';
 import { Button } from '../Button';
 import { Card } from '../Card';
+import { VndAmountInput } from '../VndAmountInput';
 
 interface AllowanceStepProps {
   allowanceText: string;
@@ -38,13 +39,12 @@ export function AllowanceStep({
       </Text>
 
       <Text style={styles.inputLabel}>Tổng tiền hiện có / trợ cấp tháng (₫)</Text>
-      <TextInput
+      <VndAmountInput
         testID="onboarding-allowance-input"
         accessibilityLabel="Tổng tiền hiện có hoặc trợ cấp tháng"
-        keyboardType="number-pad"
         value={allowanceText}
         onChangeText={onChangeAllowance}
-        placeholder="Ví dụ: 4500000"
+        placeholder="Ví dụ: 4.500.000"
         placeholderTextColor={colors.muted}
         style={styles.textInput}
       />
@@ -155,13 +155,12 @@ export function CommitmentsStep({
         <View style={styles.splitRow}>
           <View style={styles.splitMain}>
             <Text style={styles.inputLabel}>Số tiền (₫)</Text>
-            <TextInput
+            <VndAmountInput
               testID="onboarding-commitment-amount-input"
               accessibilityLabel="Số tiền khoản cố định"
-              keyboardType="number-pad"
               value={amountText}
               onChangeText={onChangeAmount}
-              placeholder="1500000"
+              placeholder="1.500.000"
               placeholderTextColor={colors.muted}
               style={styles.textInput}
             />
@@ -328,22 +327,20 @@ export function GoalSetupStep({
       </View>
 
       <Text style={styles.inputLabel}>Số tiền mục tiêu (₫)</Text>
-      <TextInput
+      <VndAmountInput
         testID="onboarding-goal-target-input"
         accessibilityLabel="Số tiền mục tiêu"
-        keyboardType="number-pad"
         value={targetText}
         onChangeText={onChangeTarget}
-        placeholder="2000000"
+        placeholder="2.000.000"
         placeholderTextColor={colors.muted}
         style={styles.textInput}
       />
 
       <Text style={styles.inputLabel}>Đã tiết kiệm sẵn trong mục tiêu (₫, tùy chọn)</Text>
-      <TextInput
+      <VndAmountInput
         testID="onboarding-goal-saved-input"
         accessibilityLabel="Số tiền đã tiết kiệm sẵn"
-        keyboardType="number-pad"
         value={savedText}
         onChangeText={onChangeSaved}
         placeholder="0"
