@@ -5,6 +5,7 @@ export const fontFamilies = {
   // On Android/Web, fallback gracefully to Inter / system sans-serif.
   heading: Platform.select({ ios: 'System', android: 'sans-serif', default: 'Inter' }),
   body: Platform.select({ ios: 'System', android: 'sans-serif', default: 'Inter' }),
+  mono: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }),
 };
 
 export const colors = {
