@@ -1,9 +1,11 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { Pressable, StyleSheet, Text } from 'react-native';
+import NotificationsRoute from '../app/notifications';
 import { GreetingHeader } from '../src/components/dashboard/GreetingHeader';
 import { NotificationInboxScreen } from '../src/components/notifications/NotificationInboxScreen';
 import { LedgerProvider } from '../src/context/LedgerContext';
+import { ThemeProvider, useThemeMode } from '../src/context/ThemeContext';
 import {
   buildNotificationInboxItems,
   countUnreadNotifications,
@@ -11,7 +13,36 @@ import {
   groupNotificationItems,
   type NotificationInboxItem,
 } from '../src/notifications/notificationInbox';
-import { darkColors } from '../src/theme';
+import { darkColors, darkPalette, lightPalette } from '../src/theme';
+
+const mockStatusBar = jest.fn();
+
+jest.mock('expo-status-bar', () => ({
+  StatusBar: (props: { style?: string }) => {
+    mockStatusBar(props);
+    return null;
+  },
+}));
+
+jest.mock('expo-router', () => ({
+  useRouter: () => ({
+    back: jest.fn(),
+    push: jest.fn(),
+    replace: jest.fn(),
+  }),
+}));
+
+function ThemeToggleHelper() {
+  const { mode, setMode } = useThemeMode();
+  return (
+    <Pressable
+      testID="theme-set-light"
+      onPress={() => setMode(mode === 'dark' ? 'light' : 'dark')}
+    >
+      <Text testID="theme-current-mode">{mode}</Text>
+    </Pressable>
+  );
+}
 
 function parseHex(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
@@ -123,12 +154,15 @@ describe('NotificationInboxScreen (Issue #158)', () => {
     expect(screen.getByTestId('notifications-empty-state')).toBeVisible();
   });
 
-  it('meets >= 48dp minimum touch targets and WCAG 2.1 AA darkColors contrast', async () => {
+  it('meets >= 48dp minimum touch targets and WCAG 2.1 AA contrast in both palettes', async () => {
+    for (const palette of [lightPalette, darkPalette]) {
+      expect(getContrastRatio(palette.text, palette.background)).toBeGreaterThanOrEqual(4.5);
+      expect(getContrastRatio(palette.text, palette.surface)).toBeGreaterThanOrEqual(4.5);
+      expect(getContrastRatio(palette.textSecondary, palette.surface)).toBeGreaterThanOrEqual(4.5);
+      expect(getContrastRatio(palette.muted, palette.surface)).toBeGreaterThanOrEqual(4.5);
+      expect(getContrastRatio(palette.primary, palette.surface)).toBeGreaterThanOrEqual(4.5);
+    }
     expect(getContrastRatio(darkColors.text, darkColors.background)).toBeGreaterThanOrEqual(4.5);
-    expect(getContrastRatio(darkColors.text, darkColors.surface)).toBeGreaterThanOrEqual(4.5);
-    expect(getContrastRatio(darkColors.textSecondary, darkColors.surface)).toBeGreaterThanOrEqual(4.5);
-    expect(getContrastRatio(darkColors.muted, darkColors.surface)).toBeGreaterThanOrEqual(4.5);
-    expect(getContrastRatio(darkColors.accent, darkColors.surface)).toBeGreaterThanOrEqual(4.5);
 
     await render(
       <LedgerProvider>
@@ -210,5 +244,98 @@ describe('NotificationInboxScreen (Issue #158)', () => {
     };
     const grouped = groupNotificationItems([...items, extraEarlier]);
     expect(grouped.map((section) => section.label)).toEqual(['HÔM NAY', 'HÔM QUA', 'TRƯỚC ĐÓ']);
+  });
+
+  it('adapts surfaces, text, badges, and filter pills to light mode and toggles from dark to light', async () => {
+    await render(
+      <ThemeProvider initialMode="dark">
+        <LedgerProvider>
+          <ThemeToggleHelper />
+          <NotificationInboxScreen />
+        </LedgerProvider>
+      </ThemeProvider>
+    );
+
+    expect(screen.getByTestId('theme-current-mode')).toHaveTextContent('dark');
+    expect(StyleSheet.flatten(screen.getByTestId('notifications-screen').props.style).backgroundColor).toBe(
+      darkPalette.background
+    );
+    expect(StyleSheet.flatten(screen.getByTestId('notifications-back-button').props.style).backgroundColor).toBe(
+      darkPalette.surface
+    );
+    expect(StyleSheet.flatten(screen.getByTestId('notifications-filter-all').props.style).backgroundColor).toBe(
+      darkPalette.primary
+    );
+    expect(StyleSheet.flatten(screen.getByTestId('notifications-filter-unread').props.style).backgroundColor).toBe(
+      darkPalette.surface
+    );
+    expect(
+      StyleSheet.flatten(screen.getByTestId('notification-item-notif-ai-summary').props.style).backgroundColor
+    ).toBe(darkPalette.surface);
+    expect(
+      StyleSheet.flatten(screen.getByTestId('notification-item-notif-ai-summary').props.style).borderColor
+    ).toBe(darkPalette.primary);
+    expect(
+      StyleSheet.flatten(screen.getByTestId('notification-unread-dot-notif-ai-summary').props.style)
+        .backgroundColor
+    ).toBe(darkPalette.primary);
+    expect(StyleSheet.flatten(screen.getByRole('header', { name: 'Thông báo' }).props.style).color).toBe(
+      darkPalette.text
+    );
+
+    await fireEvent.press(screen.getByTestId('theme-set-light'));
+
+    expect(screen.getByTestId('theme-current-mode')).toHaveTextContent('light');
+    expect(StyleSheet.flatten(screen.getByTestId('notifications-screen').props.style).backgroundColor).toBe(
+      lightPalette.background
+    );
+    expect(StyleSheet.flatten(screen.getByTestId('notifications-back-button').props.style).backgroundColor).toBe(
+      lightPalette.surface
+    );
+    expect(StyleSheet.flatten(screen.getByTestId('notifications-filter-all').props.style).backgroundColor).toBe(
+      lightPalette.primary
+    );
+    expect(StyleSheet.flatten(screen.getByTestId('notifications-filter-unread').props.style).backgroundColor).toBe(
+      lightPalette.surface
+    );
+    expect(
+      StyleSheet.flatten(screen.getByTestId('notification-item-notif-ai-summary').props.style).backgroundColor
+    ).toBe(lightPalette.surface);
+    expect(
+      StyleSheet.flatten(screen.getByTestId('notification-item-notif-ai-summary').props.style).borderColor
+    ).toBe(lightPalette.primary);
+    expect(
+      StyleSheet.flatten(screen.getByTestId('notification-unread-dot-notif-ai-summary').props.style)
+        .backgroundColor
+    ).toBe(lightPalette.primary);
+    expect(StyleSheet.flatten(screen.getByRole('header', { name: 'Thông báo' }).props.style).color).toBe(
+      lightPalette.text
+    );
+  });
+
+  it('sets StatusBar style to match the active theme on NotificationsRoute', async () => {
+    mockStatusBar.mockClear();
+
+    await render(
+      <ThemeProvider initialMode="light">
+        <LedgerProvider>
+          <NotificationsRoute />
+        </LedgerProvider>
+      </ThemeProvider>
+    );
+
+    expect(mockStatusBar).toHaveBeenLastCalledWith(expect.objectContaining({ style: 'dark' }));
+
+    mockStatusBar.mockClear();
+
+    await render(
+      <ThemeProvider initialMode="dark">
+        <LedgerProvider>
+          <NotificationsRoute />
+        </LedgerProvider>
+      </ThemeProvider>
+    );
+
+    expect(mockStatusBar).toHaveBeenLastCalledWith(expect.objectContaining({ style: 'light' }));
   });
 });
