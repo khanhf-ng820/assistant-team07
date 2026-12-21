@@ -158,6 +158,46 @@ function CrossTabActions() {
   );
 }
 
+function RefreshAction() {
+  const { refreshBudgetAndGoal } = useLedger();
+  return (
+    <Pressable testID="mock-refresh" onPress={() => void refreshBudgetAndGoal()}>
+      <Text>Refresh</Text>
+    </Pressable>
+  );
+}
+
+function DirectMutationGuards({
+  onResult,
+}: {
+  onResult: (label: string, ok: boolean) => void;
+}) {
+  const { saveActiveGoal, allocateToActiveGoal } = useLedger();
+  return (
+    <>
+      <Pressable
+        testID="mock-direct-save-goal"
+        onPress={() => {
+          void saveActiveGoal(
+            { title: 'Should block', targetVnd: 2_000_000, deadline: '2026-09-10' },
+            today
+          ).then((res) => onResult('save', res.ok));
+        }}
+      >
+        <Text>Direct Save</Text>
+      </Pressable>
+      <Pressable
+        testID="mock-direct-allocate"
+        onPress={() => {
+          void allocateToActiveGoal(100_000, today).then((res) => onResult('allocate', res.ok));
+        }}
+      >
+        <Text>Direct Allocate</Text>
+      </Pressable>
+    </>
+  );
+}
+
 describe('PiggyBankScreen (live LedgerContext integration)', () => {
   it('renders live server metrics and Protected Funds breakdown without demo data or fake history', async () => {
     const runtime = makeRuntime();
@@ -237,7 +277,12 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
       }
       return { data: createdGoal, fromCache: false as const, ledgerRevision: 2 };
     });
-    const runtime = makeRuntime({ setActiveGoal, getActiveGoal });
+    const getBudgetSummary = jest.fn(async () => ({
+      data: makeSummary(),
+      fromCache: false as const,
+      ledgerRevision: createdGoal ? 2 : 1,
+    }));
+    const runtime = makeRuntime({ setActiveGoal, getActiveGoal, getBudgetSummary });
 
     await render(
       <AuthProvider runtime={runtime}>
@@ -267,6 +312,7 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
       );
       expect(screen.getByText('Laptop học tập')).toBeVisible();
     });
+    expect(screen.queryByTestId('offline-fallback-banner')).toBeNull();
   });
 
   it('edits title, target, and deadline via updateActiveGoal while preserving allocated_amount', async () => {
@@ -517,7 +563,12 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
             }),
           }
     );
-    const runtime = makeRuntime({ getBudgetSummary });
+    const getActiveGoal = jest.fn(async () => ({
+      data: makeGoal(),
+      fromCache: false as const,
+      ledgerRevision: online ? 2 : 1,
+    }));
+    const runtime = makeRuntime({ getBudgetSummary, getActiveGoal });
 
     await render(
       <AuthProvider runtime={runtime}>
@@ -543,6 +594,251 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
       expect(screen.queryByTestId('offline-fallback-banner')).toBeNull();
       expect(screen.getByRole('button', { name: 'Đút heo' })).toBeEnabled();
       expect(screen.getByRole('button', { name: 'Sửa mục tiêu' })).toBeEnabled();
+    });
+  });
+
+  it('shows unavailable values instead of sample money when the first fetch fails with no cache', async () => {
+    const offlineError = () =>
+      new ApiError({
+        code: 'NETWORK_UNAVAILABLE',
+        message: 'Offline',
+        retryable: true,
+        userMessage: 'Không thể kết nối máy chủ.',
+      });
+    const runtime = makeRuntime({
+      getBudgetSummary: jest.fn(async () => {
+        throw offlineError();
+      }),
+      getActiveGoal: jest.fn(async () => {
+        throw offlineError();
+      }),
+      listTransactions: jest.fn(async () => {
+        throw offlineError();
+      }),
+    });
+
+    await render(
+      <AuthProvider runtime={runtime}>
+        <LedgerProvider initialDate={today} initialTransactions={[]}>
+          <PiggyBankScreen today={today} />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('offline-fallback-banner')).toBeVisible();
+    });
+    expect(screen.queryByText('4.500.000 ₫')).toBeNull();
+    expect(screen.queryByText('280.000 ₫')).toBeNull();
+    expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): chưa có dữ liệu')).toBeVisible();
+    expect(screen.getByLabelText('Tiền đã chi hôm nay: chưa có dữ liệu')).toBeVisible();
+    expect(screen.getByLabelText('Hạn mức trong ngày: chưa có dữ liệu')).toBeVisible();
+    expect(screen.getByLabelText('Tổng quỹ được bảo vệ: chưa có dữ liệu')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Đặt mục tiêu tiết kiệm' })).toBeDisabled();
+  });
+
+  it('does not let an in-flight refresh overwrite a ledger mutation that happened meanwhile', async () => {
+    let summaryCalls = 0;
+    let releaseStale: (() => void) | null = null;
+    const getBudgetSummary = jest.fn(async () => {
+      summaryCalls += 1;
+      if (summaryCalls === 2) {
+        // Refresh request started before the expense: resolves late with pre-expense cash.
+        await new Promise<void>((resolve) => {
+          releaseStale = resolve;
+        });
+        return { data: makeSummary(), fromCache: false as const, ledgerRevision: 1 };
+      }
+      if (summaryCalls > 2) {
+        return {
+          data: makeSummary({ cash: 2_950_000, spent_today: 150_000 }),
+          fromCache: false as const,
+          ledgerRevision: 2,
+        };
+      }
+      return { data: makeSummary(), fromCache: false as const, ledgerRevision: 1 };
+    });
+    const getActiveGoal = jest.fn(async () => ({
+      data: makeGoal(),
+      fromCache: false as const,
+      ledgerRevision: summaryCalls > 2 ? 2 : 1,
+    }));
+    const runtime = makeRuntime({ getBudgetSummary, getActiveGoal });
+
+    await render(
+      <AuthProvider runtime={runtime}>
+        <LedgerProvider initialDate={today} initialTransactions={[]}>
+          <CrossTabActions />
+          <RefreshAction />
+          <PiggyBankScreen today={today} />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): 1.300.000 ₫')).toBeVisible();
+    });
+
+    await fireEvent.press(screen.getByTestId('mock-refresh'));
+    await waitFor(() => expect(releaseStale).not.toBeNull());
+    await fireEvent.press(screen.getByTestId('mock-log-expense'));
+    expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): 1.250.000 ₫')).toBeVisible();
+
+    await act(async () => {
+      releaseStale?.();
+    });
+
+    await waitFor(() => {
+      expect(summaryCalls).toBeGreaterThan(2);
+    });
+    expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): 1.250.000 ₫')).toBeVisible();
+  });
+
+  it('rejects a refresh whose summary and goal come from different ledger revisions', async () => {
+    let refreshPhase: 'initial' | 'mismatch' | 'consistent' = 'initial';
+    const getBudgetSummary = jest.fn(async () => {
+      if (refreshPhase === 'mismatch') {
+        return { data: makeSummary({ cash: 3_500_000 }), fromCache: false as const, ledgerRevision: 3 };
+      }
+      if (refreshPhase === 'consistent') {
+        return { data: makeSummary({ cash: 3_400_000 }), fromCache: false as const, ledgerRevision: 4 };
+      }
+      return { data: makeSummary(), fromCache: false as const, ledgerRevision: 1 };
+    });
+    const getActiveGoal = jest.fn(async () => {
+      if (refreshPhase === 'mismatch') {
+        refreshPhase = 'consistent';
+        return { data: makeGoal(), fromCache: false as const, ledgerRevision: 2 };
+      }
+      if (refreshPhase === 'consistent') {
+        return { data: makeGoal(), fromCache: false as const, ledgerRevision: 4 };
+      }
+      return { data: makeGoal(), fromCache: false as const, ledgerRevision: 1 };
+    });
+    const runtime = makeRuntime({ getBudgetSummary, getActiveGoal });
+
+    await render(
+      <AuthProvider runtime={runtime}>
+        <LedgerProvider initialDate={today} initialTransactions={[]}>
+          <RefreshAction />
+          <PiggyBankScreen today={today} />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): 1.300.000 ₫')).toBeVisible();
+    });
+
+    refreshPhase = 'mismatch';
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('mock-refresh'));
+    });
+
+    // 3.400.000 cash − 1.700.000 protected; the rev-3/rev-2 pair (3.500.000 cash) must never be applied.
+    await waitFor(() => {
+      expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): 1.700.000 ₫')).toBeVisible();
+    });
+    expect(screen.queryByLabelText('Tiền còn lại (Safe-to-Spend): 1.800.000 ₫')).toBeNull();
+  });
+
+  it('enters consistent read-only mode when post-write refresh fails and recovers on retry', async () => {
+    let summaryMode: 'initial' | 'fail' | 'recovered' = 'initial';
+    let currentGoal = makeGoal();
+    const results: Record<string, boolean> = {};
+    const updateActiveGoal = jest.fn(async () => currentGoal);
+    const allocateToActiveGoal = jest.fn(async ({ amount }) => {
+      currentGoal = makeGoal({
+        allocated_amount: currentGoal.allocated_amount + amount,
+        remaining_target: Math.max(0, currentGoal.target_amount - (currentGoal.allocated_amount + amount)),
+      });
+      summaryMode = 'fail';
+      return currentGoal;
+    });
+    const getBudgetSummary = jest.fn(async () => {
+      if (summaryMode === 'fail') {
+        throw new ApiError({
+          code: 'NETWORK_UNAVAILABLE',
+          message: 'Offline',
+          retryable: true,
+          userMessage: 'Không thể đồng bộ ngân sách sau khi đút heo.',
+        });
+      }
+      if (summaryMode === 'recovered') {
+        return {
+          data: makeSummary({
+            savings_allocated: 1_200_000,
+            savings_reserved: 0,
+            protected: 1_700_000,
+            safe_to_spend: 1_300_000,
+          }),
+          fromCache: false as const,
+          ledgerRevision: 2,
+        };
+      }
+      return { data: makeSummary(), fromCache: false as const, ledgerRevision: 1 };
+    });
+    const getActiveGoal = jest.fn(async () => ({
+      data: currentGoal,
+      fromCache: false as const,
+      ledgerRevision: summaryMode === 'recovered' ? 2 : 1,
+    }));
+    const runtime = makeRuntime({
+      getBudgetSummary,
+      getActiveGoal,
+      updateActiveGoal,
+      allocateToActiveGoal,
+    });
+
+    await render(
+      <AuthProvider runtime={runtime}>
+        <LedgerProvider initialDate={today} initialTransactions={[]}>
+          <DirectMutationGuards
+            onResult={(label, ok) => {
+              results[label] = ok;
+            }}
+          />
+          <PiggyBankScreen today={today} />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Đút heo' })).toBeEnabled();
+    });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Đút heo' }));
+    await fireEvent.changeText(screen.getByLabelText('Số tiền đút heo'), '200000');
+    await fireEvent.press(screen.getByRole('button', { name: 'Xác nhận đút heo' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('offline-fallback-banner')).toBeVisible();
+    });
+    expect(screen.getByText('Đang ở chế độ chỉ đọc')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Đút heo' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Sửa mục tiêu' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Đặt/Thay đổi mục tiêu' })).toBeDisabled();
+
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('mock-direct-save-goal'));
+      await fireEvent.press(screen.getByTestId('mock-direct-allocate'));
+    });
+    await waitFor(() => {
+      expect(results.save).toBe(false);
+      expect(results.allocate).toBe(false);
+    });
+    expect(updateActiveGoal).not.toHaveBeenCalled();
+    expect(allocateToActiveGoal).toHaveBeenCalledTimes(1);
+
+    summaryMode = 'recovered';
+    await act(async () => {
+      await fireEvent.press(screen.getByRole('button', { name: 'Thử lại' }));
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('offline-fallback-banner')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Đút heo' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Sửa mục tiêu' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Đặt/Thay đổi mục tiêu' })).toBeEnabled();
     });
   });
 

@@ -70,6 +70,10 @@ interface ServerBudgetAnchor {
   readonly todayExpenseAtFetch: number;
 }
 
+const MAX_BUDGET_SNAPSHOT_ATTEMPTS = 3;
+const STALE_BUDGET_SNAPSHOT_MESSAGE =
+  'Dữ liệu ngân sách đang thay đổi. Nhấn Thử lại để cập nhật.';
+
 function computeNetCashDelta(transactions: readonly Transaction[]): number {
   return transactions.reduce(
     (sum, tx) => sum + (tx.kind === 'income' ? tx.amount : -tx.amount),
@@ -156,6 +160,10 @@ interface LedgerDataContextType {
   spentToday: number;
   isOfflineFallback: boolean;
   budgetSyncError: string | null;
+  /** False in API mode until a real or cached server budget has been applied. */
+  isBudgetAvailable: boolean;
+  /** Single source for disabling budget/goal writes (UI actions and context guards). */
+  isBudgetReadOnly: boolean;
   isHydratingBudget: boolean;
   refreshBudgetAndGoal: () => Promise<void>;
   saveActiveGoal: (draft: SaveActiveGoalDraft, today?: string) => Promise<GoalMutationResult>;
@@ -312,6 +320,10 @@ export function LedgerProvider({
   const isApiSessionReady = Boolean(
     auth?.isApiConfigured && (auth.status === 'authenticated' || auth.status === 'local_dev')
   );
+  const isBudgetAvailable = !auth?.isApiConfigured || serverBudgetAnchor !== null;
+  const isBudgetReadOnly =
+    Boolean(auth?.isApiConfigured) &&
+    (isOfflineFallback || budgetSyncError !== null || !isBudgetAvailable);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -1053,49 +1065,75 @@ export function LedgerProvider({
       const reqSeq = ++budgetRefreshSeqRef.current;
       const startEpoch = sessionEpochRef.current;
       const effectiveToday = today ?? referenceToday;
-      let goalAbsent = false;
-      const [summaryResult, goalResult] = await Promise.all([
-        auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: false }),
-        typeof auth.apiClient.getActiveGoal === 'function'
-          ? auth.apiClient
-              .getActiveGoal(effectiveToday, { allowOfflineFallback: false })
-              .catch((err) => {
-                if (isApiError(err) && (err.status === 404 || err.code === 'NOT_FOUND')) {
-                  goalAbsent = true;
-                  return null;
-                }
-                throw err;
-              })
-          : Promise.resolve(null),
-      ]);
-      if (
+      const isSuperseded = () =>
         !isMountedRef.current ||
         startEpoch !== sessionEpochRef.current ||
-        reqSeq !== budgetRefreshSeqRef.current
-      ) {
-        return false;
+        reqSeq !== budgetRefreshSeqRef.current;
+
+      // Same snapshot guards as hydrateFromApi: retry when a ledger mutation landed while the
+      // requests were in flight, when summary and goal disagree on ledger revision, or when the
+      // snapshot is older than the revision already applied.
+      for (let attempt = 0; attempt < MAX_BUDGET_SNAPSHOT_ATTEMPTS; attempt += 1) {
+        const startSeq = ledgerMutationSeqRef.current;
+        let goalAbsent = false;
+        let goalAbsentRevision: number | undefined;
+        const [summaryResult, goalResult] = await Promise.all([
+          auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: false }),
+          typeof auth.apiClient.getActiveGoal === 'function'
+            ? auth.apiClient
+                .getActiveGoal(effectiveToday, { allowOfflineFallback: false })
+                .catch((err) => {
+                  if (isApiError(err) && (err.status === 404 || err.code === 'NOT_FOUND')) {
+                    goalAbsent = true;
+                    goalAbsentRevision = err.ledgerRevision;
+                    return null;
+                  }
+                  throw err;
+                })
+            : Promise.resolve(null),
+        ]);
+        if (isSuperseded()) {
+          return false;
+        }
+        if (ledgerMutationSeqRef.current !== startSeq) {
+          continue;
+        }
+        const summaryRev = summaryResult.ledgerRevision;
+        const goalRev = goalResult?.ledgerRevision ?? goalAbsentRevision;
+        if (summaryRev !== undefined && goalRev !== undefined && summaryRev !== goalRev) {
+          continue;
+        }
+        const snapshotRev = summaryRev ?? goalRev;
+        if (
+          snapshotRev !== undefined &&
+          appliedLedgerRevisionRef.current !== null &&
+          snapshotRev < appliedLedgerRevisionRef.current
+        ) {
+          continue;
+        }
+        const summary = summaryResult.data;
+        ledgerMutationSeqRef.current += 1;
+        if (snapshotRev !== undefined) {
+          appliedLedgerRevisionRef.current = snapshotRev;
+        }
+        reconcileBalance(summary.cash);
+        setServerBudgetAnchor({
+          summary,
+          netCashDeltaAtFetch: computeNetCashDelta(allTransactionsRef.current),
+          todayExpenseAtFetch: computeExpenseForDate(allTransactionsRef.current, referenceToday),
+        });
+        setDailyBudgetLimit(Math.max(0, summary.daily_budget));
+        setIsOfflineFallback(false);
+        setBudgetSyncError(null);
+        if (goalResult) {
+          setActiveGoal(goalResult.data);
+          applyGoalProfile(goalResult.data, summary.cash, summary.unpaid_commitments);
+        } else if (goalAbsent) {
+          setActiveGoal(null);
+        }
+        return true;
       }
-      const summary = summaryResult.data;
-      ledgerMutationSeqRef.current += 1;
-      if (summaryResult.ledgerRevision !== undefined) {
-        appliedLedgerRevisionRef.current = summaryResult.ledgerRevision;
-      }
-      reconcileBalance(summary.cash);
-      setServerBudgetAnchor({
-        summary,
-        netCashDeltaAtFetch: computeNetCashDelta(allTransactionsRef.current),
-        todayExpenseAtFetch: computeExpenseForDate(allTransactionsRef.current, referenceToday),
-      });
-      setDailyBudgetLimit(Math.max(0, summary.daily_budget));
-      setIsOfflineFallback(false);
-      setBudgetSyncError(null);
-      if (goalResult) {
-        setActiveGoal(goalResult.data);
-        applyGoalProfile(goalResult.data, summary.cash, summary.unpaid_commitments);
-      } else if (goalAbsent) {
-        setActiveGoal(null);
-      }
-      return true;
+      throw new Error(STALE_BUDGET_SNAPSHOT_MESSAGE);
     },
     [applyGoalProfile, auth, isApiSessionReady, reconcileBalance, referenceToday]
   );
@@ -1110,7 +1148,11 @@ export function LedgerProvider({
     } catch (err) {
       setIsOfflineFallback(true);
       setBudgetSyncError(
-        isApiError(err) ? err.userMessage : 'Không thể kết nối máy chủ. Vui lòng thử lại.'
+        isApiError(err)
+          ? err.userMessage
+          : err instanceof Error && err.message === STALE_BUDGET_SNAPSHOT_MESSAGE
+            ? STALE_BUDGET_SNAPSHOT_MESSAGE
+            : 'Không thể kết nối máy chủ. Vui lòng thử lại.'
       );
     } finally {
       setIsHydratingBudget(false);
@@ -1143,10 +1185,10 @@ export function LedgerProvider({
             error: 'Phiên đăng nhập chưa sẵn sàng. Vui lòng đăng nhập lại trước khi lưu mục tiêu.',
           };
         }
-        if (isOfflineFallback) {
+        if (isBudgetReadOnly) {
           return {
             ok: false,
-            error: 'Đang ở chế độ chỉ đọc khi mất kết nối. Vui lòng thử lại khi có mạng.',
+            error: 'Đang ở chế độ chỉ đọc. Vui lòng nhấn Thử lại để đồng bộ ngân sách.',
           };
         }
         const payload = {
@@ -1240,7 +1282,7 @@ export function LedgerProvider({
       applyGoalProfile,
       auth,
       isApiSessionReady,
-      isOfflineFallback,
+      isBudgetReadOnly,
       referenceToday,
       serverBudgetAnchor,
       syncServerBudgetAndGoal,
@@ -1282,10 +1324,10 @@ export function LedgerProvider({
             error: 'Phiên đăng nhập chưa sẵn sàng. Vui lòng đăng nhập lại trước khi đút heo.',
           };
         }
-        if (isOfflineFallback) {
+        if (isBudgetReadOnly) {
           return {
             ok: false,
-            error: 'Đang ở chế độ chỉ đọc khi mất kết nối. Vui lòng thử lại khi có mạng.',
+            error: 'Đang ở chế độ chỉ đọc. Vui lòng nhấn Thử lại để đồng bộ ngân sách.',
           };
         }
         try {
@@ -1384,7 +1426,7 @@ export function LedgerProvider({
       auth,
       balanceBeforeRecordedExpenses,
       isApiSessionReady,
-      isOfflineFallback,
+      isBudgetReadOnly,
       localSavingsReserved,
       localUnpaidCommitments,
       referenceToday,
@@ -1797,13 +1839,14 @@ export function LedgerProvider({
       spentToday: todayExpense,
       safeToSpend: nextSafeToSpend,
       effectiveDailyBudgetLimit: nextDailyBudgetLimit,
-      budgetSummary: summary,
+      budgetSummary: isBudgetAvailable ? summary : null,
     };
   }, [
     activeGoal?.allocated_amount,
     allTransactions,
     availableBalance,
     dailyBudgetLimit,
+    isBudgetAvailable,
     localSavingsReserved,
     localUnpaidCommitments,
     referenceToday,
@@ -1867,6 +1910,8 @@ export function LedgerProvider({
       spentToday: derivedBudget.spentToday,
       isOfflineFallback,
       budgetSyncError,
+      isBudgetAvailable,
+      isBudgetReadOnly,
       isHydratingBudget,
       refreshBudgetAndGoal,
       saveActiveGoal,
@@ -1896,6 +1941,8 @@ export function LedgerProvider({
     derivedBudget,
     isOfflineFallback,
     budgetSyncError,
+    isBudgetAvailable,
+    isBudgetReadOnly,
     isHydratingBudget,
     refreshBudgetAndGoal,
     saveActiveGoal,

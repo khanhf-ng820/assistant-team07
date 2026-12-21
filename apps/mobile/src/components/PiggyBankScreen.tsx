@@ -29,6 +29,8 @@ export function PiggyBankScreen({ today }: Props) {
     dailyBudgetLimit,
     isOfflineFallback,
     budgetSyncError,
+    isBudgetAvailable,
+    isBudgetReadOnly,
     isHydratingBudget,
     refreshBudgetAndGoal,
     saveActiveGoal,
@@ -45,6 +47,8 @@ export function PiggyBankScreen({ today }: Props) {
     activeGoal !== null &&
     (activeGoal.is_completed || activeGoal.allocated_amount >= activeGoal.target_amount);
   const allocatablePoolVnd = Math.max(0, availableBalance - unpaidCommitments - savingsAllocated);
+  // Never present fixture/initial values as financial data before a real or cached budget loads.
+  const shown = (value: number): number | null => (isBudgetAvailable ? value : null);
 
   async function handleSaveGoal(next: GoalDraft): Promise<GoalSaveResult> {
     const result = await saveActiveGoal(next, effectiveToday);
@@ -88,16 +92,16 @@ export function PiggyBankScreen({ today }: Props) {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Đặt/Thay đổi mục tiêu"
-            accessibilityState={{ disabled: isOfflineFallback }}
-            disabled={isOfflineFallback}
+            accessibilityState={{ disabled: isBudgetReadOnly }}
+            disabled={isBudgetReadOnly}
             onPress={() => setEditing(true)}
-            style={[styles.editButton, isOfflineFallback && styles.disabled]}
+            style={[styles.editButton, isBudgetReadOnly && styles.disabled]}
           >
             <AppIcon name="calendar" color={palette.primary} size={23} />
           </Pressable>
         </View>
 
-        {isOfflineFallback || budgetSyncError ? (
+        {isBudgetReadOnly && (isOfflineFallback || Boolean(budgetSyncError)) ? (
           <View
             testID="offline-fallback-banner"
             accessibilityRole="alert"
@@ -140,8 +144,8 @@ export function PiggyBankScreen({ today }: Props) {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Con heo đất ${percent}%. Chạm để thay đổi mục tiêu`}
-              accessibilityState={{ disabled: isOfflineFallback }}
-              disabled={isOfflineFallback}
+              accessibilityState={{ disabled: isBudgetReadOnly }}
+              disabled={isBudgetReadOnly}
               onPress={() => setEditing(true)}
               style={styles.pigPressable}
             >
@@ -174,20 +178,20 @@ export function PiggyBankScreen({ today }: Props) {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Đút heo"
-                accessibilityState={{ disabled: isOfflineFallback }}
-                disabled={isOfflineFallback}
+                accessibilityState={{ disabled: isBudgetReadOnly }}
+                disabled={isBudgetReadOnly}
                 onPress={() => setAllocating(true)}
-                style={[styles.primaryAction, isOfflineFallback && styles.disabled]}
+                style={[styles.primaryAction, isBudgetReadOnly && styles.disabled]}
               >
                 <Text style={styles.primaryActionText}>Đút heo</Text>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Sửa mục tiêu"
-                accessibilityState={{ disabled: isOfflineFallback }}
-                disabled={isOfflineFallback}
+                accessibilityState={{ disabled: isBudgetReadOnly }}
+                disabled={isBudgetReadOnly}
                 onPress={() => setEditing(true)}
-                style={[styles.secondaryAction, isOfflineFallback && styles.disabled]}
+                style={[styles.secondaryAction, isBudgetReadOnly && styles.disabled]}
               >
                 <Text style={styles.secondaryActionText}>Sửa mục tiêu</Text>
               </Pressable>
@@ -203,10 +207,10 @@ export function PiggyBankScreen({ today }: Props) {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Đặt mục tiêu tiết kiệm"
-              accessibilityState={{ disabled: isOfflineFallback }}
-              disabled={isOfflineFallback}
+              accessibilityState={{ disabled: isBudgetReadOnly }}
+              disabled={isBudgetReadOnly}
               onPress={() => setEditing(true)}
-              style={[styles.primaryAction, isOfflineFallback && styles.disabled]}
+              style={[styles.primaryAction, isBudgetReadOnly && styles.disabled]}
             >
               <Text style={styles.primaryActionText}>Đặt mục tiêu tiết kiệm</Text>
             </Pressable>
@@ -215,18 +219,18 @@ export function PiggyBankScreen({ today }: Props) {
 
         <Text accessibilityRole="header" style={styles.heading}>Chỉ số tài chính hôm nay</Text>
         <View style={styles.metrics}>
-          <Metric label="Tiền còn lại (Safe-to-Spend)" shortLabel="Tiền còn lại" value={safeToSpend} icon="wallet" tone={palette.primary} />
-          <Metric label="Tiền đã chi hôm nay" shortLabel="Đã chi" value={spentToday} icon="receipt" tone={palette.warningText} />
-          <Metric label="Hạn mức trong ngày" shortLabel="Hạn mức" value={dailyBudgetLimit} icon="target" tone={palette.accentPurple} />
+          <Metric label="Tiền còn lại (Safe-to-Spend)" shortLabel="Tiền còn lại" value={shown(safeToSpend)} icon="wallet" tone={palette.primary} />
+          <Metric label="Tiền đã chi hôm nay" shortLabel="Đã chi" value={shown(spentToday)} icon="receipt" tone={palette.warningText} />
+          <Metric label="Hạn mức trong ngày" shortLabel="Hạn mức" value={shown(dailyBudgetLimit)} icon="target" tone={palette.accentPurple} />
         </View>
 
         <Text accessibilityRole="header" style={styles.heading}>Quỹ được bảo vệ (Protected Funds)</Text>
         <View testID="protected-funds-card" style={styles.protectedCard}>
-          <BreakdownRow label="Đã đút heo" value={savingsAllocated} />
-          <BreakdownRow label="Dự phòng tiết kiệm kỳ này" value={savingsReserved} />
-          <BreakdownRow label="Khoản cố định chưa thanh toán" value={unpaidCommitments} />
+          <BreakdownRow label="Đã đút heo" value={shown(savingsAllocated)} />
+          <BreakdownRow label="Dự phòng tiết kiệm kỳ này" value={shown(savingsReserved)} />
+          <BreakdownRow label="Khoản cố định chưa thanh toán" value={shown(unpaidCommitments)} />
           <View style={styles.divider} />
-          <BreakdownRow label="Tổng quỹ được bảo vệ" value={protectedFunds} emphasize />
+          <BreakdownRow label="Tổng quỹ được bảo vệ" value={shown(protectedFunds)} emphasize />
         </View>
       </ScrollView>
 
@@ -401,14 +405,17 @@ function AllocateSavingsModal({
   );
 }
 
-function Metric({ label, shortLabel, value, icon, tone }: { label: string; shortLabel: string; value: number; icon: AppIconName; tone: string }) {
+const UNAVAILABLE_LABEL = 'chưa có dữ liệu';
+const UNAVAILABLE_VALUE = '—';
+
+function Metric({ label, shortLabel, value, icon, tone }: { label: string; shortLabel: string; value: number | null; icon: AppIconName; tone: string }) {
   const { palette } = useThemeMode();
   const styles = useMemo(() => makeStyles(palette), [palette]);
   return (
-    <View accessibilityLabel={`${label}: ${formatVnd(value)}`} style={styles.metric}>
+    <View accessibilityLabel={`${label}: ${value === null ? UNAVAILABLE_LABEL : formatVnd(value)}`} style={styles.metric}>
       <View style={[styles.metricIcon, { backgroundColor: palette.primaryTint }]}><AppIcon name={icon} color={tone} size={17} /></View>
       <Text style={[styles.caption, { color: tone }]} numberOfLines={1}>{shortLabel}</Text>
-      <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{formatVnd(value)}</Text>
+      <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{value === null ? UNAVAILABLE_VALUE : formatVnd(value)}</Text>
     </View>
   );
 }
@@ -419,15 +426,15 @@ function BreakdownRow({
   emphasize = false,
 }: {
   label: string;
-  value: number;
+  value: number | null;
   emphasize?: boolean;
 }) {
   const { palette } = useThemeMode();
   const styles = useMemo(() => makeStyles(palette), [palette]);
   return (
-    <View accessibilityLabel={`${label}: ${formatVnd(value)}`} style={styles.breakdownRow}>
+    <View accessibilityLabel={`${label}: ${value === null ? UNAVAILABLE_LABEL : formatVnd(value)}`} style={styles.breakdownRow}>
       <Text style={emphasize ? styles.breakdownLabelBold : styles.breakdownLabel}>{label}</Text>
-      <Text style={emphasize ? styles.breakdownValueBold : styles.breakdownValue}>{formatVnd(value)}</Text>
+      <Text style={emphasize ? styles.breakdownValueBold : styles.breakdownValue}>{value === null ? UNAVAILABLE_VALUE : formatVnd(value)}</Text>
     </View>
   );
 }
