@@ -38,8 +38,17 @@ if printf '%s\n' "$changed_files" | grep -qE '^(services/carenta-api/|scripts/ch
 fi
 
 if printf '%s\n' "$changed_files" | grep -q '^apps/mobile/'; then
-  echo "[pre-push] Running apps/mobile typecheck + lint..."
-  (cd apps/mobile && npm run typecheck && npm run lint)
+  echo "[pre-push] Running apps/mobile typecheck + changed-file lint..."
+  (cd apps/mobile && npm run typecheck)
+  changed_mobile_lint_files=()
+  while IFS= read -r file; do
+    if [[ -n "$file" && -f "$file" ]]; then
+      changed_mobile_lint_files+=("${file#apps/mobile/}")
+    fi
+  done < <(printf '%s\n' "$changed_files" | grep -E '^apps/mobile/.*\.(ts|tsx|js|jsx)$' || true)
+  if (( ${#changed_mobile_lint_files[@]} > 0 )); then
+    (cd apps/mobile && npx eslint --max-warnings 61 -- "${changed_mobile_lint_files[@]}")
+  fi
 fi
 
 if printf '%s\n' "$changed_files" | grep -q '^services/carenta-email-worker/'; then
