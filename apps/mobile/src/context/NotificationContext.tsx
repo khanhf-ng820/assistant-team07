@@ -480,9 +480,11 @@ export function NotificationProvider({
     transactions,
   ]);
 
+  const hasConfirmedExpenseToday = activeSummary.transactions.some((tx) => tx.kind !== 'income');
+
   // Trigger or cancel same-day evening check-in notification based on live confirmed expenses
   useEffect(() => {
-    if (activeSummary.transactions.length > 0) {
+    if (hasConfirmedExpenseToday) {
       const existingId = eveningCheckInNotificationByDateRef.current[selectedDate];
       if (existingId) {
         delete eveningCheckInNotificationByDateRef.current[selectedDate];
@@ -526,9 +528,9 @@ export function NotificationProvider({
       });
     });
   }, [
-    activeSummary.transactions.length,
     adapter,
     eveningCheckInAlert,
+    hasConfirmedExpenseToday,
     permissionStatus,
     preferences.enabled,
     selectedDate,

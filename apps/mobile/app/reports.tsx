@@ -17,7 +17,7 @@ export default function ReportsScreen() {
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const auth = useOptionalAuth();
-  const { transactions } = useLedger();
+  const { historyTransactions: transactions } = useLedger();
   const [period, setPeriod] = useState<ReportPeriod>('week');
   const [serverEntry, setServerEntry] = useState<{
     key: string;
@@ -27,7 +27,7 @@ export default function ReportsScreen() {
 
   const referenceToday = todayInVietnam();
   const txFingerprint = useMemo(
-    () => transactions.map((t) => `${t.id}:${t.amount}:${t.date}:${t.categoryId}`).join('|'),
+    () => transactions.map((t) => `${t.id}:${t.kind}:${t.amount}:${t.date}:${t.categoryId}`).join('|'),
     [transactions]
   );
   const requestKey = `${period}:${referenceToday}:${txFingerprint}`;

@@ -9,6 +9,24 @@ import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
 import type { CarentaApiClient, CarentaRuntime } from '../src/runtime/carentaRuntime';
 
 describe('ManualEntryModal', () => {
+  it('records a received amount as income, increases cash, and leaves spending unchanged', async () => {
+    await render(
+      <LedgerProvider initialDate="2024-07-10" initialTransactions={[]}>
+        <GreetingHeader />
+        <ManualEntryModal visible />
+      </LedgerProvider>
+    );
+
+    await fireEvent.press(screen.getByTestId('manual-kind-income'));
+    await fireEvent.press(screen.getByTestId('numpad-key-5'));
+    await fireEvent.press(screen.getByTestId('numpad-key-000'));
+    await fireEvent.press(screen.getByText('Được tặng'));
+    expect(screen.getByTestId('amount-display-value')).toHaveTextContent('+5.000');
+    expect(screen.getByTestId('remaining-budget-badge')).toHaveTextContent('Số dư sau khi nhận: 4.505.000 ₫');
+    await fireEvent.press(screen.getByTestId('submit-income-button'));
+    expect(screen.getByTestId('balance-amount-display')).toHaveTextContent('4.505.000 ₫');
+  });
+
   it('recalculates remaining budget badge using existing spending on selectedDate', async () => {
     const onClose = jest.fn();
 
@@ -221,5 +239,138 @@ describe('ManualEntryModal', () => {
     expect(createTransaction.mock.calls[1][0].idempotency_key).toBe(
       createTransaction.mock.calls[0][0].idempotency_key
     );
+  });
+
+  it('submits API income transaction, refreshes budget summary, and gates unhydrated income preview', async () => {
+    const initialSummaryGate: { resolve?: () => void } = {};
+    let summaryCallCount = 0;
+    const createTransaction = jest.fn(async (payload: TransactionCreate) => ({
+      id: 'srv-inc-1',
+      amount: payload.amount,
+      kind: payload.kind,
+      category: payload.category,
+      date: payload.date,
+      note: payload.note ?? null,
+      idempotency_key: payload.idempotency_key,
+      created_at: '2026-07-10T04:00:00Z',
+    }));
+    const getBudgetSummary = jest.fn(async () => {
+      summaryCallCount += 1;
+      if (summaryCallCount === 1) {
+        await new Promise<void>((resolve) => {
+          initialSummaryGate.resolve = resolve;
+        });
+      }
+      const hydratedIncome = summaryCallCount > 1 ? 500_000 : 0;
+      return {
+        data: {
+          cash: 3_000_000 + hydratedIncome,
+          total_income: 3_000_000 + hydratedIncome,
+          total_expense: 0,
+          unpaid_commitments: 0,
+          savings_allocated: 0,
+          savings_reserved: 0,
+          protected: 0,
+          safe_to_spend: 3_000_000 + hydratedIncome,
+          funding_shortfall: 0,
+          days_remaining: 20,
+          daily_budget: 150_000 + Math.floor(hydratedIncome / 20),
+          spent_today: 0,
+          remaining_today: 150_000 + Math.floor(hydratedIncome / 20),
+          is_overspent_today: false,
+          overspent_amount_today: 0,
+          subsequent_daily_budget: 150_000 + Math.floor(hydratedIncome / 20),
+          is_period_exhausted: false,
+          engine: 'deterministic_zero_llm_math',
+        },
+        fromCache: false as const,
+        ledgerRevision: summaryCallCount,
+      };
+    });
+
+    const apiClient = {
+      getBudgetSummary,
+      getActiveGoal: jest.fn(async () => {
+        throw new ApiError({
+          code: 'NOT_FOUND',
+          status: 404,
+          retryable: false,
+          message: 'none',
+          userMessage: 'none',
+        });
+      }),
+      listTransactions: jest.fn(async () => ({
+        data: { items: [], total: 0, total_income: 0, total_expense: 0 },
+        fromCache: false as const,
+        ledgerRevision: 1,
+      })),
+      createTransaction,
+    } as unknown as CarentaApiClient;
+
+    const snapshot = {
+      status: 'local_dev' as const,
+      isApiConfigured: true,
+      authMode: { kind: 'local_dev' as const },
+      student: null,
+      error: null,
+      canRetryRestore: false,
+      apiBaseUrl: 'http://localhost:8000',
+    };
+    const runtime: CarentaRuntime = {
+      getSnapshot: () => snapshot,
+      subscribe: () => () => {},
+      restore: async () => {},
+      signIn: async () => {},
+      signOut: async () => {},
+      apiClient,
+    };
+
+    const onClose = jest.fn();
+    await render(
+      <AuthProvider runtime={runtime}>
+        <LedgerProvider initialDate="2026-07-10" initialTransactions={[]}>
+          <GreetingHeader />
+          <ManualEntryModal visible onClose={onClose} />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    await fireEvent.press(screen.getByTestId('manual-kind-income'));
+    await fireEvent.press(screen.getByTestId('numpad-key-5'));
+    await fireEvent.press(screen.getByTestId('numpad-key-0'));
+    await fireEvent.press(screen.getByTestId('numpad-key-0'));
+    await fireEvent.press(screen.getByTestId('numpad-key-000'));
+
+    // Before initial budget summary resolves, never preview fake 4.500.000 seed balance
+    expect(screen.getByTestId('remaining-budget-badge')).toHaveTextContent(
+      'Số dư sẽ được cập nhật sau khi đồng bộ'
+    );
+
+    await waitFor(() => {
+      expect(initialSummaryGate.resolve).toBeDefined();
+    });
+    initialSummaryGate.resolve?.();
+    await waitFor(() => {
+      expect(screen.getByTestId('remaining-budget-badge')).toHaveTextContent(
+        'Số dư sau khi nhận: 3.500.000 ₫'
+      );
+    });
+
+    await fireEvent.press(screen.getByText('Làm việc'));
+    await fireEvent.press(screen.getByTestId('submit-income-button'));
+
+    await waitFor(() => {
+      expect(createTransaction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'income',
+          amount: 500_000,
+          category: 'other',
+          note: 'Làm việc',
+        })
+      );
+      expect(getBudgetSummary).toHaveBeenCalledTimes(2);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByTestId('balance-amount-display')).toHaveTextContent('3.500.000 ₫');
   });
 });

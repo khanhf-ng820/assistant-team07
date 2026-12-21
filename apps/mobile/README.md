@@ -7,8 +7,10 @@ budget application or a pixel-perfect implementation of its exported designs.
 
 ## What works
 
-- Two tabs: **Thống kê** and **Tiết kiệm**.
-- Shared plus button and dismissible capture chooser with manual entry, receipt OCR, and Voice Capture.
+- Three tabs: **Menu**, **Thống kê**, and **Tiết kiệm**.
+- Shared plus button and dismissible capture chooser with manual income/expense entry, receipt OCR, and Voice Capture.
+- Menu displays the remaining daily spending allowance. Stats displays the recorded cash balance and remaining days of the current month. Calendar, transaction history, and reports display received money separately from expenses.
+- Set or update the single active savings goal in the financial setup (`/onboarding`). **Đút heo** adds a virtual allocation to that goal while preserving recorded cash. The liquid level follows goal progress and respects Reduce Motion.
 - On-demand API connection check on Thống kê (`ApiHealthCheck`), deep headless
   runtime (`src/runtime/carentaRuntime.ts`) with private epoch-scoped
   read-only Offline Fallback cache, unified HTTP transport and contracts

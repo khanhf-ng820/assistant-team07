@@ -44,7 +44,7 @@ interface ActionOption {
 }
 
 const ACTION_OPTIONS: ActionOption[] = [
-  { id: 'manual', method: 'Nhập thủ công', icon: 'edit', description: 'Gõ số tiền và phân loại' },
+  { id: 'manual', method: 'Nhập thủ công', icon: 'edit', description: 'Ghi khoản thu hoặc khoản chi' },
   { id: 'ocr', method: 'Quét hóa đơn', icon: 'scan', description: 'Chụp hoặc tải ảnh hóa đơn' },
   { id: 'voice', method: 'Ghi âm', icon: 'mic', description: 'Nói khoản chi bằng giọng nói' },
 ];

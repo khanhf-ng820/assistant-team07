@@ -553,3 +553,40 @@ def test_report_coach_requires_explicit_opt_in_and_initializes_independently_of_
         res = client.get("/api/v1/reports?period=week&today=2026-11-25")
         assert res.status_code == 200
         assert res.json()["engine"] == "gemini_report_coach"
+
+
+def test_coach_prompt_includes_total_income_while_keeping_categories_expense_only() -> None:
+    from app.reports import build_spending_report
+    from app.reports_gemini import _build_coach_prompt
+    from app.schemas import TransactionResponse
+
+    now = dt.datetime(2026, 11, 25, 10, 0, tzinfo=dt.timezone.utc)
+    txs = [
+        TransactionResponse(
+            id="exp-1",
+            amount=120_000,
+            kind="expense",
+            category="food",
+            date=dt.date(2026, 11, 25),
+            note="Bún bò",
+            idempotency_key="exp-1",
+            created_at=now,
+        ),
+        TransactionResponse(
+            id="inc-1",
+            amount=750_000,
+            kind="income",
+            category="other",
+            date=dt.date(2026, 11, 25),
+            note="Làm thêm",
+            idempotency_key="inc-1",
+            created_at=now,
+        ),
+    ]
+    report = build_spending_report(txs, period="week", today=dt.date(2026, 11, 25))
+    assert report.total_income == 750_000
+    assert report.total_expense == 120_000
+    assert [c.category for c in report.categories] == ["Ăn uống"]
+    prompt = _build_coach_prompt(report, [txs[0]])
+    assert '"total_income_vnd": 750000' in prompt
+    assert '"total_expense_vnd": 120000' in prompt

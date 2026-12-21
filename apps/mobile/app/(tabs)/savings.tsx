@@ -1,9 +1,11 @@
 import { useCallback, useRef } from 'react';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 import { PiggyBankScreen } from '../../src/components/PiggyBankScreen';
 import { useLedger } from '../../src/context/LedgerContext';
 
 export default function SavingsScreen() {
+  const router = useRouter();
+  const isFocused = useIsFocused();
   const { refreshBudgetAndGoal } = useLedger();
   const hasMountedRef = useRef(false);
 
@@ -17,5 +19,5 @@ export default function SavingsScreen() {
     }, [refreshBudgetAndGoal])
   );
 
-  return <PiggyBankScreen />;
+  return <PiggyBankScreen isFocused={isFocused} onOpenFinancialSetup={() => router.push('/onboarding')} />;
 }

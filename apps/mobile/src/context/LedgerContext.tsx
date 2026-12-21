@@ -874,6 +874,42 @@ export function LedgerProvider({
     setActiveMonth(month);
   }, []);
 
+  const recomputeDailyBudgetForTransactions = useCallback(
+    (nextTransactions: readonly Transaction[]) => {
+      const nextBalance =
+        balanceBeforeRecordedExpenses + computeNetCashDelta(nextTransactions);
+      const nextCommitments = serverBudgetAnchor
+        ? serverBudgetAnchor.summary.unpaid_commitments
+        : localUnpaidCommitments;
+      const nextReserved = serverBudgetAnchor
+        ? serverBudgetAnchor.summary.savings_reserved
+        : localSavingsReserved;
+      const nextAllocated =
+        activeGoal?.allocated_amount ??
+        (serverBudgetAnchor ? serverBudgetAnchor.summary.savings_allocated : 0);
+      const nextProtected = nextCommitments + nextAllocated + nextReserved;
+      const todaySpentDelta = serverBudgetAnchor
+        ? computeExpenseForDate(nextTransactions, referenceTodayRef.current) -
+          serverBudgetAnchor.todayExpenseAtFetch
+        : 0;
+      const nextSpentToday = serverBudgetAnchor
+        ? Math.max(0, serverBudgetAnchor.summary.spent_today + todaySpentDelta)
+        : computeExpenseForDate(nextTransactions, referenceTodayRef.current);
+      const effectiveDays = serverBudgetAnchor
+        ? Math.max(1, serverBudgetAnchor.summary.days_remaining)
+        : daysRemainingInMonth(referenceTodayRef.current);
+      const startRaw = nextBalance - nextProtected + nextSpentToday;
+      setDailyBudgetLimit(startRaw > 0 ? Math.floor(startRaw / effectiveDays) : 0);
+    },
+    [
+      activeGoal?.allocated_amount,
+      balanceBeforeRecordedExpenses,
+      localSavingsReserved,
+      localUnpaidCommitments,
+      serverBudgetAnchor,
+    ]
+  );
+
   const addTransaction = useCallback(
     (txData: Omit<Transaction, 'id' | 'createdAt'>) => {
       const newTx: Transaction = {
@@ -888,40 +924,10 @@ export function LedgerProvider({
         transactions: [newTx, ...previous.transactions],
       }));
       if (txData.kind === 'income') {
-        const nextTransactions = [newTx, ...allTransactionsRef.current];
-        const nextBalance =
-          balanceBeforeRecordedExpenses + computeNetCashDelta(nextTransactions);
-        const nextCommitments = serverBudgetAnchor
-          ? serverBudgetAnchor.summary.unpaid_commitments
-          : localUnpaidCommitments;
-        const nextReserved = serverBudgetAnchor
-          ? serverBudgetAnchor.summary.savings_reserved
-          : localSavingsReserved;
-        const nextAllocated =
-          activeGoal?.allocated_amount ??
-          (serverBudgetAnchor ? serverBudgetAnchor.summary.savings_allocated : 0);
-        const nextProtected = nextCommitments + nextAllocated + nextReserved;
-        const todaySpentDelta = serverBudgetAnchor
-          ? computeExpenseForDate(nextTransactions, referenceTodayRef.current) -
-            serverBudgetAnchor.todayExpenseAtFetch
-          : 0;
-        const nextSpentToday = serverBudgetAnchor
-          ? Math.max(0, serverBudgetAnchor.summary.spent_today + todaySpentDelta)
-          : computeExpenseForDate(nextTransactions, referenceTodayRef.current);
-        const effectiveDays = serverBudgetAnchor
-          ? Math.max(1, serverBudgetAnchor.summary.days_remaining)
-          : daysRemainingInMonth(referenceTodayRef.current);
-        const startRaw = nextBalance - nextProtected + nextSpentToday;
-        setDailyBudgetLimit(startRaw > 0 ? Math.floor(startRaw / effectiveDays) : 0);
+        recomputeDailyBudgetForTransactions([newTx, ...allTransactionsRef.current]);
       }
     },
-    [
-      activeGoal?.allocated_amount,
-      balanceBeforeRecordedExpenses,
-      localSavingsReserved,
-      localUnpaidCommitments,
-      serverBudgetAnchor,
-    ]
+    [recomputeDailyBudgetForTransactions]
   );
 
   const applyOnboardingProfile = useCallback(
@@ -1642,12 +1648,17 @@ export function LedgerProvider({
         }
       }
 
+      const deletedTx = allTransactionsRef.current.find((tx) => tx.id === id);
+      const nextLocalTransactions = allTransactionsRef.current.filter((tx) => tx.id !== id);
       removeTxTimeOverride(id);
       ledgerMutationSeqRef.current += 1;
       setLedger((previous) => ({
         ...previous,
         transactions: previous.transactions.filter((tx) => tx.id !== id),
       }));
+      if (!auth?.isApiConfigured && deletedTx?.kind === 'income') {
+        recomputeDailyBudgetForTransactions(nextLocalTransactions);
+      }
       setToastMessage('Đã xóa giao dịch');
 
       if (
@@ -1772,7 +1783,7 @@ export function LedgerProvider({
 
       return { ok: true };
     },
-    [auth, isApiSessionReady, reconcileBalance, referenceToday]
+    [auth, isApiSessionReady, reconcileBalance, recomputeDailyBudgetForTransactions, referenceToday]
   );
 
   // Recorded balance may go negative when spending exceeds current funds.
@@ -1902,8 +1913,8 @@ export function LedgerProvider({
 
   // Daily summaries dynamically generated for the active year and month
   const dailySummaries = useMemo(() => {
-    return generateMonthSummaries(activeYear, activeMonth, transactions, effectiveDailyBudgetLimit);
-  }, [activeYear, activeMonth, transactions, effectiveDailyBudgetLimit]);
+    return generateMonthSummaries(activeYear, activeMonth, allTransactions, effectiveDailyBudgetLimit);
+  }, [activeYear, activeMonth, allTransactions, effectiveDailyBudgetLimit]);
 
   // Monthly summary derived directly and coherently from the daily aggregation
   const monthlySummary = useMemo(() => {
@@ -1915,10 +1926,10 @@ export function LedgerProvider({
       if (dailySummaries[date]) {
         return dailySummaries[date];
       }
-      const dayTxs = transactions.filter((tx) => tx.date === date);
+      const dayTxs = allTransactions.filter((tx) => tx.date === date);
       return buildDailyExpenseSummary(date, dayTxs, effectiveDailyBudgetLimit);
     },
-    [dailySummaries, transactions, effectiveDailyBudgetLimit]
+    [dailySummaries, allTransactions, effectiveDailyBudgetLimit]
   );
 
   const remainingTodayBudget = useMemo(() => {

@@ -22,13 +22,14 @@ export interface CalendarCellData {
   dateKey: string;
   isCurrentMonth: boolean;
   amount: number;
+  incomeAmount: number;
   isOverBudget: boolean;
 }
 
 export function buildCalendarMatrix(
   year: number,
   month: number,
-  dailySummaries: Record<string, { totalSpent: number; isOverBudget: boolean }>
+  dailySummaries: Record<string, { totalSpent: number; totalIncome?: number; isOverBudget: boolean }>
 ): CalendarCellData[] {
   const cells: CalendarCellData[] = [];
 
@@ -54,6 +55,7 @@ export function buildCalendarMatrix(
       dateKey,
       isCurrentMonth: false,
       amount: 0,
+      incomeAmount: 0,
       isOverBudget: false,
     });
   }
@@ -69,6 +71,7 @@ export function buildCalendarMatrix(
       dateKey,
       isCurrentMonth: true,
       amount: summary ? summary.totalSpent : 0,
+      incomeAmount: summary?.totalIncome ?? 0,
       isOverBudget: summary ? summary.isOverBudget : false,
     });
   }
@@ -90,6 +93,7 @@ export function buildCalendarMatrix(
       dateKey,
       isCurrentMonth: false,
       amount: 0,
+      incomeAmount: 0,
       isOverBudget: false,
     });
   }
@@ -244,6 +248,7 @@ export function MonthCalendar({
           const isSelected = cell.dateKey === selectedDate && cell.isCurrentMonth;
           const isToday = cell.dateKey === todayKey && cell.isCurrentMonth;
           const hasSpending = cell.amount > 0 && cell.isCurrentMonth;
+          const hasIncome = cell.incomeAmount > 0 && cell.isCurrentMonth;
           const statusText = hasSpending
             ? cell.isOverBudget
               ? 'vượt ngân sách'
@@ -258,7 +263,7 @@ export function MonthCalendar({
                 hasSpending
                   ? `${formatVND(cell.amount)}, trạng thái: ${statusText}`
                   : 'chưa có chi tiêu'
-              }`}
+              }${hasIncome ? `, thu nhập ${formatVND(cell.incomeAmount)}` : ''}`}
               accessibilityHint={isToday ? 'Hôm nay' : undefined}
               accessibilityState={{ selected: isSelected }}
               onPress={() => handleDayPress(cell)}
@@ -294,7 +299,17 @@ export function MonthCalendar({
                   ]}
                   numberOfLines={1}
                 >
-                  {cell.amount > 0 ? formatCompactK(cell.amount) : ''}
+                  {cell.amount > 0 ? `−${formatCompactK(cell.amount)}` : ''}
+                </Text>
+              ) : null}
+
+              {hasIncome ? (
+                <Text
+                  style={[styles.amountText, styles.incomeAmountText, isSelected && styles.amountTextSelected]}
+                  numberOfLines={1}
+                  testID={`calendar-income-${cell.dateKey}`}
+                >
+                  +{formatCompactK(cell.incomeAmount)}
                 </Text>
               ) : null}
 
@@ -325,6 +340,10 @@ export function MonthCalendar({
         <View style={styles.legendItem}>
           <View style={[styles.legendDot, styles.dotOverBudget]} />
           <Text style={styles.legendText}>Vượt ngân sách</Text>
+        </View>
+        <View style={styles.legendItem}>
+          <Text style={styles.incomeAmountText}>+</Text>
+          <Text style={styles.legendText}>Khoản thu</Text>
         </View>
       </View>
     </View>
@@ -443,8 +462,8 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   },
   cell: {
     width: '13.2%',
-    minHeight: 36,
-    height: 36,
+    minHeight: 48,
+    height: 48,
     borderRadius: 20,
     backgroundColor: colors.surface,
     borderWidth: 1,
@@ -454,8 +473,8 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     paddingVertical: 2,
   },
   detailedCell: {
-    minHeight: 48,
-    height: 48,
+    minHeight: 64,
+    height: 64,
     borderRadius: 10,
     paddingVertical: 3,
     justifyContent: 'space-between',
@@ -496,6 +515,7 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     color: colors.background,
     fontWeight: '700',
   },
+  incomeAmountText: { color: colors.successText, fontWeight: '700' },
   statusDot: {
     width: 6,
     height: 6,
@@ -510,6 +530,7 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   },
   legendRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 16,
     paddingTop: 4,

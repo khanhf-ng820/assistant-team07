@@ -68,4 +68,42 @@ describe('MonthlyBudgetSummaryCard and ledger reconciliation', () => {
     expect(screen.getByTestId('days-unevaluated')).toHaveTextContent('15 ngày');
     expect(screen.getByTestId('monthly-total-spent')).toHaveTextContent('3.645.000 ₫');
   });
+
+  it('shows monthly-total-income while keeping adherence and spent totals expense-only', async () => {
+    await render(
+      <LedgerProvider
+        initialDate="2024-07-10"
+        initialTransactions={[
+          {
+            id: 'inc-only-day',
+            kind: 'income',
+            amount: 500_000,
+            categoryId: 'other',
+            note: 'Làm thêm',
+            date: '2024-07-16',
+            time: '10:00',
+            createdAt: '2024-07-16T03:00:00.000Z',
+          },
+          {
+            id: 'exp-day',
+            kind: 'expense',
+            amount: 120_000,
+            categoryId: 'food',
+            note: 'Ăn tối',
+            date: '2024-07-10',
+            time: '19:00',
+            createdAt: '2024-07-10T12:00:00.000Z',
+          },
+        ]}
+      >
+        <MonthlyBudgetSummaryCard />
+      </LedgerProvider>
+    );
+
+    expect(screen.getByTestId('monthly-total-income')).toHaveTextContent('+500.000 ₫');
+    expect(screen.getByTestId('monthly-total-spent')).toHaveTextContent('120.000 ₫');
+    expect(screen.getByTestId('days-within-ratio')).toHaveTextContent('1/1 ngày đã đánh giá');
+    expect(screen.getByTestId('days-over-budget')).toHaveTextContent('0 ngày');
+    expect(screen.getByTestId('days-unevaluated')).toHaveTextContent('30 ngày');
+  });
 });

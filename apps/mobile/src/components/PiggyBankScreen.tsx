@@ -4,19 +4,19 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { computeAllocatablePool, useLedger } from '../context/LedgerContext';
 import { useThemeMode } from '../context/ThemeContext';
 import { formatVndDigits } from '../format';
-import { addDays, formatVnd, parseVnd, progressPercent, todayInVietnam } from '../savings/goal';
+import { formatVnd, parseVnd, progressPercent, todayInVietnam } from '../savings/goal';
 import { type, type ThemePalette } from '../theme';
 import { AppIcon, type AppIconName } from './AppIcon';
-import { GoalEditorModal, type GoalDraft, type GoalSaveResult } from './GoalEditorModal';
+import type { GoalSaveResult } from './GoalEditorModal';
 import { PiggyIllustration, PiggyMascot } from './PiggyIllustration';
 import { VndAmountInput } from './VndAmountInput';
 
-type Props = { today?: string };
+type Props = { today?: string; onOpenFinancialSetup?: () => void; isFocused?: boolean };
 
 const ALLOCATION_PRESETS = [50_000, 100_000, 200_000] as const;
 
 /** Piggy Bank savings screen ("Heo tiết kiệm") backed by live LedgerContext state. */
-export function PiggyBankScreen({ today }: Props) {
+export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true }: Props) {
   const effectiveToday = useMemo(() => today ?? todayInVietnam(), [today]);
   const {
     activeGoal,
@@ -34,10 +34,8 @@ export function PiggyBankScreen({ today }: Props) {
     isBudgetReadOnly,
     isHydratingBudget,
     refreshBudgetAndGoal,
-    saveActiveGoal,
     allocateToActiveGoal,
   } = useLedger();
-  const [editing, setEditing] = useState(false);
   const [allocating, setAllocating] = useState(false);
   const { palette } = useThemeMode();
   const styles = useMemo(() => makeStyles(palette), [palette]);
@@ -55,15 +53,6 @@ export function PiggyBankScreen({ today }: Props) {
   // Never present fixture/initial values as financial data before a real or cached budget loads.
   const shown = (value: number): number | null => (isBudgetAvailable ? value : null);
 
-  async function handleSaveGoal(next: GoalDraft): Promise<GoalSaveResult> {
-    const result = await saveActiveGoal(next, effectiveToday);
-    if (result.ok) {
-      setEditing(false);
-      return { ok: true };
-    }
-    return { ok: false, error: result.error };
-  }
-
   async function handleAllocate(amountVnd: number): Promise<GoalSaveResult> {
     const result = await allocateToActiveGoal(amountVnd, effectiveToday);
     if (result.ok) {
@@ -72,18 +61,6 @@ export function PiggyBankScreen({ today }: Props) {
     }
     return { ok: false, error: result.error };
   }
-
-  const editorInitialGoal: GoalDraft = activeGoal
-    ? {
-        title: activeGoal.title,
-        targetVnd: activeGoal.target_amount,
-        deadline: activeGoal.deadline,
-      }
-    : {
-        title: 'Heo đất',
-        targetVnd: 2_000_000,
-        deadline: addDays(effectiveToday, 30),
-      };
 
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
@@ -94,16 +71,6 @@ export function PiggyBankScreen({ today }: Props) {
             <Text style={styles.caption}>Từng bước nhỏ, đến gần mục tiêu.</Text>
           </View>
           <PiggyMascot size={42} />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Đặt/Thay đổi mục tiêu"
-            accessibilityState={{ disabled: isBudgetReadOnly }}
-            disabled={isBudgetReadOnly}
-            onPress={() => setEditing(true)}
-            style={[styles.editButton, isBudgetReadOnly && styles.disabled]}
-          >
-            <AppIcon name="calendar" color={palette.primary} size={23} />
-          </Pressable>
         </View>
 
         {isBudgetReadOnly && (isOfflineFallback || Boolean(budgetSyncError)) ? (
@@ -146,15 +113,8 @@ export function PiggyBankScreen({ today }: Props) {
                 </View>
               ) : null}
             </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Con heo đất ${percent}%. Chạm để thay đổi mục tiêu`}
-              accessibilityState={{ disabled: isBudgetReadOnly }}
-              disabled={isBudgetReadOnly}
-              onPress={() => setEditing(true)}
-              style={styles.pigPressable}
-            >
-              <View style={styles.pig}><PiggyIllustration /></View>
+            <View style={styles.pigContent}>
+              <View style={styles.pig}><PiggyIllustration progress={percent} animate={isFocused} width={160} height={112} /></View>
               <View style={styles.savedRow}>
                 <View style={styles.savedColumn}>
                   <Text style={styles.saved}>{formatVnd(savedVnd)}</Text>
@@ -177,7 +137,7 @@ export function PiggyBankScreen({ today }: Props) {
               <Text style={styles.body}>
                 trên mục tiêu {formatVnd(activeGoal.target_amount)} · hạn {activeGoal.deadline}
               </Text>
-            </Pressable>
+            </View>
 
             <View style={styles.goalActions}>
               <Pressable
@@ -188,17 +148,7 @@ export function PiggyBankScreen({ today }: Props) {
                 onPress={() => setAllocating(true)}
                 style={[styles.primaryAction, isBudgetReadOnly && styles.disabled]}
               >
-                <Text style={styles.primaryActionText}>Đút heo</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Sửa mục tiêu"
-                accessibilityState={{ disabled: isBudgetReadOnly }}
-                disabled={isBudgetReadOnly}
-                onPress={() => setEditing(true)}
-                style={[styles.secondaryAction, isBudgetReadOnly && styles.disabled]}
-              >
-                <Text style={styles.secondaryActionText}>Sửa mục tiêu</Text>
+                <Text style={styles.primaryActionText}>+ Đút heo</Text>
               </Pressable>
             </View>
           </View>
@@ -211,13 +161,13 @@ export function PiggyBankScreen({ today }: Props) {
             <View style={styles.pig}><PiggyIllustration /></View>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Đặt mục tiêu tiết kiệm"
-              accessibilityState={{ disabled: isBudgetReadOnly }}
-              disabled={isBudgetReadOnly}
-              onPress={() => setEditing(true)}
+              accessibilityLabel="Mở thiết lập tài chính"
+              accessibilityState={{ disabled: isBudgetReadOnly || !onOpenFinancialSetup }}
+              disabled={isBudgetReadOnly || !onOpenFinancialSetup}
+              onPress={onOpenFinancialSetup}
               style={[styles.primaryAction, isBudgetReadOnly && styles.disabled]}
             >
-              <Text style={styles.primaryActionText}>Đặt mục tiêu tiết kiệm</Text>
+              <Text style={styles.primaryActionText}>Mở thiết lập tài chính</Text>
             </Pressable>
           </View>
         )}
@@ -238,18 +188,6 @@ export function PiggyBankScreen({ today }: Props) {
           <BreakdownRow label="Tổng quỹ được bảo vệ" value={shown(protectedFunds)} emphasize />
         </View>
       </ScrollView>
-
-      {editing ? (
-        <GoalEditorModal
-          mode={activeGoal ? 'edit' : 'create'}
-          goal={editorInitialGoal}
-          savedVnd={savedVnd}
-          cashVnd={availableBalance}
-          today={effectiveToday}
-          onCancel={() => setEditing(false)}
-          onSave={handleSaveGoal}
-        />
-      ) : null}
 
       {allocating && activeGoal ? (
         <AllocateSavingsModal
@@ -329,8 +267,9 @@ function AllocateSavingsModal({
     >
       <View style={styles.modalOverlay}>
         <View accessibilityViewIsModal style={styles.modalSheet}>
-          <Text accessibilityRole="header" style={styles.heading}>Đút heo</Text>
-          <Text style={styles.body}>Chuyển tiền vào mục tiêu “{goalTitle}”.</Text>
+          <Text accessibilityRole="header" style={styles.heading}>Thêm tiền vào heo</Text>
+          <Text style={styles.body}>Cộng vào mục tiêu “{goalTitle}”.</Text>
+          {parsedAmount !== null ? <Text style={styles.poolHint}>+{formatVnd(parsedAmount)}</Text> : null}
           <Text style={styles.poolHint}>
             Khả dụng để đút heo: {formatVnd(allocatablePoolVnd)}
           </Text>
@@ -459,8 +398,8 @@ const makeStyles = (palette: ThemePalette) => StyleSheet.create({
   completedBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: palette.successSoft, borderColor: palette.successText, borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
   completedText: { ...type.captionBold, fontSize: 11, color: palette.successText },
   pigCard: { backgroundColor: palette.surface, borderRadius: 18, padding: 14, gap: 10, borderWidth: 1, borderColor: palette.borderStrong },
-  pigPressable: { gap: 7 },
-  pig: { height: 92, borderRadius: 13, backgroundColor: palette.primarySoft, alignItems: 'center', justifyContent: 'center' },
+  pigContent: { gap: 7 },
+  pig: { minHeight: 120, paddingVertical: 4, borderRadius: 13, backgroundColor: palette.primarySoft, alignItems: 'center', justifyContent: 'center' },
   savedRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 },
   savedColumn: { flex: 1, gap: 3 },
   percentColumn: { alignItems: 'flex-end', gap: 3 },
@@ -473,7 +412,6 @@ const makeStyles = (palette: ThemePalette) => StyleSheet.create({
   primaryActionText: { ...type.bodyBold, color: palette.surface },
   secondaryAction: { flex: 1, minHeight: 48, borderRadius: 12, backgroundColor: palette.primaryTint, borderWidth: 1, borderColor: palette.primaryLight, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
   secondaryActionText: { ...type.bodyBold, color: palette.primary },
-  editButton: { minHeight: 48, minWidth: 48, borderRadius: 13, backgroundColor: palette.primaryTint, borderWidth: 1, borderColor: palette.primaryLight, alignItems: 'center', justifyContent: 'center' },
   disabled: { opacity: 0.5 },
   offlineBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: palette.warningSoft, borderWidth: 1, borderColor: palette.warningText, borderRadius: 14, padding: 12 },
   offlineTextBlock: { flex: 1, gap: 2 },

@@ -35,6 +35,7 @@ export interface DailyExpenseSummary {
   month: number;
   year: number;
   totalSpent: number;
+  totalIncome: number;
   isOverBudget: boolean;
   status: 'normal' | 'over_budget' | 'empty';
   transactions: Transaction[];
@@ -45,6 +46,7 @@ export interface MonthlyBudgetSummary {
   year: number;
   monthTitle: string;
   totalSpent: number;
+  totalIncome: number;
   budgetLimit: number;
   daysWithinBudget: number;
   daysEvaluated: number;

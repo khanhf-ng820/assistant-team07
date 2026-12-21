@@ -136,7 +136,7 @@ export function evaluateEveningCheckInAlert(
   eveningHour: number = DEFAULT_EVENING_CHECKIN_HOUR,
   eveningMinute: number = DEFAULT_EVENING_CHECKIN_MINUTE
 ): ProactiveAlert | null {
-  if (summary.transactions.length > 0) {
+  if (summary.transactions.some((tx) => tx.kind !== 'income')) {
     return null;
   }
 

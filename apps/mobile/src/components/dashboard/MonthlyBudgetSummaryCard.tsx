@@ -31,6 +31,13 @@ export function MonthlyBudgetSummaryCard() {
         </Text>
       </View>
 
+      <View style={styles.row}>
+        <Text style={styles.label}>Tổng thu nhập</Text>
+        <Text style={styles.highlightTeal} testID="monthly-total-income">
+          +{formatVND(monthlySummary.totalIncome)}
+        </Text>
+      </View>
+
       {/* Row 3: Days Over Budget */}
       <View style={styles.row}>
         <Text style={styles.label}>Vượt ngân sách</Text>

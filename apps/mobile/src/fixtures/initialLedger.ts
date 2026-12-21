@@ -64,7 +64,8 @@ export function buildDailyExpenseSummary(
   dailyBudgetLimit: number = DAILY_BUDGET_LIMIT
 ): DailyExpenseSummary {
   const { year, month, day } = parseIsoDate(date);
-  const totalSpent = transactionsForDate.reduce((sum, tx) => sum + tx.amount, 0);
+  const totalSpent = transactionsForDate.reduce((sum, tx) => tx.kind === 'income' ? sum : sum + tx.amount, 0);
+  const totalIncome = transactionsForDate.reduce((sum, tx) => tx.kind === 'income' ? sum + tx.amount : sum, 0);
   const isOverBudget = totalSpent > dailyBudgetLimit;
 
   return {
@@ -73,6 +74,7 @@ export function buildDailyExpenseSummary(
     month,
     year,
     totalSpent,
+    totalIncome,
     isOverBudget,
     status: totalSpent === 0 ? 'empty' : isOverBudget ? 'over_budget' : 'normal',
     transactions: transactionsForDate,
@@ -115,6 +117,7 @@ export function deriveMonthlyBudgetSummary(
   );
 
   const totalSpent = monthDays.reduce((acc, d) => acc + d.totalSpent, 0);
+  const totalIncome = monthDays.reduce((acc, d) => acc + d.totalIncome, 0);
   const evaluatedDays = monthDays.filter((d) => d.totalSpent > 0);
   const daysOverBudget = evaluatedDays.filter((d) => d.isOverBudget).length;
   const daysWithinBudget = evaluatedDays.length - daysOverBudget;
@@ -125,6 +128,7 @@ export function deriveMonthlyBudgetSummary(
     year,
     monthTitle: `Tháng ${month} năm ${year}`,
     totalSpent,
+    totalIncome,
     budgetLimit: MONTHLY_BUDGET_LIMIT,
     daysWithinBudget,
     daysEvaluated: evaluatedDays.length,

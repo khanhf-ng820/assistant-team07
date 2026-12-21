@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Pressable, Text } from 'react-native';
+import * as Reanimated from 'react-native-reanimated';
 import { PiggyBankScreen } from '../src/components/PiggyBankScreen';
+import { PiggyIllustration, pigWaterPath } from '../src/components/PiggyIllustration';
 import { AuthProvider } from '../src/auth/AuthContext';
 import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
 import type { BudgetSummaryResponse, GoalResponse } from '../src/api/contracts';
@@ -199,6 +201,12 @@ function DirectMutationGuards({
 }
 
 describe('PiggyBankScreen (live LedgerContext integration)', () => {
+  it('keeps the liquid inside the empty and full bounds and moves the intermediate surface', () => {
+    expect(pigWaterPath(0, 0)).toMatch(/^M20 74 /);
+    expect(pigWaterPath(100, 0)).toMatch(/^M20 14 /);
+    expect(pigWaterPath(50, 0)).not.toBe(pigWaterPath(50, Math.PI));
+  });
+
   it('renders live server metrics and Protected Funds breakdown without demo data or fake history', async () => {
     const runtime = makeRuntime();
     await render(
@@ -252,129 +260,35 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
     expect(screen.getByLabelText('Hạn mức trong ngày: 80.000 ₫')).toBeVisible();
   });
 
-  it('shows empty-goal CTA on 404 and creates an active goal via setActiveGoal', async () => {
-    let createdGoal: GoalResponse | null = null;
-    const setActiveGoal = jest.fn(async (payload) => {
-      createdGoal = makeGoal({
-        id: 'goal-new',
-        title: payload.title,
-        target_amount: payload.target_amount,
-        deadline: payload.deadline,
-        allocated_amount: 0,
-        remaining_target: payload.target_amount,
-      });
-      return createdGoal;
-    });
+  it('routes an empty goal to financial setup without writing a goal from Piggy Bank', async () => {
+    const setActiveGoal = jest.fn();
     const getActiveGoal = jest.fn(async () => {
-      if (!createdGoal) {
-        throw new ApiError({
-          code: 'NOT_FOUND',
-          status: 404,
-          message: 'No active goal',
-          retryable: false,
-          ledgerRevision: 1,
-        });
-      }
-      return { data: createdGoal, fromCache: false as const, ledgerRevision: 2 };
-    });
-    const getBudgetSummary = jest.fn(async () => ({
-      data: makeSummary(),
-      fromCache: false as const,
-      ledgerRevision: createdGoal ? 2 : 1,
-    }));
-    const runtime = makeRuntime({ setActiveGoal, getActiveGoal, getBudgetSummary });
-
-    await render(
-      <AuthProvider runtime={runtime}>
-        <LedgerProvider initialDate={today} initialTransactions={[]}>
-          <PiggyBankScreen today={today} />
-        </LedgerProvider>
-      </AuthProvider>
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId('empty-goal-card')).toBeVisible();
-    });
-    expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): 1.300.000 ₫')).toBeVisible();
-
-    await fireEvent.press(screen.getByRole('button', { name: 'Đặt mục tiêu tiết kiệm' }));
-    expect(screen.getByRole('header', { name: 'Đặt mục tiêu tiết kiệm' })).toBeVisible();
-
-    await fireEvent.changeText(screen.getByLabelText('Tên mục tiêu'), 'Laptop học tập');
-    await fireEvent.changeText(screen.getByLabelText('Số tiền mục tiêu'), '5.000.000');
-    await fireEvent.changeText(screen.getByLabelText('Hạn mục tiêu'), '2026-09-10');
-    await fireEvent.press(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
-
-    await waitFor(() => {
-      expect(setActiveGoal).toHaveBeenCalledWith(
-        { title: 'Laptop học tập', target_amount: 5_000_000, deadline: '2026-09-10' },
-        today
-      );
-      expect(screen.getByText('Laptop học tập')).toBeVisible();
-    });
-    expect(screen.queryByTestId('offline-fallback-banner')).toBeNull();
-  });
-
-  it('edits title, target, and deadline via updateActiveGoal while preserving allocated_amount', async () => {
-    let currentGoal = makeGoal();
-    const updateActiveGoal = jest.fn(async (payload) => {
-      currentGoal = makeGoal({
-        ...currentGoal,
-        title: payload.title ?? currentGoal.title,
-        target_amount: payload.target_amount ?? currentGoal.target_amount,
-        deadline: payload.deadline ?? currentGoal.deadline,
+      throw new ApiError({
+        code: 'NOT_FOUND', status: 404, message: 'No active goal', retryable: false, ledgerRevision: 1,
       });
-      return currentGoal;
     });
-    const getActiveGoal = jest.fn(async () => ({
-      data: currentGoal,
-      fromCache: false as const,
-      ledgerRevision: 1,
-    }));
-    const runtime = makeRuntime({ updateActiveGoal, getActiveGoal });
+    const onOpenFinancialSetup = jest.fn();
+    const runtime = makeRuntime({ setActiveGoal, getActiveGoal });
 
     await render(
       <AuthProvider runtime={runtime}>
         <LedgerProvider initialDate={today} initialTransactions={[]}>
-          <PiggyBankScreen today={today} />
+          <PiggyBankScreen today={today} onOpenFinancialSetup={onOpenFinancialSetup} />
         </LedgerProvider>
       </AuthProvider>
     );
 
-    await waitFor(() => {
-      expect(screen.getByText('Quỹ dự phòng')).toBeVisible();
-    });
-
-    await fireEvent.press(screen.getByRole('button', { name: 'Đặt/Thay đổi mục tiêu' }));
-    expect(screen.getByLabelText('Số tiền thực tế 3.000.000 ₫, chỉ đọc')).toBeVisible();
-
-    await fireEvent.changeText(screen.getByLabelText('Tên mục tiêu'), '   ');
-    expect(screen.getByText('Nhập tên mục tiêu (1–100 ký tự).')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Lưu mục tiêu' })).toBeDisabled();
-
-    await fireEvent.changeText(screen.getByLabelText('Tên mục tiêu'), 'Du lịch Đà Lạt');
-    await fireEvent.changeText(screen.getByLabelText('Số tiền mục tiêu'), '2.500.000');
-    await fireEvent.changeText(screen.getByLabelText('Hạn mục tiêu'), '2026-09-10');
-    await fireEvent.press(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
-
-    await waitFor(() => {
-      expect(updateActiveGoal).toHaveBeenCalledWith(
-        { title: 'Du lịch Đà Lạt', target_amount: 2_500_000, deadline: '2026-09-10' },
-        today
-      );
-      expect(screen.getByText('Du lịch Đà Lạt')).toBeVisible();
-      expect(screen.getByLabelText('Đã đút heo: 1.000.000 ₫')).toBeVisible();
-      expect(screen.getByRole('progressbar')).toHaveAccessibilityValue({ now: 40 });
-    });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Mở thiết lập tài chính' })).toBeEnabled());
+    await fireEvent.press(screen.getByRole('button', { name: 'Mở thiết lập tài chính' }));
+    expect(onOpenFinancialSetup).toHaveBeenCalledTimes(1);
+    expect(setActiveGoal).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Lưu mục tiêu' })).toBeNull();
   });
 
-  it('validates goal bounds and overdue/due-today states in GoalEditorModal', async () => {
-    const overdueGoal = makeGoal({ deadline: '2026-07-10' });
+  it('displays the active goal and deadline without any editable goal action', async () => {
     const runtime = makeRuntime({
       getActiveGoal: jest.fn(async () => ({
-        data: overdueGoal,
-        fromCache: false as const,
-        ledgerRevision: 1,
+        data: makeGoal({ deadline: '2026-07-10' }), fromCache: false as const, ledgerRevision: 1,
       })),
     });
 
@@ -386,27 +300,12 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
       </AuthProvider>
     );
 
-    await waitFor(() => {
-      expect(screen.getByText('Quỹ dự phòng')).toBeVisible();
-    });
-
-    await fireEvent.press(screen.getByRole('button', { name: 'Đặt/Thay đổi mục tiêu' }));
-    expect(screen.getByText('Đã quá hạn 2 ngày')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Lưu mục tiêu' })).toBeDisabled();
-
-    await fireEvent.changeText(screen.getByLabelText('Số tiền mục tiêu'), '1.000.000.000.001');
-    expect(screen.getByText('Nhập số tiền mục tiêu hợp lệ (VND).')).toBeVisible();
-
-    await fireEvent.changeText(screen.getByLabelText('Số tiền mục tiêu'), '2.000.000');
-    await fireEvent.changeText(screen.getByLabelText('Hạn mục tiêu'), today);
-    expect(screen.getByText('Cần 1.000.000 ₫ trong hôm nay')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Lưu mục tiêu' })).toBeEnabled();
-
-    await fireEvent.changeText(screen.getByLabelText('Hạn mục tiêu'), '2026-08-11');
-    await fireEvent.press(screen.getByRole('button', { name: 'Chọn ngày hoàn thành' }));
-    await fireEvent.press(screen.getByTestId('deadline-day-2026-08-20'));
-    await fireEvent.press(screen.getByTestId('deadline-picker-confirm'));
-    expect(screen.getByLabelText('Hạn mục tiêu').props.value).toBe('2026-08-20');
+    await waitFor(() => expect(screen.getByText('Quỹ dự phòng')).toBeVisible());
+    expect(screen.getByText(/2026-07-10/)).toBeVisible();
+    expect(screen.getByRole('progressbar')).toHaveAccessibilityValue({ now: 50 });
+    expect(screen.queryByRole('button', { name: 'Sửa mục tiêu' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Đặt/Thay đổi mục tiêu' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Đút heo' })).toBeEnabled();
   });
 
   it('validates "Đút heo" amount against Safe-to-Spend + savings_reserved and recalculates server budget', async () => {
@@ -547,7 +446,7 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
     });
     expect(screen.getByText('Đã đạt mục tiêu')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Đút heo' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Sửa mục tiêu' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Sửa mục tiêu' })).toBeNull();
   });
 
   it('renders read-only Offline Fallback banner, disables mutations, and recovers on retry', async () => {
@@ -588,7 +487,7 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
     });
     expect(screen.getByText('Không thể kết nối máy chủ.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Đút heo' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Sửa mục tiêu' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Sửa mục tiêu' })).toBeNull();
 
     online = true;
     await act(async () => {
@@ -598,7 +497,7 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('offline-fallback-banner')).toBeNull();
       expect(screen.getByRole('button', { name: 'Đút heo' })).toBeEnabled();
-      expect(screen.getByRole('button', { name: 'Sửa mục tiêu' })).toBeEnabled();
+      expect(screen.queryByRole('button', { name: 'Sửa mục tiêu' })).toBeNull();
     });
   });
 
@@ -639,7 +538,7 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
     expect(screen.getByLabelText('Tiền đã chi hôm nay: chưa có dữ liệu')).toBeVisible();
     expect(screen.getByLabelText('Hạn mức trong ngày: chưa có dữ liệu')).toBeVisible();
     expect(screen.getByLabelText('Tổng quỹ được bảo vệ: chưa có dữ liệu')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Đặt mục tiêu tiết kiệm' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Mở thiết lập tài chính' })).toBeDisabled();
   });
 
   it('does not let an in-flight refresh overwrite a ledger mutation that happened meanwhile', async () => {
@@ -821,8 +720,8 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
     });
     expect(screen.getByText('Đang ở chế độ chỉ đọc')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Đút heo' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Sửa mục tiêu' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Đặt/Thay đổi mục tiêu' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Sửa mục tiêu' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Đặt/Thay đổi mục tiêu' })).toBeNull();
 
     await act(async () => {
       await fireEvent.press(screen.getByTestId('mock-direct-save-goal'));
@@ -842,8 +741,8 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('offline-fallback-banner')).toBeNull();
       expect(screen.getByRole('button', { name: 'Đút heo' })).toBeEnabled();
-      expect(screen.getByRole('button', { name: 'Sửa mục tiêu' })).toBeEnabled();
-      expect(screen.getByRole('button', { name: 'Đặt/Thay đổi mục tiêu' })).toBeEnabled();
+      expect(screen.queryByRole('button', { name: 'Sửa mục tiêu' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Đặt/Thay đổi mục tiêu' })).toBeNull();
     });
   });
 
@@ -919,7 +818,7 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
 
     expect(screen.queryByTestId('offline-fallback-banner')).toBeNull();
     expect(screen.getByRole('button', { name: 'Đút heo' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Sửa mục tiêu' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Sửa mục tiêu' })).toBeNull();
     expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): 1.800.000 ₫')).toBeVisible();
   });
 
@@ -1017,27 +916,35 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
 
     expect(screen.queryByTestId('offline-fallback-banner')).toBeNull();
     expect(screen.getByRole('button', { name: 'Đút heo' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Sửa mục tiêu' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Sửa mục tiêu' })).toBeNull();
     expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): 1.900.000 ₫')).toBeVisible();
   });
 
-  it('supports coherent goal creation, editing, and allocation in local-only mode (!isApiConfigured)', async () => {
+  it('allocates savings to a goal configured through financial setup in local-only mode', async () => {
+    function SetupAction() {
+      const { applyOnboardingProfile } = useLedger();
+      return (
+        <Pressable testID="mock-financial-setup" onPress={() => void applyOnboardingProfile({
+          monthlyAllowanceVnd: 4_500_000,
+          commitments: [],
+          goal: { title: 'Quỹ local', targetVnd: 1_000_000, initialSavedVnd: 0, deadline: '2026-08-11' },
+          completedAt: '2026-07-12T00:00:00.000Z',
+        }, today)}>
+          <Text>Configure</Text>
+        </Pressable>
+      );
+    }
+
     await render(
       <LedgerProvider initialDate={today} initialTransactions={[]}>
+        <SetupAction />
         <PiggyBankScreen today={today} />
       </LedgerProvider>
     );
 
-    expect(screen.getByTestId('empty-goal-card')).toBeVisible();
-    await fireEvent.press(screen.getByRole('button', { name: 'Đặt mục tiêu tiết kiệm' }));
-    await fireEvent.changeText(screen.getByLabelText('Tên mục tiêu'), 'Quỹ local');
-    await fireEvent.changeText(screen.getByLabelText('Số tiền mục tiêu'), '1.000.000');
-    await fireEvent.changeText(screen.getByLabelText('Hạn mục tiêu'), '2026-08-11');
-    await fireEvent.press(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
-
-    await waitFor(() => {
-      expect(screen.getByText('Quỹ local')).toBeVisible();
-    });
+    await fireEvent.press(screen.getByTestId('mock-financial-setup'));
+    await waitFor(() => expect(screen.getByText('Quỹ local')).toBeVisible());
+    expect(screen.getByLabelText('Tổng quỹ được bảo vệ: 666.680 ₫')).toBeVisible();
 
     await fireEvent.press(screen.getByRole('button', { name: 'Đút heo' }));
     await fireEvent.changeText(screen.getByLabelText('Số tiền đút heo'), '200000');
@@ -1046,7 +953,117 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
     await waitFor(() => {
       expect(screen.getByLabelText('Đã đút heo: 200.000 ₫')).toBeVisible();
       expect(screen.getByRole('progressbar')).toHaveAccessibilityValue({ now: 20 });
-      expect(screen.getByLabelText('Tổng quỹ được bảo vệ: 200.000 ₫')).toBeVisible();
+      expect(screen.getByLabelText('Tổng quỹ được bảo vệ: 666.680 ₫')).toBeVisible();
+    });
+  });
+
+  it('animates liquid wave only for intermediate progress when focused and reduced-motion is off', async () => {
+    const reducedMotionSpy = jest.spyOn(Reanimated, 'useReducedMotion').mockReturnValue(false);
+    const withRepeatSpy = jest.spyOn(Reanimated, 'withRepeat');
+
+    try {
+      const { rerender } = await render(<PiggyIllustration progress={0} animate />);
+      expect(withRepeatSpy).not.toHaveBeenCalled();
+
+      await rerender(<PiggyIllustration progress={100} animate />);
+      expect(withRepeatSpy).not.toHaveBeenCalled();
+
+      await rerender(<PiggyIllustration progress={50} animate={false} />);
+      expect(withRepeatSpy).not.toHaveBeenCalled();
+
+      await rerender(<PiggyIllustration progress={50} animate />);
+      expect(withRepeatSpy).toHaveBeenCalledTimes(1);
+
+      withRepeatSpy.mockClear();
+      reducedMotionSpy.mockReturnValue(true);
+      await rerender(<PiggyIllustration progress={60} animate />);
+      expect(withRepeatSpy).not.toHaveBeenCalled();
+    } finally {
+      withRepeatSpy.mockRestore();
+      reducedMotionSpy.mockRestore();
+    }
+  });
+
+  it('updates dailyBudgetLimit symmetrically when adding and deleting a local income transaction', async () => {
+    function IncomeLifecycleHarness() {
+      const {
+        applyOnboardingProfile,
+        addTransaction,
+        deleteTransaction,
+        historyTransactions,
+        availableBalance,
+        dailyBudgetLimit,
+      } = useLedger();
+      return (
+        <>
+          <Text testID="local-balance">{String(availableBalance)}</Text>
+          <Text testID="local-daily-limit">{String(dailyBudgetLimit)}</Text>
+          <Pressable
+            testID="setup-local-budget"
+            onPress={() =>
+              void applyOnboardingProfile(
+                {
+                  monthlyAllowanceVnd: 4_500_000,
+                  commitments: [],
+                  goal: {
+                    title: 'Quỹ dự phòng',
+                    targetVnd: 1_000_000,
+                    initialSavedVnd: 0,
+                    deadline: '2026-08-11',
+                  },
+                  completedAt: '2026-07-12T00:00:00.000Z',
+                },
+                today
+              )
+            }
+          >
+            <Text>Setup</Text>
+          </Pressable>
+          <Pressable
+            testID="add-local-income"
+            onPress={() =>
+              addTransaction({
+                amount: 300_000,
+                kind: 'income',
+                categoryId: 'other',
+                note: 'Làm thêm',
+                date: today,
+                time: '10:00',
+              })
+            }
+          >
+            <Text>Add Income</Text>
+          </Pressable>
+          <Pressable
+            testID="delete-local-income"
+            onPress={() => {
+              const inc = historyTransactions.find((tx) => tx.kind === 'income');
+              if (inc) void deleteTransaction(inc.id);
+            }}
+          >
+            <Text>Delete Income</Text>
+          </Pressable>
+        </>
+      );
+    }
+
+    await render(
+      <LedgerProvider initialDate={today} initialTransactions={[]}>
+        <IncomeLifecycleHarness />
+      </LedgerProvider>
+    );
+
+    await fireEvent.press(screen.getByTestId('setup-local-budget'));
+    const baselineLimit = Number(screen.getByTestId('local-daily-limit').props.children);
+    await fireEvent.press(screen.getByTestId('add-local-income'));
+    expect(screen.getByTestId('local-balance')).toHaveTextContent('4800000');
+    const boostedLimit = Number(screen.getByTestId('local-daily-limit').props.children);
+    expect(boostedLimit).toBeGreaterThan(baselineLimit);
+
+    await fireEvent.press(screen.getByTestId('delete-local-income'));
+    await waitFor(() => {
+      expect(screen.getByTestId('local-balance')).toHaveTextContent('4500000');
+      expect(screen.getByTestId('local-daily-limit')).toHaveTextContent(String(baselineLimit));
     });
   });
 });

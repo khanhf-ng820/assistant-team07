@@ -319,10 +319,10 @@ export default function TransactionsHistoryScreen() {
                       <Text
                         style={[
                           styles.txAmountText,
-                          { color: isIncome ? palette.successText : palette.text },
+                          { color: isIncome ? palette.successText : palette.dangerText },
                         ]}
                       >
-                        {isIncome ? `+${formatVND(tx.amount)}` : formatVND(tx.amount)}
+                        {isIncome ? `+${formatVND(tx.amount)}` : `−${formatVND(tx.amount)}`}
                       </Text>
                       <PressableScale
                         accessibilityRole="button"

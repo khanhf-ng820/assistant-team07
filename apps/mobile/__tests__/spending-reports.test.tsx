@@ -54,10 +54,17 @@ describe('Spending reports & AI coaching (#55)', () => {
         time: '14:00',
         createdAt: '2024-07-11T07:00:00.000Z',
       },
+      {
+        id: 'income', kind: 'income', amount: 500000, categoryId: 'other',
+        note: 'Làm thêm', date: '2024-07-10', time: '11:00',
+        createdAt: '2024-07-10T04:00:00.000Z',
+      },
     ];
 
     const weekReport = buildLocalSpendingReport(txs, 'week', '2024-07-10');
     expect(weekReport.total_expense).toBe(200000);
+    expect(weekReport.total_income).toBe(500000);
+    expect(weekReport.bars[2].total_income).toBe(500000);
     expect(weekReport.bars).toHaveLength(7);
     expect(weekReport.categories[0]).toEqual({
       category: 'Ăn uống',

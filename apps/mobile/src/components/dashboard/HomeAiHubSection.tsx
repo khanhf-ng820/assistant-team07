@@ -5,7 +5,6 @@ import { useOptionalLedger } from '../../context/LedgerContext';
 import { useThemeMode } from '../../context/ThemeContext';
 import {
   DAILY_BUDGET_LIMIT,
-  INITIAL_AVAILABLE_BALANCE,
 } from '../../fixtures/initialLedger';
 import { todayInVietnam } from '../../savings/goal';
 import { radius, spacing, typography, type ThemePalette } from '../../theme';
@@ -42,13 +41,15 @@ export function HomeAiHubSection({
   const { palette } = useThemeMode();
   const styles = useMemo(() => makeStyles(palette), [palette]);
 
-  const availableBalance = ledger?.availableBalance ?? INITIAL_AVAILABLE_BALANCE;
   const isBalanceVisible = ledger?.isBalanceVisible ?? true;
   const dailyBudgetLimit = ledger?.dailyBudgetLimit ?? DAILY_BUDGET_LIMIT;
   const todayIso = todayInVietnam();
   const todaySpentVnd = ledger ? ledger.getSummaryForDate(todayIso).totalSpent : 0;
-  const onboardingGoal = ledger?.onboardingProfile?.goal ?? null;
-  const piggyBankVnd = onboardingGoal?.initialSavedVnd ?? 0;
+  const remainingToday = dailyBudgetLimit - todaySpentVnd;
+  const dailySpendable = Math.max(0, Math.min(remainingToday, ledger?.safeToSpend ?? remainingToday));
+  const isBudgetAvailable = ledger?.isBudgetAvailable ?? true;
+  const activeGoal = ledger?.activeGoal ?? null;
+  const piggyBankVnd = activeGoal?.allocated_amount ?? ledger?.savingsAllocated ?? 0;
 
   const recentTransactions = useMemo(() => {
     const source = ledger?.historyTransactions ?? ledger?.transactions ?? [];
@@ -63,23 +64,19 @@ export function HomeAiHubSection({
   }, [ledger?.historyTransactions, ledger?.transactions]);
 
   const tipCopy = useMemo(() => {
-    const remainingToday =
-      ledger && ledger.selectedDate === todayIso
-        ? ledger.remainingTodayBudget
-        : dailyBudgetLimit - todaySpentVnd;
-
+    if (!isBudgetAvailable) return 'Đang chờ dữ liệu ngân sách.';
     if (remainingToday < 0) {
       return `Hôm nay bạn đã vượt hạn mức ${formatVND(Math.abs(remainingToday))}. Hãy ưu tiên các khoản thiết yếu trong phần còn lại của ngày.`;
     }
-    if (onboardingGoal && onboardingGoal.targetVnd > 0) {
+    if (activeGoal && activeGoal.target_amount > 0) {
       const goalPct = Math.min(
         100,
-        Math.round((Math.max(0, piggyBankVnd) / onboardingGoal.targetVnd) * 100)
+        Math.floor((Math.max(0, piggyBankVnd) / activeGoal.target_amount) * 100)
       );
-      return `Còn ${formatVND(remainingToday)} cho chi tiêu hôm nay. Giữ nhịp hiện tại giúp bạn tiến gần mục tiêu "${onboardingGoal.title}" (${goalPct}%).`;
+      return `Còn ${formatVND(dailySpendable)} cho chi tiêu hôm nay. Giữ nhịp hiện tại giúp bạn tiến gần mục tiêu "${activeGoal.title}" (${goalPct}%).`;
     }
-    return `Còn ${formatVND(remainingToday)} cho chi tiêu hôm nay. Hãy thiết lập mục tiêu Heo đất để AI theo dõi tiến độ tiết kiệm.`;
-  }, [dailyBudgetLimit, ledger, onboardingGoal, piggyBankVnd, todayIso, todaySpentVnd]);
+    return `Còn ${formatVND(dailySpendable)} cho chi tiêu hôm nay. Hãy thiết lập mục tiêu Heo đất để AI theo dõi tiến độ tiết kiệm.`;
+  }, [activeGoal, dailySpendable, isBudgetAvailable, piggyBankVnd, remainingToday]);
 
   const quickActions: readonly {
     key: string;
@@ -123,8 +120,8 @@ export function HomeAiHubSection({
     },
   ];
 
-  const progress = onboardingGoal && onboardingGoal.targetVnd > 0
-    ? Math.min(100, Math.round((piggyBankVnd / onboardingGoal.targetVnd) * 100))
+  const progress = activeGoal && activeGoal.target_amount > 0
+    ? Math.min(100, Math.floor((piggyBankVnd / activeGoal.target_amount) * 100))
     : null;
 
   return (
@@ -198,9 +195,9 @@ export function HomeAiHubSection({
             <AppIcon name={isBalanceVisible ? 'eye' : 'eyeOff'} color={palette.muted} size={20} />
           </PressableScale>
           <View style={styles.metricCard}>
-            <Text style={styles.metricLabel}>Ngân sách</Text>
+            <Text style={styles.metricLabel}>Ngân sách trong ngày</Text>
             <Text testID="hub-metric-budget" style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
-              {isBalanceVisible ? formatVND(availableBalance) : '•••••••• ₫'}
+              {isBalanceVisible ? (isBudgetAvailable ? formatVND(dailySpendable) : '—') : '•••••••• ₫'}
             </Text>
           </View>
           <View style={[styles.metricCard, styles.metricDivider]}>
@@ -212,7 +209,7 @@ export function HomeAiHubSection({
           <View style={[styles.metricCard, styles.metricDivider]}>
             <Text style={styles.metricLabel}>Heo đất</Text>
             <Text testID="hub-metric-piggy" style={[styles.metricValue, styles.metricAccent]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
-              {formatVND(piggyBankVnd)}
+              {isBudgetAvailable ? formatVND(piggyBankVnd) : '—'}
             </Text>
           </View>
         </View>
@@ -369,8 +366,8 @@ function makeStyles(palette: ThemePalette) {
     txInfo: { flex: 1, gap: 2, minWidth: 0 },
     txTitle: { ...typography.bodyBold, color: palette.text, fontSize: 13 },
     txMeta: { ...typography.caption, color: palette.muted, fontSize: 10 },
-    txAmount: { ...typography.bodyBold, color: palette.text, fontSize: 13 },
-    txAmountIncome: { color: palette.primary },
+    txAmount: { ...typography.bodyBold, color: palette.dangerText, fontSize: 13 },
+    txAmountIncome: { color: palette.successText },
     emptyBox: { paddingVertical: spacing.md, alignItems: 'center' },
     emptyText: { ...typography.body, color: palette.muted },
     pressed: { opacity: 0.78 },

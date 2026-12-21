@@ -1,13 +1,60 @@
-import Svg, { Circle, Ellipse, Path, Rect } from 'react-native-svg';
+import { useEffect, useId } from 'react';
+import {
+  cancelAnimation, createAnimatedComponent, Easing, useAnimatedProps, useReducedMotion, useSharedValue, withRepeat, withTiming,
+} from 'react-native-reanimated';
+import Svg, { Circle, ClipPath, Defs, Ellipse, G, Path, Rect } from 'react-native-svg';
+
+const PIG_BODY = 'M26 43C24 25 38 16 61 16c11 0 20 3 28 10l10-9 1 15 10 7v18l-13 4-3 11H82l-2-10H48l-3 10H33l-2-12c-4-5-5-10-5-17Z';
+const AnimatedPath = createAnimatedComponent(Path);
+
+export function pigWaterPath(level: number, phase: number): string {
+  'worklet';
+  const clamped = Math.max(0, Math.min(100, level));
+  const surface = 74 - (clamped / 100) * 60;
+  const amplitude = Math.min(2.1, clamped / 6, (100 - clamped) / 6);
+  let path = '';
+  for (let x = 20; x <= 120; x += 5) {
+    const y = surface + Math.sin(x / 12 + phase) * amplitude;
+    path += `${x === 20 ? 'M' : 'L'}${x} ${y} `;
+  }
+  return `${path}L120 84 L20 84 Z`;
+}
 
 /** Small side-view piggy bank inspired by the CARENTA savings frame. */
-export function PiggyIllustration({ width = 118, height = 82 }: { width?: number; height?: number }) {
+export function PiggyIllustration({ width = 118, height = 82, progress = 0, animate = true }: {
+  width?: number; height?: number; progress?: number; animate?: boolean;
+}) {
+  const safeProgress = Number.isFinite(progress) ? Math.max(0, Math.min(100, progress)) : 0;
+  const clipId = `pig${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
+  const reducedMotion = useReducedMotion();
+  const level = useSharedValue(safeProgress);
+  const wave = useSharedValue(0);
+
+  useEffect(() => {
+    level.value = reducedMotion || !animate ? safeProgress : withTiming(safeProgress, { duration: 400 });
+    return () => cancelAnimation(level);
+  }, [animate, level, reducedMotion, safeProgress]);
+
+  useEffect(() => {
+    wave.value = 0;
+    if (animate && !reducedMotion && safeProgress > 0 && safeProgress < 100) {
+      wave.value = withRepeat(withTiming(Math.PI * 2, { duration: 2600, easing: Easing.linear }), -1);
+    }
+    return () => cancelAnimation(wave);
+  }, [animate, reducedMotion, safeProgress, wave]);
+
+  const waterProps = useAnimatedProps(() => ({ d: pigWaterPath(level.value, wave.value) }));
+
   return (
     <Svg width={width} height={height} viewBox="0 0 120 84" accessibilityElementsHidden importantForAccessibility="no">
+      <Defs><ClipPath id={clipId}><Path d={PIG_BODY} /></ClipPath></Defs>
       <Ellipse cx="60" cy="73" rx="43" ry="5" fill="#B5D8D2" opacity={0.45} />
       <Path d="M24 36c-5-8-15-4-13 2 1 4 7 5 11 1" fill="none" stroke="#26383D" strokeWidth={2.4} strokeLinecap="round" />
-      <Path d="M26 43C24 25 38 16 61 16c11 0 20 3 28 10l10-9 1 15 10 7v18l-13 4-3 11H82l-2-10H48l-3 10H33l-2-12c-4-5-5-10-5-17Z" fill="#EC4B65" stroke="#26383D" strokeWidth={2.1} strokeLinejoin="round" />
-      <Path d="M26 42c1-17 13-26 35-26 11 0 20 3 28 10l10-9 1 15c-16 15-48 19-74 10Z" fill="#F6F6EB" stroke="#26383D" strokeWidth={2} strokeLinejoin="round" />
+      <Path d={PIG_BODY} fill="#F6F6EB" />
+      <G clipPath={`url(#${clipId})`}>
+        <AnimatedPath d={pigWaterPath(safeProgress, 0)} animatedProps={waterProps} fill="#EC4B65" />
+      </G>
+      <Path d={PIG_BODY} fill="none" stroke="#26383D" strokeWidth={2.1} strokeLinejoin="round" />
       <Path d="M53 21h15" fill="none" stroke="#26383D" strokeWidth={3.2} strokeLinecap="round" />
       <Ellipse cx="94" cy="42" rx="2.6" ry="2.8" fill="#26383D" />
       <Ellipse cx="107" cy="47" rx="1.5" ry="2" fill="#26383D" />

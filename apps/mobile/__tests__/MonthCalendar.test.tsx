@@ -51,8 +51,43 @@ describe('MonthCalendar', () => {
 
     expect(screen.getByText('Lịch chi tiêu tháng')).toBeTruthy();
     // Day 10 total in fixture is 290k
-    expect(screen.getByText('290k')).toBeTruthy();
+    expect(screen.getByText('−290k')).toBeTruthy();
     expect(screen.getByTestId('status-dot-2024-07-10')).toBeTruthy();
+  });
+
+  it('renders received money separately from expenses in detailed mode', async () => {
+    await render(
+      <LedgerProvider
+        initialDate="2024-07-10"
+        initialTransactions={[
+          {
+            id: 'income-1',
+            kind: 'income',
+            amount: 500_000,
+            categoryId: 'other',
+            note: 'Được tặng',
+            date: '2024-07-10',
+            time: '10:00',
+            createdAt: '2024-07-10T03:00:00.000Z',
+          },
+          {
+            id: 'expense-1',
+            kind: 'expense',
+            amount: 50_000,
+            categoryId: 'food',
+            note: 'Cơm trưa',
+            date: '2024-07-10',
+            time: '12:00',
+            createdAt: '2024-07-10T05:00:00.000Z',
+          },
+        ]}
+      >
+        <MonthCalendar mode="detailed" />
+      </LedgerProvider>
+    );
+
+    expect(screen.getByTestId('calendar-income-2024-07-10')).toHaveTextContent('+500k');
+    expect(screen.getByText('−50k')).toBeVisible();
   });
 
   it('labels leading previous-month and trailing next-month cells with their true month', async () => {
@@ -234,6 +269,6 @@ describe('MonthCalendar', () => {
     await waitFor(() => {
       expect(screen.getByTestId(`status-dot-${todayKey}`)).toBeTruthy();
     });
-    expect(screen.getByText('120k')).toBeTruthy();
+    expect(screen.getByText('−120k')).toBeTruthy();
   });
 });

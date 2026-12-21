@@ -11,7 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLedger } from '../../context/LedgerContext';
 import { type } from '../../theme';
-import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
+import { type ComponentColors, useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { CATEGORIES, formatVietnameseDate, formatVND } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
 
@@ -22,6 +22,7 @@ interface DayTransactionsSheetProps {
 
 export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetProps) {
   const styles = useThemedStyles(makeStyles);
+  const colors = useComponentColors();
   const {
     isDaySheetOpen,
     closeDaySheet,
@@ -77,7 +78,7 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
           <View style={styles.headerRow}>
             <View style={styles.headerTextGroup}>
               <Text accessibilityRole="header" style={styles.titleText}>
-                Chi tiêu ngày đã chọn
+                Thu chi ngày đã chọn
               </Text>
               <Text style={styles.subtitleDateText} testID="selected-day-label">
                 {formatVietnameseDate(selectedDate)}
@@ -101,7 +102,7 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
             <View style={styles.summaryLeft}>
               <Text style={styles.summaryLabel}>Tổng chi trong ngày</Text>
               <Text style={styles.summaryCount}>
-                {transactions.length} khoản chi
+                {transactions.filter((tx) => tx.kind !== 'income').length} khoản chi
               </Text>
             </View>
             <View style={styles.summaryRight}>
@@ -109,6 +110,12 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
                 {formatVND(totalAmount)}
               </Text>
             </View>
+          </View>
+          <View style={styles.summaryCard}>
+            <Text style={styles.summaryLabel}>Tổng thu trong ngày</Text>
+            <Text style={[styles.summaryAmountText, { color: colors.successText }]} testID="day-total-income">
+              +{formatVND(daySummary.totalIncome)}
+            </Text>
           </View>
 
           {/* Transaction Section Header */}
@@ -130,6 +137,7 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
             ) : (
               transactions.map((tx) => {
                 const category = CATEGORIES[tx.categoryId] || CATEGORIES.other;
+                const isIncome = tx.kind === 'income';
                 return (
                   <View
                     key={tx.id}
@@ -152,13 +160,15 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
                     <View style={styles.txInfoCol}>
                       <Text style={styles.txTitle}>{tx.note || category.name}</Text>
                       <View style={styles.badgePill}>
-                        <Text style={styles.badgeText}>{category.badgeLabel}</Text>
+                        <Text style={[styles.badgeText, isIncome && { color: colors.successText }]}>{isIncome ? 'Khoản thu' : category.badgeLabel}</Text>
                       </View>
                     </View>
 
                     {/* Amount and Time */}
                     <View style={styles.txAmountCol}>
-                      <Text style={styles.txAmountText}>{formatVND(tx.amount)}</Text>
+                      <Text style={[styles.txAmountText, { color: isIncome ? colors.successText : colors.danger }]}>
+                        {isIncome ? '+' : '−'}{formatVND(tx.amount)}
+                      </Text>
                       <Text style={styles.txTimeText}>{tx.time}</Text>
                     </View>
 
