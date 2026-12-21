@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView,
   ActivityIndicator,
+  Keyboard,
+  KeyboardAvoidingView,
   Platform,
   ScrollView,
   StyleSheet,
@@ -50,6 +51,14 @@ export function AiChatboxScreen({
   const [grants, setGrants] = useState<ChatScope[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const subscription = Keyboard.addListener(showEvent, () => {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    });
+    return () => subscription.remove();
+  }, []);
 
   useEffect(() => () => {
     activeRequest.current?.abort();
@@ -193,7 +202,8 @@ export function AiChatboxScreen({
       )}
 
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        testID="ai-chat-keyboard-avoiding-view"
+        behavior="padding"
         style={styles.flexContainer}
       >
         {!client ? (
@@ -207,6 +217,7 @@ export function AiChatboxScreen({
           <>
             <ScrollView
               ref={scrollRef}
+              testID="ai-chat-messages-scroll"
               onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
               contentContainerStyle={styles.messagesContent}
               showsVerticalScrollIndicator={false}
@@ -226,8 +237,10 @@ export function AiChatboxScreen({
             {/* Quick Prompts Strip */}
             <View style={styles.quickPromptsBar}>
               <ScrollView
+                testID="ai-chat-quick-prompts-scroll"
                 horizontal
                 showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
                 contentContainerStyle={styles.quickPromptsContent}
               >
                 {QUICK_CHAT_PROMPTS.map((prompt, index) => (
