@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, within } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { renderRouter, waitFor } from 'expo-router/testing-library';
 import React from 'react';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { DeviceEventEmitter, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
 import MenuScreen from '../app/(tabs)/index';
@@ -328,5 +328,113 @@ describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
     expect(
       StyleSheet.flatten(screen.getByRole('header', { name: 'Trợ lý tài chính AI' }).props.style).color
     ).toBe(lightPalette.text);
+  });
+});
+
+describe('AiChatboxScreen keyboard avoidance (Issue #189)', () => {
+  const originalOs = Platform.OS;
+
+  afterEach(() => {
+    Platform.OS = originalOs;
+    jest.restoreAllMocks();
+  });
+
+  async function fireLayout(
+    view: ReturnType<typeof screen.getByTestId>,
+    layout: { y: number; height: number }
+  ) {
+    await fireEvent(view, 'layout', {
+      persist: () => {},
+      nativeEvent: { layout: { x: 0, width: 390, ...layout } },
+    });
+  }
+
+  async function emitKeyboard(eventName: string, screenY: number, height: number) {
+    await act(async () => {
+      DeviceEventEmitter.emit(eventName, {
+        endCoordinates: { screenX: 0, screenY, width: 390, height },
+        duration: 250,
+        easing: 'keyboard',
+      });
+    });
+  }
+
+  it('pads the composer above the keyboard and resets cleanly on hide on Android', async () => {
+    Platform.OS = 'android';
+    await render(<AiChatboxScreen client={makeChatClient()} />);
+
+    const avoidingView = screen.getByTestId('ai-chat-keyboard-avoiding-view');
+    expect(within(avoidingView).getByTestId('ai-chat-input')).toBeVisible();
+    expect(within(avoidingView).getByTestId('ai-chat-send-button')).toBeVisible();
+
+    // frame bottom (112 + 698 = 810) minus keyboard top (500) = 310
+    await fireLayout(avoidingView, { y: 112, height: 698 });
+    await emitKeyboard('keyboardDidShow', 500, 344);
+    expect(StyleSheet.flatten(avoidingView.props.style).paddingBottom).toBe(310);
+
+    await emitKeyboard('keyboardDidHide', 844, 0);
+    expect(StyleSheet.flatten(avoidingView.props.style).paddingBottom).toBe(0);
+  });
+
+  it('adds no extra padding on Android when adjustResize already shrunk the container', async () => {
+    Platform.OS = 'android';
+    await render(<AiChatboxScreen client={makeChatClient()} />);
+
+    const avoidingView = screen.getByTestId('ai-chat-keyboard-avoiding-view');
+    // frame bottom (112 + 388 = 500) equals keyboard top (500) -> 0 extra padding
+    await fireLayout(avoidingView, { y: 112, height: 388 });
+    await emitKeyboard('keyboardDidShow', 500, 344);
+
+    expect(StyleSheet.flatten(avoidingView.props.style).paddingBottom).toBe(0);
+  });
+
+  it('pads above the keyboard on iOS accounting for header and permission banner layout y', async () => {
+    Platform.OS = 'ios';
+    await render(<AiChatboxScreen client={makeChatClient()} />);
+
+    const avoidingView = screen.getByTestId('ai-chat-keyboard-avoiding-view');
+    // frame bottom (152 + 658 = 810) minus keyboard top (508) = 302
+    await fireLayout(avoidingView, { y: 152, height: 658 });
+    await emitKeyboard('keyboardWillShow', 508, 336);
+    expect(StyleSheet.flatten(avoidingView.props.style).paddingBottom).toBe(302);
+
+    await emitKeyboard('keyboardWillHide', 844, 0);
+    expect(StyleSheet.flatten(avoidingView.props.style).paddingBottom).toBe(0);
+  });
+
+  it('scrolls messages to the end when the keyboard opens and removes the listener on unmount', async () => {
+    Platform.OS = 'android';
+    const scrollToEndSpy = jest.spyOn(ScrollView.prototype, 'scrollToEnd').mockImplementation(() => {});
+    const removeSpy = jest.fn();
+    const originalAddListener = Keyboard.addListener.bind(Keyboard);
+    const addListenerSpy = jest.spyOn(Keyboard, 'addListener').mockImplementation((eventName, listener) => {
+      const sub = originalAddListener(eventName, listener);
+      return {
+        remove: () => {
+          removeSpy(eventName);
+          sub.remove();
+        },
+      };
+    });
+
+    const { unmount } = await render(<AiChatboxScreen client={makeChatClient()} />);
+    expect(addListenerSpy).toHaveBeenCalledWith('keyboardDidShow', expect.any(Function));
+
+    await emitKeyboard('keyboardDidShow', 500, 344);
+    expect(scrollToEndSpy).toHaveBeenCalledWith({ animated: true });
+
+    await unmount();
+    expect(removeSpy).toHaveBeenCalledWith('keyboardDidShow');
+  });
+
+  it('persists taps on both the messages list and quick-prompts strip while the keyboard is open', async () => {
+    await render(<AiChatboxScreen client={makeChatClient()} />);
+
+    expect(screen.getByTestId('ai-chat-messages-scroll').props.keyboardShouldPersistTaps).toBe(
+      'handled'
+    );
+    expect(screen.getByTestId('ai-chat-quick-prompts-scroll').props.keyboardShouldPersistTaps).toBe(
+      'handled'
+    );
   });
 });
