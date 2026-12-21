@@ -51,6 +51,12 @@ it('registers the carenta:// deep-link scheme used by capture shortcuts', () => 
   expect(exp.scheme).toBe('carenta');
 });
 
+it('configures Android softwareKeyboardLayoutMode to resize (#189)', () => {
+  const { exp } = getConfig(process.cwd(), { isPublicConfig: true });
+
+  expect(exp.android?.softwareKeyboardLayoutMode).toBe('resize');
+});
+
 it('declares iOS LSApplicationQueriesSchemes and Android <queries> for ride-hail launchers (#134)', () => {
   const { exp } = getConfig(process.cwd(), { isPublicConfig: true });
 
