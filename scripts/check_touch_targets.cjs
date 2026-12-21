@@ -2,69 +2,91 @@
 'use strict';
 
 const { execFileSync } = require('node:child_process');
+const path = require('node:path');
 
 const INTERACTIVE_STYLE_RE = /(button|action|chip|retry)/i;
 const MIN_TOUCH_TARGET_DP = 48;
 
-function isIdentStart(ch) {
-  return (
-    (ch >= 'a' && ch <= 'z') ||
-    (ch >= 'A' && ch <= 'Z') ||
-    ch === '_' ||
-    ch === '$'
-  );
+let cachedTypeScript = null;
+
+function loadTypeScript() {
+  if (cachedTypeScript) {
+    return cachedTypeScript;
+  }
+  const mobileTsPath = path.resolve(__dirname, '../apps/mobile/node_modules/typescript');
+  try {
+    cachedTypeScript = require(mobileTsPath);
+  } catch {
+    cachedTypeScript = require('typescript');
+  }
+  return cachedTypeScript;
 }
 
-function isIdentPart(ch) {
-  return isIdentStart(ch) || (ch >= '0' && ch <= '9');
+function getScriptKind(ts, filePath) {
+  if (filePath.endsWith('.tsx')) {
+    return ts.ScriptKind.TSX;
+  }
+  if (filePath.endsWith('.ts')) {
+    return ts.ScriptKind.TS;
+  }
+  if (filePath.endsWith('.jsx')) {
+    return ts.ScriptKind.JSX;
+  }
+  if (filePath.endsWith('.js')) {
+    return ts.ScriptKind.JS;
+  }
+  return ts.ScriptKind.TSX;
 }
 
-function isDigit(ch) {
-  return ch >= '0' && ch <= '9';
-}
-
-function findEnclosingNamedStyle(braceStack) {
-  for (let idx = braceStack.length - 1; idx >= 0; idx -= 1) {
-    if (braceStack[idx].name !== null) {
-      return braceStack[idx].name;
+function unwrapExpression(ts, expr) {
+  let current = expr;
+  while (current) {
+    if (
+      ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isTypeAssertionExpression(current) ||
+      (typeof ts.isSatisfiesExpression === 'function' && ts.isSatisfiesExpression(current))
+    ) {
+      current = current.expression;
+      continue;
     }
+    break;
+  }
+  return current;
+}
+
+function getStaticPropertyName(ts, nameNode) {
+  if (
+    ts.isIdentifier(nameNode) ||
+    ts.isStringLiteral(nameNode) ||
+    ts.isNoSubstitutionTemplateLiteral(nameNode)
+  ) {
+    return nameNode.text;
   }
   return null;
 }
 
-function skipStringLiteral(source, startIndex) {
-  const quote = source[startIndex];
-  const len = source.length;
-  let i = startIndex + 1;
-  let newlines = 0;
-
-  while (i < len) {
-    const ch = source[i];
-    if (ch === '\\') {
-      if (i + 1 < len && source[i + 1] === '\n') {
-        newlines += 1;
-      }
-      i += 2;
-      continue;
-    }
-    if (ch === '\n') {
-      newlines += 1;
-    }
-    if (ch === quote) {
-      return {
-        nextIndex: i + 1,
-        newlines,
-        value: source.slice(startIndex + 1, i),
-      };
-    }
-    i += 1;
+function extractNumericLiteralValue(ts, expr) {
+  const node = unwrapExpression(ts, expr);
+  if (ts.isNumericLiteral(node)) {
+    const value = Number(node.text);
+    return Number.isFinite(value) ? value : null;
   }
-
-  return {
-    nextIndex: len,
-    newlines,
-    value: source.slice(startIndex + 1),
-  };
+  if (
+    ts.isPrefixUnaryExpression(node) &&
+    (node.operator === ts.SyntaxKind.MinusToken || node.operator === ts.SyntaxKind.PlusToken)
+  ) {
+    const operand = unwrapExpression(ts, node.operand);
+    if (ts.isNumericLiteral(operand)) {
+      const raw = Number(operand.text);
+      if (!Number.isFinite(raw)) {
+        return null;
+      }
+      const value = node.operator === ts.SyntaxKind.MinusToken ? -raw : raw;
+      return value === 0 ? 0 : value;
+    }
+  }
+  return null;
 }
 
 function parseAddedLinesByFile(unifiedDiff) {
@@ -118,148 +140,58 @@ function findSmallTouchTargetsInFile(filePath, source, addedLines) {
     return violations;
   }
 
-  const braceStack = [];
-  const len = source.length;
-  let i = 0;
-  let line = 1;
-  let lastKey = null;
-  let pendingKey = null;
+  const ts = loadTypeScript();
+  const sourceFile = ts.createSourceFile(
+    filePath,
+    source,
+    ts.ScriptTarget.Latest,
+    false,
+    getScriptKind(ts, filePath)
+  );
 
-  while (i < len) {
-    const ch = source[i];
-
-    if (ch === '\n') {
-      line += 1;
-      i += 1;
-      continue;
-    }
-
-    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\f' || ch === '\v') {
-      i += 1;
-      continue;
-    }
-
-    // Single-line comment
-    if (ch === '/' && i + 1 < len && source[i + 1] === '/') {
-      i += 2;
-      while (i < len && source[i] !== '\n') {
-        i += 1;
-      }
-      continue;
-    }
-
-    // Block comment
-    if (ch === '/' && i + 1 < len && source[i + 1] === '*') {
-      i += 2;
-      while (i < len) {
-        if (source[i] === '\n') {
-          line += 1;
-        } else if (source[i] === '*' && i + 1 < len && source[i + 1] === '/') {
-          i += 2;
-          break;
-        }
-        i += 1;
-      }
-      continue;
-    }
-
-    // String / template literals
-    if (ch === "'" || ch === '"' || ch === '`') {
-      const skipped = skipStringLiteral(source, i);
-      line += skipped.newlines;
-      if (pendingKey === 'minHeight') {
-        pendingKey = null;
-        lastKey = null;
-      } else {
-        lastKey = skipped.value;
-      }
-      i = skipped.nextIndex;
-      continue;
-    }
-
-    if (isIdentStart(ch)) {
-      const start = i;
-      i += 1;
-      while (i < len && isIdentPart(source[i])) {
-        i += 1;
-      }
-      const ident = source.slice(start, i);
-      if (pendingKey === 'minHeight') {
-        pendingKey = null;
-      }
-      lastKey = ident;
-      continue;
-    }
-
-    if (ch === ':') {
-      pendingKey = lastKey;
-      lastKey = null;
-      i += 1;
-      continue;
-    }
-
-    if (ch === '{') {
-      braceStack.push({ name: pendingKey });
-      pendingKey = null;
-      lastKey = null;
-      i += 1;
-      continue;
-    }
-
-    if (ch === '}') {
-      if (braceStack.length > 0) {
-        braceStack.pop();
-      }
-      pendingKey = null;
-      lastKey = null;
-      i += 1;
-      continue;
-    }
-
-    if (
-      pendingKey === 'minHeight' &&
-      (isDigit(ch) || (ch === '-' && i + 1 < len && isDigit(source[i + 1])))
-    ) {
-      const start = i;
-      if (ch === '-') {
-        i += 1;
-      }
-      while (i < len && isDigit(source[i])) {
-        i += 1;
-      }
-      if (i < len && source[i] === '.' && i + 1 < len && isDigit(source[i + 1])) {
-        i += 1;
-        while (i < len && isDigit(source[i])) {
-          i += 1;
-        }
-      }
-      const value = Number(source.slice(start, i));
-      const enclosing = findEnclosingNamedStyle(braceStack);
+  function visit(node, enclosingStyleName) {
+    if (ts.isPropertyAssignment(node)) {
+      const propName = getStaticPropertyName(ts, node.name);
       if (
-        enclosing &&
-        INTERACTIVE_STYLE_RE.test(enclosing) &&
-        value < MIN_TOUCH_TARGET_DP &&
-        addedLines.has(line)
+        propName === 'minHeight' &&
+        enclosingStyleName &&
+        INTERACTIVE_STYLE_RE.test(enclosingStyleName)
       ) {
-        violations.push({
-          filePath,
-          line,
-          styleName: enclosing,
-          value,
-        });
+        const value = extractNumericLiteralValue(ts, node.initializer);
+        if (value !== null && value < MIN_TOUCH_TARGET_DP) {
+          const line =
+            sourceFile.getLineAndCharacterOfPosition(node.initializer.getStart(sourceFile)).line +
+            1;
+          if (addedLines.has(line)) {
+            violations.push({
+              filePath,
+              line,
+              styleName: enclosingStyleName,
+              value,
+            });
+          }
+        }
+        return;
       }
-      pendingKey = null;
-      lastKey = null;
-      continue;
+
+      const unwrapped = unwrapExpression(ts, node.initializer);
+      if (ts.isObjectLiteralExpression(unwrapped)) {
+        ts.forEachChild(unwrapped, (child) => visit(child, propName));
+      } else {
+        visit(node.initializer, null);
+      }
+      return;
     }
 
-    if (ch === ',' || ch === ';') {
-      pendingKey = null;
-      lastKey = null;
+    if (ts.isObjectLiteralExpression(node)) {
+      ts.forEachChild(node, (child) => visit(child, null));
+      return;
     }
-    i += 1;
+
+    ts.forEachChild(node, (child) => visit(child, enclosingStyleName));
   }
 
+  visit(sourceFile, null);
   return violations;
 }
 

@@ -117,6 +117,76 @@ describe('check_touch_targets', () => {
     ]);
   });
 
+  it('allows valid hex literal 0x30 and skips computed expression 24 * 2', () => {
+    const source = [
+      'const styles = StyleSheet.create({',
+      '  retryButton: { minHeight: 24 * 2 },',
+      '  hexButton: { minHeight: 0x30 },',
+      '});',
+    ].join('\n');
+
+    expect(
+      findSmallTouchTargetsInFile('apps/mobile/src/Demo.tsx', source, new Set([2, 3]))
+    ).toEqual([]);
+  });
+
+  it('handles full JS/TS numeric literal representations accurately', () => {
+    const source = [
+      'const styles = StyleSheet.create({',
+      '  binValidButton: { minHeight: 0b110000 },',
+      '  octValidButton: { minHeight: 0o60 },',
+      '  sciValidButton: { minHeight: 4.8e1 },',
+      '  sepValidButton: { minHeight: 4_8 },',
+      '  plusValidButton: { minHeight: +48 },',
+      '  parenValidButton: { minHeight: (48) },',
+      '  hexInvalidButton: { minHeight: 0x2f },',
+      '  sepInvalidButton: { minHeight: 4_7.5 },',
+      '  negHexInvalidButton: { minHeight: -0x10 },',
+      '  leadingDotButton: { minHeight: .5 },',
+      '  parenInvalidButton: { minHeight: (44) },',
+      '  asConstInvalidButton: { minHeight: 44 as const },',
+      '});',
+    ].join('\n');
+
+    expect(
+      findSmallTouchTargetsInFile(
+        'apps/mobile/src/Demo.tsx',
+        source,
+        new Set([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13])
+      )
+    ).toEqual([
+      { filePath: 'apps/mobile/src/Demo.tsx', line: 8, styleName: 'hexInvalidButton', value: 47 },
+      { filePath: 'apps/mobile/src/Demo.tsx', line: 9, styleName: 'sepInvalidButton', value: 47.5 },
+      { filePath: 'apps/mobile/src/Demo.tsx', line: 10, styleName: 'negHexInvalidButton', value: -16 },
+      { filePath: 'apps/mobile/src/Demo.tsx', line: 11, styleName: 'leadingDotButton', value: 0.5 },
+      { filePath: 'apps/mobile/src/Demo.tsx', line: 12, styleName: 'parenInvalidButton', value: 44 },
+      { filePath: 'apps/mobile/src/Demo.tsx', line: 13, styleName: 'asConstInvalidButton', value: 44 },
+    ]);
+  });
+
+  it('skips unsupported computed expressions and non-value contexts', () => {
+    const source = [
+      'interface RetryButton { minHeight: 40 }',
+      'const styles = StyleSheet.create({',
+      '  addButton: { minHeight: 24 + 24 },',
+      '  ternaryAction: { minHeight: isCompact ? 40 : 48 },',
+      '  identChip: { minHeight: MIN_HEIGHT },',
+      '  memberRetry: { minHeight: tokens.minHeight },',
+      '  callButton: { minHeight: getHeight() },',
+      '  parenExprButton: { minHeight: (24 * 2) },',
+      '  buttonGroup: { statePill: { minHeight: 28 } },',
+      '});',
+    ].join('\n');
+
+    expect(
+      findSmallTouchTargetsInFile(
+        'apps/mobile/src/Demo.tsx',
+        source,
+        new Set([1, 2, 3, 4, 5, 6, 7, 8, 9])
+      )
+    ).toEqual([]);
+  });
+
   it('parses added line numbers from unified diff and ignores pure deletions', () => {
     const diff = [
       'diff --git a/apps/mobile/src/A.tsx b/apps/mobile/src/A.tsx',
@@ -227,6 +297,32 @@ describe('check_touch_targets', () => {
           path.join(repoDir, 'apps/mobile/src/Sample.tsx'),
           'const styles = {\n  secondaryAction: {\n    minHeight: 40,\n  },\n};\n',
           'utf8'
+        );
+        const result = runChecker(repoDir);
+        expect(result.status).toBe(0);
+        expect(result.stderr).toBe('');
+      });
+    });
+
+    it('allows staged retryButton with computed expression 24 * 2', () => {
+      withTempRepo((repoDir) => {
+        writeAndStage(
+          repoDir,
+          'apps/mobile/src/Sample.tsx',
+          'const styles = {\n  retryButton: { minHeight: 24 * 2 },\n};\n'
+        );
+        const result = runChecker(repoDir);
+        expect(result.status).toBe(0);
+        expect(result.stderr).toBe('');
+      });
+    });
+
+    it('allows staged retryButton with hex literal 0x30', () => {
+      withTempRepo((repoDir) => {
+        writeAndStage(
+          repoDir,
+          'apps/mobile/src/Sample.tsx',
+          'const styles = {\n  retryButton: { minHeight: 0x30 },\n};\n'
         );
         const result = runChecker(repoDir);
         expect(result.status).toBe(0);

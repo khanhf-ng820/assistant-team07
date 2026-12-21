@@ -1,10 +1,21 @@
-import { useMemo } from 'react';
+import { useCallback, useRef } from 'react';
+import { useFocusEffect } from 'expo-router';
 import { PiggyBankScreen } from '../../src/components/PiggyBankScreen';
-import { createDemoSnapshot } from '../../src/savings/demoData';
-import { todayInVietnam } from '../../src/savings/goal';
+import { useLedger } from '../../src/context/LedgerContext';
 
 export default function SavingsScreen() {
-  const today = useMemo(() => todayInVietnam(), []);
-  const snapshot = useMemo(() => createDemoSnapshot(today), [today]);
-  return <PiggyBankScreen initialSnapshot={snapshot} today={today} isSampleData />;
+  const { refreshBudgetAndGoal } = useLedger();
+  const hasMountedRef = useRef(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!hasMountedRef.current) {
+        hasMountedRef.current = true;
+        return;
+      }
+      void refreshBudgetAndGoal();
+    }, [refreshBudgetAndGoal])
+  );
+
+  return <PiggyBankScreen />;
 }

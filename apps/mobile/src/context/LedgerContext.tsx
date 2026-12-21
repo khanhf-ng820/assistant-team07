@@ -7,7 +7,11 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import type { GoalResponse, TransactionResponse } from '../api/contracts';
+import type {
+  BudgetSummaryResponse,
+  GoalResponse,
+  TransactionResponse,
+} from '../api/contracts';
 import { isApiError } from '../api/errors';
 import { useOptionalAuth } from '../auth/AuthContext';
 import {
@@ -20,6 +24,7 @@ import {
 } from '../fixtures/initialLedger';
 import {
   calculateOnboardingBudgetPreview,
+  daysRemainingInMonth,
   type OnboardingProfile,
 } from '../onboarding/financialOnboarding';
 import {
@@ -28,7 +33,7 @@ import {
   removeTxTimeOverride,
   setTxTimeOverride,
 } from '../ledger/txTimeStore';
-import { todayInVietnam } from '../savings/goal';
+import { MAX_VND, parseLocalDate, recommendSavings, todayInVietnam } from '../savings/goal';
 import {
   AiExpenseDraft,
   formatVietnamTimeFromTimestamp,
@@ -49,11 +54,76 @@ export type ApplyOnboardingProfileResult =
   | { readonly ok: true; readonly persistedToApi: boolean }
   | { readonly ok: false; readonly error: string };
 
+export interface SaveActiveGoalDraft {
+  readonly title: string;
+  readonly targetVnd: number;
+  readonly deadline: string;
+}
+
+export type GoalMutationResult =
+  | { readonly ok: true; readonly goal: GoalResponse; readonly persistedToApi: boolean }
+  | { readonly ok: false; readonly error: string };
+
+interface ServerBudgetAnchor {
+  readonly summary: BudgetSummaryResponse;
+  readonly netCashDeltaAtFetch: number;
+  readonly todayExpenseAtFetch: number;
+}
+
+const MAX_BUDGET_SNAPSHOT_ATTEMPTS = 3;
+const STALE_BUDGET_SNAPSHOT_MESSAGE =
+  'Dữ liệu ngân sách đang thay đổi. Nhấn Thử lại để cập nhật.';
+
+export function computeAllocatablePool(
+  cash: number,
+  unpaidCommitments: number,
+  savingsAllocated: number
+): number {
+  return Math.max(0, cash - unpaidCommitments - savingsAllocated);
+}
+
 function computeNetCashDelta(transactions: readonly Transaction[]): number {
   return transactions.reduce(
     (sum, tx) => sum + (tx.kind === 'income' ? tx.amount : -tx.amount),
     0
   );
+}
+
+function computeExpenseForDate(transactions: readonly Transaction[], date: string): number {
+  return transactions.reduce(
+    (sum, tx) => (tx.kind !== 'income' && tx.date === date ? sum + tx.amount : sum),
+    0
+  );
+}
+
+function buildLocalGoalResponse(input: {
+  id?: string;
+  title: string;
+  targetVnd: number;
+  deadline: string;
+  allocatedAmount: number;
+  today: string;
+  createdAt?: string;
+}): GoalResponse {
+  const recommendation = recommendSavings({
+    targetVnd: input.targetVnd,
+    savedVnd: input.allocatedAmount,
+    today: input.today,
+    deadline: input.deadline,
+  });
+  return {
+    id: input.id ?? 'local-goal-active',
+    title: input.title,
+    target_amount: input.targetVnd,
+    deadline: input.deadline,
+    allocated_amount: input.allocatedAmount,
+    remaining_target: recommendation.remainingVnd,
+    saving_days: Math.max(0, recommendation.savingDays),
+    suggested_daily_saving: recommendation.dailyVnd ?? 0,
+    status: recommendation.status,
+    is_completed: recommendation.status === 'completed',
+    created_at: input.createdAt ?? new Date().toISOString(),
+  };
 }
 
 export type ConfirmAiDraftResult =
@@ -88,6 +158,24 @@ interface LedgerDataContextType {
   getSummaryForDate: (date: string) => DailyExpenseSummary;
   dailyBudgetLimit: number;
   remainingTodayBudget: number;
+  activeGoal: GoalResponse | null;
+  budgetSummary: BudgetSummaryResponse | null;
+  safeToSpend: number;
+  protectedFunds: number;
+  savingsAllocated: number;
+  savingsReserved: number;
+  unpaidCommitments: number;
+  spentToday: number;
+  isOfflineFallback: boolean;
+  budgetSyncError: string | null;
+  /** False in API mode until a real or cached server budget has been applied. */
+  isBudgetAvailable: boolean;
+  /** Single source for disabling budget/goal writes (UI actions and context guards). */
+  isBudgetReadOnly: boolean;
+  isHydratingBudget: boolean;
+  refreshBudgetAndGoal: () => Promise<void>;
+  saveActiveGoal: (draft: SaveActiveGoalDraft, today?: string) => Promise<GoalMutationResult>;
+  allocateToActiveGoal: (amountVnd: number, today?: string) => Promise<GoalMutationResult>;
   onboardingProfile: OnboardingProfile | null;
   applyOnboardingProfile: (
     profile: OnboardingProfile,
@@ -200,7 +288,23 @@ export function LedgerProvider({
     [allTransactions]
   );
   const [dailyBudgetLimit, setDailyBudgetLimit] = useState<number>(DAILY_BUDGET_LIMIT);
+  const [activeGoal, setActiveGoal] = useState<GoalResponse | null>(null);
+  const [serverBudgetAnchor, setServerBudgetAnchor] = useState<ServerBudgetAnchor | null>(null);
+  const [localUnpaidCommitments, setLocalUnpaidCommitments] = useState<number>(0);
+  const [localSavingsReserved, setLocalSavingsReserved] = useState<number>(0);
+  const [isOfflineFallback, setIsOfflineFallback] = useState<boolean>(false);
+  const [budgetSyncError, setBudgetSyncError] = useState<string | null>(null);
+  const [isHydratingBudget, setIsHydratingBudget] = useState<boolean>(false);
   const [onboardingProfile, setOnboardingProfile] = useState<OnboardingProfile | null>(null);
+  const referenceToday = defaultDate;
+  const referenceTodayRef = useRef<string>(referenceToday);
+  const allTransactionsRef = useRef<Transaction[]>(allTransactions);
+  useEffect(() => {
+    referenceTodayRef.current = referenceToday;
+  }, [referenceToday]);
+  useEffect(() => {
+    allTransactionsRef.current = allTransactions;
+  }, [allTransactions]);
   const [isDaySheetOpen, setIsDaySheetOpen] = useState<boolean>(false);
   const [isManualEntryOpen, setIsManualEntryOpen] = useState<boolean>(false);
   const [pendingAiDraft, setPendingAiDraft] = useState<AiExpenseDraft | null>(null);
@@ -216,6 +320,8 @@ export function LedgerProvider({
   const sessionEpochRef = useRef(0);
   const hydrationPublishSeqRef = useRef(0);
   const profileWriteGenRef = useRef(0);
+  const budgetRefreshSeqRef = useRef(0);
+  const budgetHydrationSeqRef = useRef(0);
   const deleteRefreshTokenRef = useRef(0);
   const isMountedRef = useRef(true);
   const deleteRefreshTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
@@ -223,6 +329,10 @@ export function LedgerProvider({
   const isApiSessionReady = Boolean(
     auth?.isApiConfigured && (auth.status === 'authenticated' || auth.status === 'local_dev')
   );
+  const isBudgetAvailable = !auth?.isApiConfigured || serverBudgetAnchor !== null;
+  const isBudgetReadOnly =
+    Boolean(auth?.isApiConfigured) &&
+    (isOfflineFallback || budgetSyncError !== null || !isBudgetAvailable);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -286,6 +396,20 @@ export function LedgerProvider({
   // Hydrate persisted budget & active goal from FastAPI on mount/session change (ADR-0001)
   useEffect(() => {
     if (!isApiSessionReady || !auth) {
+      if (auth?.isApiConfigured) {
+        let resetCancelled = false;
+        void Promise.resolve().then(() => {
+          if (resetCancelled) return;
+          setActiveGoal(null);
+          setServerBudgetAnchor(null);
+          setIsOfflineFallback(false);
+          setBudgetSyncError(null);
+          setIsHydratingBudget(false);
+        });
+        return () => {
+          resetCancelled = true;
+        };
+      }
       return;
     }
 
@@ -366,11 +490,14 @@ export function LedgerProvider({
           return;
         }
         if (goalResult) {
+          setActiveGoal(goalResult.data);
           applyGoalProfile(
             goalResult.data,
             summaryResult.data.cash,
             summaryResult.data.unpaid_commitments
           );
+        } else if (goalAbsentRevision !== undefined) {
+          setActiveGoal(null);
         }
       } catch (err) {
         if (
@@ -429,6 +556,7 @@ export function LedgerProvider({
     };
 
     const hydrateFromApi = async (): Promise<void> => {
+      setIsHydratingBudget(true);
       let completed = false;
       let sawMismatchOrInterruption = false;
       let shouldScheduleRetry = false;
@@ -517,6 +645,20 @@ export function LedgerProvider({
           }
 
           const summary = summaryResult.data;
+          const usedOfflineFallback = Boolean(summaryResult.fromCache || goalResult?.fromCache);
+          const fallbackErrorMessage = summaryResult.fromCache
+            ? summaryResult.error.userMessage
+            : goalResult?.fromCache
+              ? goalResult.error.userMessage
+              : null;
+          setIsOfflineFallback(usedOfflineFallback);
+          setBudgetSyncError(
+            usedOfflineFallback
+              ? fallbackErrorMessage ??
+                  'Không thể kết nối máy chủ. Đang hiển thị dữ liệu gần nhất.'
+              : null
+          );
+
           const mappedTransactions = txListResult
             ? txListResult.data.items.map((item) =>
                 mapApiTransactionToLocal(
@@ -539,6 +681,14 @@ export function LedgerProvider({
               balanceBeforeRecordedExpenses:
                 summary.cash - computeNetCashDelta(mappedTransactions),
             });
+            setServerBudgetAnchor({
+              summary,
+              netCashDeltaAtFetch: computeNetCashDelta(mappedTransactions),
+              todayExpenseAtFetch: computeExpenseForDate(
+                mappedTransactions,
+                referenceTodayRef.current
+              ),
+            });
             setDailyBudgetLimit(Math.max(0, summary.daily_budget));
           }
 
@@ -557,6 +707,19 @@ export function LedgerProvider({
           }
 
           if (!hasServerState) {
+            if (mappedTransactions === null) {
+              setServerBudgetAnchor({
+                summary,
+                netCashDeltaAtFetch: computeNetCashDelta(allTransactionsRef.current),
+                todayExpenseAtFetch: computeExpenseForDate(
+                  allTransactionsRef.current,
+                  referenceTodayRef.current
+                ),
+              });
+            }
+            if (!goalReadFailed) {
+              setActiveGoal(null);
+            }
             completed = true;
             return;
           }
@@ -568,15 +731,26 @@ export function LedgerProvider({
               appliedLedgerRevisionRef.current = snapshotRev;
             }
             reconcileBalance(summary.cash);
+            setServerBudgetAnchor({
+              summary,
+              netCashDeltaAtFetch: computeNetCashDelta(allTransactionsRef.current),
+              todayExpenseAtFetch: computeExpenseForDate(
+                allTransactionsRef.current,
+                referenceTodayRef.current
+              ),
+            });
             setDailyBudgetLimit(Math.max(0, summary.daily_budget));
           }
 
           if (goalResult) {
+            setActiveGoal(goalResult.data);
             applyGoalProfile(
               goalResult.data,
               summary.cash,
               summary.unpaid_commitments
             );
+          } else if (!goalReadFailed) {
+            setActiveGoal(null);
           }
           completed = true;
           break;
@@ -591,6 +765,14 @@ export function LedgerProvider({
           }, 250);
         }
       } catch (err) {
+        if (!cancelled) {
+          setIsOfflineFallback(true);
+          setBudgetSyncError(
+            isApiError(err)
+              ? err.userMessage
+              : 'Không thể kết nối máy chủ. Vui lòng thử lại.'
+          );
+        }
         if (
           !cancelled &&
           !completed &&
@@ -604,6 +786,10 @@ export function LedgerProvider({
               void hydrateFromApi();
             }
           }, 250);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsHydratingBudget(false);
         }
       }
     };
@@ -697,9 +883,45 @@ export function LedgerProvider({
       };
 
       ledgerMutationSeqRef.current += 1;
-      setLedger((previous) => ({ ...previous, transactions: [newTx, ...previous.transactions] }));
+      setLedger((previous) => ({
+        ...previous,
+        transactions: [newTx, ...previous.transactions],
+      }));
+      if (txData.kind === 'income') {
+        const nextTransactions = [newTx, ...allTransactionsRef.current];
+        const nextBalance =
+          balanceBeforeRecordedExpenses + computeNetCashDelta(nextTransactions);
+        const nextCommitments = serverBudgetAnchor
+          ? serverBudgetAnchor.summary.unpaid_commitments
+          : localUnpaidCommitments;
+        const nextReserved = serverBudgetAnchor
+          ? serverBudgetAnchor.summary.savings_reserved
+          : localSavingsReserved;
+        const nextAllocated =
+          activeGoal?.allocated_amount ??
+          (serverBudgetAnchor ? serverBudgetAnchor.summary.savings_allocated : 0);
+        const nextProtected = nextCommitments + nextAllocated + nextReserved;
+        const todaySpentDelta = serverBudgetAnchor
+          ? computeExpenseForDate(nextTransactions, referenceTodayRef.current) -
+            serverBudgetAnchor.todayExpenseAtFetch
+          : 0;
+        const nextSpentToday = serverBudgetAnchor
+          ? Math.max(0, serverBudgetAnchor.summary.spent_today + todaySpentDelta)
+          : computeExpenseForDate(nextTransactions, referenceTodayRef.current);
+        const effectiveDays = serverBudgetAnchor
+          ? Math.max(1, serverBudgetAnchor.summary.days_remaining)
+          : daysRemainingInMonth(referenceTodayRef.current);
+        const startRaw = nextBalance - nextProtected + nextSpentToday;
+        setDailyBudgetLimit(startRaw > 0 ? Math.floor(startRaw / effectiveDays) : 0);
+      }
     },
-    []
+    [
+      activeGoal?.allocated_amount,
+      balanceBeforeRecordedExpenses,
+      localSavingsReserved,
+      localUnpaidCommitments,
+      serverBudgetAnchor,
+    ]
   );
 
   const applyOnboardingProfile = useCallback(
@@ -756,7 +978,7 @@ export function LedgerProvider({
             Math.trunc(profile.goal.initialSavedVnd) - savedGoal.allocated_amount
           );
           if (allocationDelta > 0) {
-            await auth.apiClient.allocateToActiveGoal(
+            savedGoal = await auth.apiClient.allocateToActiveGoal(
               { amount: allocationDelta },
               effectiveToday
             );
@@ -771,12 +993,23 @@ export function LedgerProvider({
             );
             authoritativeBalance = summaryResult.data.cash;
             authoritativeDailyLimit = Math.max(0, summaryResult.data.daily_budget);
+            setServerBudgetAnchor({
+              summary: summaryResult.data,
+              netCashDeltaAtFetch: computeNetCashDelta(allTransactionsRef.current),
+              todayExpenseAtFetch: computeExpenseForDate(
+                allTransactionsRef.current,
+                referenceToday
+              ),
+            });
+            setIsOfflineFallback(false);
+            setBudgetSyncError(null);
           } catch {
             // Fall back to deterministic preview if immediate post-write summary read fails
           }
 
           profileWriteGenRef.current += 1;
           setOnboardingProfile(profile);
+          setActiveGoal(savedGoal);
           ledgerMutationSeqRef.current += 1;
           reconcileBalance(authoritativeBalance);
           setDailyBudgetLimit(authoritativeDailyLimit);
@@ -813,11 +1046,438 @@ export function LedgerProvider({
       // Local demo mode fallback when no API backend is configured
       profileWriteGenRef.current += 1;
       setOnboardingProfile(profile);
+      setLocalUnpaidCommitments(preview.totalCommitmentsVnd);
+      setLocalSavingsReserved(preview.periodSavingsReserveVnd);
+      setActiveGoal(
+        buildLocalGoalResponse({
+          id: activeGoal?.id,
+          title: profile.goal.title,
+          targetVnd: profile.goal.targetVnd,
+          deadline: profile.goal.deadline,
+          allocatedAmount: Math.max(0, Math.trunc(profile.goal.initialSavedVnd)),
+          today: effectiveToday,
+          createdAt: profile.completedAt,
+        })
+      );
       reconcileBalance(profile.monthlyAllowanceVnd);
       setDailyBudgetLimit(Math.max(0, preview.dailyAllowanceVnd));
       return { ok: true, persistedToApi: false };
     },
-    [auth, isApiSessionReady, reconcileBalance]
+    [activeGoal?.id, auth, isApiSessionReady, reconcileBalance, referenceToday]
+  );
+
+  const syncServerBudgetAndGoal = useCallback(
+    async (today?: string): Promise<boolean> => {
+      if (!auth?.isApiConfigured || !isApiSessionReady) {
+        return false;
+      }
+      const reqSeq = ++budgetRefreshSeqRef.current;
+      const startEpoch = sessionEpochRef.current;
+      const effectiveToday = today ?? referenceToday;
+      const isSuperseded = () =>
+        !isMountedRef.current ||
+        startEpoch !== sessionEpochRef.current ||
+        reqSeq !== budgetRefreshSeqRef.current;
+
+      // Same snapshot guards as hydrateFromApi: retry when a ledger mutation landed while the
+      // requests were in flight, when summary and goal disagree on ledger revision, or when the
+      // snapshot is older than the revision already applied.
+      for (let attempt = 0; attempt < MAX_BUDGET_SNAPSHOT_ATTEMPTS; attempt += 1) {
+        const startSeq = ledgerMutationSeqRef.current;
+        let goalAbsent = false;
+        let goalAbsentRevision: number | undefined;
+        let summaryResult: Awaited<ReturnType<typeof auth.apiClient.getBudgetSummary>>;
+        let goalResult: Awaited<ReturnType<typeof auth.apiClient.getActiveGoal>> | null;
+        try {
+          [summaryResult, goalResult] = await Promise.all([
+            auth.apiClient.getBudgetSummary(
+              { today: effectiveToday },
+              { allowOfflineFallback: false }
+            ),
+            typeof auth.apiClient.getActiveGoal === 'function'
+              ? auth.apiClient
+                  .getActiveGoal(effectiveToday, { allowOfflineFallback: false })
+                  .catch((err) => {
+                    if (isApiError(err) && (err.status === 404 || err.code === 'NOT_FOUND')) {
+                      goalAbsent = true;
+                      goalAbsentRevision = err.ledgerRevision;
+                      return null;
+                    }
+                    throw err;
+                  })
+              : Promise.resolve(null),
+          ]);
+        } catch (err) {
+          if (isSuperseded()) {
+            return false;
+          }
+          throw err;
+        }
+        if (isSuperseded()) {
+          return false;
+        }
+        if (ledgerMutationSeqRef.current !== startSeq) {
+          continue;
+        }
+        const summaryRev = summaryResult.ledgerRevision;
+        const goalRev = goalResult?.ledgerRevision ?? goalAbsentRevision;
+        if (summaryRev !== undefined && goalRev !== undefined && summaryRev !== goalRev) {
+          continue;
+        }
+        const snapshotRev = summaryRev ?? goalRev;
+        if (
+          snapshotRev !== undefined &&
+          appliedLedgerRevisionRef.current !== null &&
+          snapshotRev < appliedLedgerRevisionRef.current
+        ) {
+          continue;
+        }
+        const summary = summaryResult.data;
+        ledgerMutationSeqRef.current += 1;
+        if (snapshotRev !== undefined) {
+          appliedLedgerRevisionRef.current = snapshotRev;
+        }
+        reconcileBalance(summary.cash);
+        setServerBudgetAnchor({
+          summary,
+          netCashDeltaAtFetch: computeNetCashDelta(allTransactionsRef.current),
+          todayExpenseAtFetch: computeExpenseForDate(allTransactionsRef.current, referenceToday),
+        });
+        setDailyBudgetLimit(Math.max(0, summary.daily_budget));
+        setIsOfflineFallback(false);
+        setBudgetSyncError(null);
+        if (goalResult) {
+          setActiveGoal(goalResult.data);
+          applyGoalProfile(goalResult.data, summary.cash, summary.unpaid_commitments);
+        } else if (goalAbsent) {
+          setActiveGoal(null);
+        }
+        return true;
+      }
+      if (isSuperseded()) {
+        return false;
+      }
+      throw new Error(STALE_BUDGET_SNAPSHOT_MESSAGE);
+    },
+    [applyGoalProfile, auth, isApiSessionReady, reconcileBalance, referenceToday]
+  );
+
+  const refreshBudgetAndGoal = useCallback(async (): Promise<void> => {
+    if (!auth?.isApiConfigured || !isApiSessionReady) {
+      return;
+    }
+    const startEpoch = sessionEpochRef.current;
+    const hydrationSeq = ++budgetHydrationSeqRef.current;
+    setIsHydratingBudget(true);
+    const syncPromise = syncServerBudgetAndGoal(referenceToday);
+    const reqSeq = budgetRefreshSeqRef.current;
+    const isCurrentSync = () =>
+      isMountedRef.current &&
+      startEpoch === sessionEpochRef.current &&
+      reqSeq === budgetRefreshSeqRef.current;
+    const isCurrentHydration = () =>
+      isMountedRef.current &&
+      startEpoch === sessionEpochRef.current &&
+      hydrationSeq === budgetHydrationSeqRef.current;
+    try {
+      await syncPromise;
+    } catch (err) {
+      if (!isCurrentSync()) {
+        return;
+      }
+      setIsOfflineFallback(true);
+      setBudgetSyncError(
+        isApiError(err)
+          ? err.userMessage
+          : err instanceof Error && err.message === STALE_BUDGET_SNAPSHOT_MESSAGE
+            ? STALE_BUDGET_SNAPSHOT_MESSAGE
+            : 'Không thể kết nối máy chủ. Vui lòng thử lại.'
+      );
+    } finally {
+      if (isCurrentHydration()) {
+        setIsHydratingBudget(false);
+      }
+    }
+  }, [auth?.isApiConfigured, isApiSessionReady, referenceToday, syncServerBudgetAndGoal]);
+
+  const saveActiveGoal = useCallback(
+    async (draft: SaveActiveGoalDraft, today?: string): Promise<GoalMutationResult> => {
+      const effectiveToday = today ?? referenceToday;
+      const trimmedTitle = draft.title.trim();
+      if (trimmedTitle.length < 1 || trimmedTitle.length > 100) {
+        return { ok: false, error: 'Nhập tên mục tiêu (1–100 ký tự).' };
+      }
+      if (!Number.isSafeInteger(draft.targetVnd) || draft.targetVnd < 1 || draft.targetVnd > MAX_VND) {
+        return { ok: false, error: 'Nhập số tiền mục tiêu hợp lệ (VND).' };
+      }
+      const deadlineDay = parseLocalDate(draft.deadline);
+      const todayDay = parseLocalDate(effectiveToday);
+      if (deadlineDay === null) {
+        return { ok: false, error: 'Nhập ngày theo dạng YYYY-MM-DD.' };
+      }
+      if (todayDay !== null && deadlineDay < todayDay) {
+        return { ok: false, error: 'Hạn mục tiêu không được trước hôm nay.' };
+      }
+
+      if (auth?.isApiConfigured) {
+        if (!isApiSessionReady) {
+          return {
+            ok: false,
+            error: 'Phiên đăng nhập chưa sẵn sàng. Vui lòng đăng nhập lại trước khi lưu mục tiêu.',
+          };
+        }
+        if (isBudgetReadOnly) {
+          return {
+            ok: false,
+            error: 'Đang ở chế độ chỉ đọc. Vui lòng nhấn Thử lại để đồng bộ ngân sách.',
+          };
+        }
+        const payload = {
+          title: trimmedTitle,
+          target_amount: draft.targetVnd,
+          deadline: draft.deadline.trim(),
+        };
+        try {
+          let savedGoal: GoalResponse;
+          if (activeGoal) {
+            try {
+              savedGoal = await auth.apiClient.updateActiveGoal(payload, effectiveToday);
+            } catch (err) {
+              if (isApiError(err) && (err.status === 404 || err.code === 'NOT_FOUND')) {
+                savedGoal = await auth.apiClient.setActiveGoal(payload, effectiveToday);
+              } else {
+                throw err;
+              }
+            }
+          } else {
+            try {
+              savedGoal = await auth.apiClient.setActiveGoal(payload, effectiveToday);
+            } catch (err) {
+              if (isApiError(err) && (err.status === 409 || err.code === 'CONFLICT')) {
+                savedGoal = await auth.apiClient.updateActiveGoal(payload, effectiveToday);
+              } else {
+                throw err;
+              }
+            }
+          }
+
+          profileWriteGenRef.current += 1;
+          setActiveGoal(savedGoal);
+          try {
+            await syncServerBudgetAndGoal(effectiveToday);
+          } catch (syncErr) {
+            // Goal write succeeded; keep returned goal state visible and surface non-blocking sync notice.
+            setBudgetSyncError(
+              isApiError(syncErr)
+                ? syncErr.userMessage
+                : 'Đã lưu mục tiêu nhưng chưa đồng bộ lại ngân sách. Nhấn Thử lại để cập nhật.'
+            );
+            applyGoalProfile(
+              savedGoal,
+              serverBudgetAnchor?.summary.cash ?? 0,
+              serverBudgetAnchor?.summary.unpaid_commitments ?? 0
+            );
+          }
+          return { ok: true, goal: savedGoal, persistedToApi: true };
+        } catch (err) {
+          return {
+            ok: false,
+            error: isApiError(err)
+              ? err.userMessage
+              : err instanceof Error && err.message
+                ? err.message
+                : 'Không thể lưu mục tiêu tiết kiệm. Vui lòng thử lại.',
+          };
+        }
+      }
+
+      const localGoal = buildLocalGoalResponse({
+        id: activeGoal?.id,
+        title: trimmedTitle,
+        targetVnd: draft.targetVnd,
+        deadline: draft.deadline.trim(),
+        allocatedAmount: activeGoal?.allocated_amount ?? 0,
+        today: effectiveToday,
+        createdAt: activeGoal?.created_at,
+      });
+      profileWriteGenRef.current += 1;
+      setActiveGoal(localGoal);
+      setOnboardingProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              goal: {
+                ...prev.goal,
+                title: localGoal.title,
+                targetVnd: localGoal.target_amount,
+                deadline: localGoal.deadline,
+                initialSavedVnd: localGoal.allocated_amount,
+              },
+            }
+          : prev
+      );
+      return { ok: true, goal: localGoal, persistedToApi: false };
+    },
+    [
+      activeGoal,
+      applyGoalProfile,
+      auth,
+      isApiSessionReady,
+      isBudgetReadOnly,
+      referenceToday,
+      serverBudgetAnchor,
+      syncServerBudgetAndGoal,
+    ]
+  );
+
+  const allocateToActiveGoal = useCallback(
+    async (amountVnd: number, today?: string): Promise<GoalMutationResult> => {
+      const effectiveToday = today ?? referenceToday;
+      if (!activeGoal) {
+        return { ok: false, error: 'Chưa có mục tiêu tiết kiệm đang hoạt động.' };
+      }
+      if (!Number.isSafeInteger(amountVnd) || amountVnd <= 0 || amountVnd > MAX_VND) {
+        return { ok: false, error: 'Nhập số tiền đút heo hợp lệ (số nguyên dương VND).' };
+      }
+
+      const currentCash =
+        balanceBeforeRecordedExpenses + computeNetCashDelta(allTransactionsRef.current);
+      const currentCommitments = serverBudgetAnchor
+        ? serverBudgetAnchor.summary.unpaid_commitments
+        : localUnpaidCommitments;
+      const currentAllocated = activeGoal.allocated_amount;
+      const allocatablePool = computeAllocatablePool(
+        currentCash,
+        currentCommitments,
+        currentAllocated
+      );
+
+      if (allocatablePool <= 0) {
+        return { ok: false, error: 'Hiện không còn tiền khả dụng (0 ₫) để đút heo.' };
+      }
+      if (amountVnd > allocatablePool) {
+        return {
+          ok: false,
+          error: `Số tiền vượt quá mức khả dụng để đút heo (${formatVND(allocatablePool)}).`,
+        };
+      }
+
+      if (auth?.isApiConfigured) {
+        if (!isApiSessionReady) {
+          return {
+            ok: false,
+            error: 'Phiên đăng nhập chưa sẵn sàng. Vui lòng đăng nhập lại trước khi đút heo.',
+          };
+        }
+        if (isBudgetReadOnly) {
+          return {
+            ok: false,
+            error: 'Đang ở chế độ chỉ đọc. Vui lòng nhấn Thử lại để đồng bộ ngân sách.',
+          };
+        }
+        try {
+          const updatedGoal = await auth.apiClient.allocateToActiveGoal(
+            { amount: amountVnd },
+            effectiveToday
+          );
+          profileWriteGenRef.current += 1;
+          setActiveGoal(updatedGoal);
+          try {
+            await syncServerBudgetAndGoal(effectiveToday);
+          } catch (syncErr) {
+            // Allocation succeeded; keep reserve/daily budget coherent without double-counting
+            // and surface a non-blocking sync notice.
+            if (serverBudgetAnchor) {
+              const nextReserved =
+                serverBudgetAnchor.summary.savings_reserved -
+                Math.min(amountVnd, serverBudgetAnchor.summary.savings_reserved);
+              const nextProtected =
+                serverBudgetAnchor.summary.unpaid_commitments +
+                updatedGoal.allocated_amount +
+                nextReserved;
+              const effectiveDays = Math.max(1, serverBudgetAnchor.summary.days_remaining);
+              const startRaw =
+                currentCash - nextProtected + serverBudgetAnchor.summary.spent_today;
+              setServerBudgetAnchor({
+                ...serverBudgetAnchor,
+                summary: {
+                  ...serverBudgetAnchor.summary,
+                  savings_allocated: updatedGoal.allocated_amount,
+                  savings_reserved: nextReserved,
+                  protected: nextProtected,
+                  safe_to_spend: Math.max(0, currentCash - nextProtected),
+                },
+              });
+              setDailyBudgetLimit(startRaw > 0 ? Math.floor(startRaw / effectiveDays) : 0);
+            }
+            setBudgetSyncError(
+              isApiError(syncErr)
+                ? syncErr.userMessage
+                : 'Đã đút heo nhưng chưa đồng bộ lại ngân sách. Nhấn Thử lại để cập nhật.'
+            );
+            applyGoalProfile(
+              updatedGoal,
+              serverBudgetAnchor?.summary.cash ?? currentCash,
+              serverBudgetAnchor?.summary.unpaid_commitments ?? currentCommitments
+            );
+          }
+          return { ok: true, goal: updatedGoal, persistedToApi: true };
+        } catch (err) {
+          return {
+            ok: false,
+            error: isApiError(err)
+              ? err.userMessage
+              : err instanceof Error && err.message
+                ? err.message
+                : 'Không thể đút heo lúc này. Vui lòng thử lại.',
+          };
+        }
+      }
+
+      const nextAllocated = currentAllocated + amountVnd;
+      const nextReserved = localSavingsReserved - Math.min(amountVnd, localSavingsReserved);
+      const localGoal = buildLocalGoalResponse({
+        id: activeGoal.id,
+        title: activeGoal.title,
+        targetVnd: activeGoal.target_amount,
+        deadline: activeGoal.deadline,
+        allocatedAmount: nextAllocated,
+        today: effectiveToday,
+        createdAt: activeGoal.created_at,
+      });
+      const nextProtected = localUnpaidCommitments + nextAllocated + nextReserved;
+      const todaySpent = computeExpenseForDate(allTransactionsRef.current, effectiveToday);
+      const startRaw = currentCash - nextProtected + todaySpent;
+      const nextDailyBudget =
+        startRaw > 0 ? Math.floor(startRaw / daysRemainingInMonth(effectiveToday)) : 0;
+
+      profileWriteGenRef.current += 1;
+      setActiveGoal(localGoal);
+      setLocalSavingsReserved(nextReserved);
+      setDailyBudgetLimit(nextDailyBudget);
+      setOnboardingProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              goal: { ...prev.goal, initialSavedVnd: nextAllocated },
+            }
+          : prev
+      );
+      return { ok: true, goal: localGoal, persistedToApi: false };
+    },
+    [
+      activeGoal,
+      applyGoalProfile,
+      auth,
+      balanceBeforeRecordedExpenses,
+      isApiSessionReady,
+      isBudgetReadOnly,
+      localSavingsReserved,
+      localUnpaidCommitments,
+      referenceToday,
+      serverBudgetAnchor,
+      syncServerBudgetAndGoal,
+    ]
   );
 
   const addConfirmedExpense = useCallback(
@@ -1060,6 +1720,14 @@ export function LedgerProvider({
               }
               setDailyBudgetLimit(Math.max(0, summaryResult.data.daily_budget));
               reconcileBalance(summaryResult.data.cash);
+              setServerBudgetAnchor({
+                summary: summaryResult.data,
+                netCashDeltaAtFetch: computeNetCashDelta(allTransactionsRef.current),
+                todayExpenseAtFetch: computeExpenseForDate(
+                  allTransactionsRef.current,
+                  referenceToday
+                ),
+              });
               return;
             }
 
@@ -1078,6 +1746,11 @@ export function LedgerProvider({
                 transactions: mappedAll,
                 balanceBeforeRecordedExpenses:
                   summaryResult.data.cash - computeNetCashDelta(mappedAll),
+              });
+              setServerBudgetAnchor({
+                summary: summaryResult.data,
+                netCashDeltaAtFetch: computeNetCashDelta(mappedAll),
+                todayExpenseAtFetch: computeExpenseForDate(mappedAll, referenceToday),
               });
               setDailyBudgetLimit(Math.max(0, summaryResult.data.daily_budget));
             } else {
@@ -1099,7 +1772,7 @@ export function LedgerProvider({
 
       return { ok: true };
     },
-    [auth, isApiSessionReady, reconcileBalance]
+    [auth, isApiSessionReady, reconcileBalance, referenceToday]
   );
 
   // Recorded balance may go negative when spending exceeds current funds.
@@ -1108,10 +1781,129 @@ export function LedgerProvider({
     [balanceBeforeRecordedExpenses, allTransactions]
   );
 
+  // Live budget metrics shared across Piggy Bank, Stats, and Onboarding
+  const derivedBudget = useMemo(() => {
+    const todayExpense = computeExpenseForDate(allTransactions, referenceToday);
+    if (serverBudgetAnchor !== null) {
+      const deltaSpentToday = todayExpense - serverBudgetAnchor.todayExpenseAtFetch;
+      const nextUnpaidCommitments = serverBudgetAnchor.summary.unpaid_commitments;
+      const nextSavingsAllocated =
+        activeGoal?.allocated_amount ?? serverBudgetAnchor.summary.savings_allocated;
+      const nextSavingsReserved = serverBudgetAnchor.summary.savings_reserved;
+      const nextProtectedFunds =
+        nextUnpaidCommitments + nextSavingsAllocated + nextSavingsReserved;
+      const nextSpentToday = Math.max(
+        0,
+        serverBudgetAnchor.summary.spent_today + deltaSpentToday
+      );
+      const discretionaryRaw = availableBalance - nextProtectedFunds;
+      const nextSafeToSpend = Math.max(0, discretionaryRaw);
+      const nextShortfall = Math.max(0, -discretionaryRaw);
+      const effectiveDays = Math.max(1, serverBudgetAnchor.summary.days_remaining);
+      const nextDailyBudgetLimit = Math.max(0, dailyBudgetLimit);
+      const nextRemainingToday = nextDailyBudgetLimit - nextSpentToday;
+      const isOverspentToday = nextRemainingToday < 0;
+      const subsequentDays = Math.max(0, effectiveDays - 1);
+      const summary: BudgetSummaryResponse = {
+        ...serverBudgetAnchor.summary,
+        cash: availableBalance,
+        unpaid_commitments: nextUnpaidCommitments,
+        savings_allocated: nextSavingsAllocated,
+        savings_reserved: nextSavingsReserved,
+        protected: nextProtectedFunds,
+        safe_to_spend: nextSafeToSpend,
+        funding_shortfall: nextShortfall,
+        daily_budget: nextDailyBudgetLimit,
+        spent_today: nextSpentToday,
+        remaining_today: nextRemainingToday,
+        is_overspent_today: isOverspentToday,
+        overspent_amount_today: isOverspentToday ? Math.abs(nextRemainingToday) : 0,
+        subsequent_daily_budget:
+          subsequentDays > 0 && nextSafeToSpend > 0
+            ? Math.floor(nextSafeToSpend / subsequentDays)
+            : 0,
+        is_period_exhausted: nextSafeToSpend <= 0,
+      };
+      return {
+        unpaidCommitments: nextUnpaidCommitments,
+        savingsAllocated: nextSavingsAllocated,
+        savingsReserved: nextSavingsReserved,
+        protectedFunds: nextProtectedFunds,
+        spentToday: nextSpentToday,
+        safeToSpend: nextSafeToSpend,
+        effectiveDailyBudgetLimit: nextDailyBudgetLimit,
+        budgetSummary: summary,
+      };
+    }
+
+    const nextUnpaidCommitments = localUnpaidCommitments;
+    const nextSavingsAllocated = activeGoal?.allocated_amount ?? 0;
+    const nextSavingsReserved = localSavingsReserved;
+    const nextProtectedFunds =
+      nextUnpaidCommitments + nextSavingsAllocated + nextSavingsReserved;
+    const discretionaryRaw = availableBalance - nextProtectedFunds;
+    const nextSafeToSpend = Math.max(0, discretionaryRaw);
+    const nextShortfall = Math.max(0, -discretionaryRaw);
+    const effectiveDays = daysRemainingInMonth(referenceToday);
+    const nextDailyBudgetLimit = Math.max(0, dailyBudgetLimit);
+    const nextRemainingToday = nextDailyBudgetLimit - todayExpense;
+    const isOverspentToday = nextRemainingToday < 0;
+    const subsequentDays = Math.max(0, effectiveDays - 1);
+    const summary: BudgetSummaryResponse = {
+      cash: availableBalance,
+      total_income: allTransactions
+        .filter((tx) => tx.kind === 'income')
+        .reduce((sum, tx) => sum + tx.amount, 0),
+      total_expense: allTransactions
+        .filter((tx) => tx.kind !== 'income')
+        .reduce((sum, tx) => sum + tx.amount, 0),
+      unpaid_commitments: nextUnpaidCommitments,
+      savings_allocated: nextSavingsAllocated,
+      savings_reserved: nextSavingsReserved,
+      protected: nextProtectedFunds,
+      safe_to_spend: nextSafeToSpend,
+      funding_shortfall: nextShortfall,
+      days_remaining: effectiveDays,
+      daily_budget: nextDailyBudgetLimit,
+      spent_today: todayExpense,
+      remaining_today: nextRemainingToday,
+      is_overspent_today: isOverspentToday,
+      overspent_amount_today: isOverspentToday ? Math.abs(nextRemainingToday) : 0,
+      subsequent_daily_budget:
+        subsequentDays > 0 && nextSafeToSpend > 0
+          ? Math.floor(nextSafeToSpend / subsequentDays)
+          : 0,
+      is_period_exhausted: nextSafeToSpend <= 0,
+      engine: 'local',
+    };
+    return {
+      unpaidCommitments: nextUnpaidCommitments,
+      savingsAllocated: nextSavingsAllocated,
+      savingsReserved: nextSavingsReserved,
+      protectedFunds: nextProtectedFunds,
+      spentToday: todayExpense,
+      safeToSpend: nextSafeToSpend,
+      effectiveDailyBudgetLimit: nextDailyBudgetLimit,
+      budgetSummary: isBudgetAvailable ? summary : null,
+    };
+  }, [
+    activeGoal?.allocated_amount,
+    allTransactions,
+    availableBalance,
+    dailyBudgetLimit,
+    isBudgetAvailable,
+    localSavingsReserved,
+    localUnpaidCommitments,
+    referenceToday,
+    serverBudgetAnchor,
+  ]);
+
+  const effectiveDailyBudgetLimit = derivedBudget.effectiveDailyBudgetLimit;
+
   // Daily summaries dynamically generated for the active year and month
   const dailySummaries = useMemo(() => {
-    return generateMonthSummaries(activeYear, activeMonth, transactions, dailyBudgetLimit);
-  }, [activeYear, activeMonth, transactions, dailyBudgetLimit]);
+    return generateMonthSummaries(activeYear, activeMonth, transactions, effectiveDailyBudgetLimit);
+  }, [activeYear, activeMonth, transactions, effectiveDailyBudgetLimit]);
 
   // Monthly summary derived directly and coherently from the daily aggregation
   const monthlySummary = useMemo(() => {
@@ -1124,14 +1916,14 @@ export function LedgerProvider({
         return dailySummaries[date];
       }
       const dayTxs = transactions.filter((tx) => tx.date === date);
-      return buildDailyExpenseSummary(date, dayTxs, dailyBudgetLimit);
+      return buildDailyExpenseSummary(date, dayTxs, effectiveDailyBudgetLimit);
     },
-    [dailySummaries, transactions, dailyBudgetLimit]
+    [dailySummaries, transactions, effectiveDailyBudgetLimit]
   );
 
   const remainingTodayBudget = useMemo(() => {
-    return dailyBudgetLimit - getSummaryForDate(selectedDate).totalSpent;
-  }, [dailyBudgetLimit, getSummaryForDate, selectedDate]);
+    return effectiveDailyBudgetLimit - getSummaryForDate(selectedDate).totalSpent;
+  }, [effectiveDailyBudgetLimit, getSummaryForDate, selectedDate]);
 
   const dataValue = useMemo<LedgerDataContextType>(() => {
     return {
@@ -1151,8 +1943,24 @@ export function LedgerProvider({
       monthlySummary,
       dailySummaries,
       getSummaryForDate,
-      dailyBudgetLimit,
+      dailyBudgetLimit: effectiveDailyBudgetLimit,
       remainingTodayBudget,
+      activeGoal,
+      budgetSummary: derivedBudget.budgetSummary,
+      safeToSpend: derivedBudget.safeToSpend,
+      protectedFunds: derivedBudget.protectedFunds,
+      savingsAllocated: derivedBudget.savingsAllocated,
+      savingsReserved: derivedBudget.savingsReserved,
+      unpaidCommitments: derivedBudget.unpaidCommitments,
+      spentToday: derivedBudget.spentToday,
+      isOfflineFallback,
+      budgetSyncError,
+      isBudgetAvailable,
+      isBudgetReadOnly,
+      isHydratingBudget,
+      refreshBudgetAndGoal,
+      saveActiveGoal,
+      allocateToActiveGoal,
       onboardingProfile,
       applyOnboardingProfile,
     };
@@ -1172,8 +1980,18 @@ export function LedgerProvider({
     monthlySummary,
     dailySummaries,
     getSummaryForDate,
-    dailyBudgetLimit,
+    effectiveDailyBudgetLimit,
     remainingTodayBudget,
+    activeGoal,
+    derivedBudget,
+    isOfflineFallback,
+    budgetSyncError,
+    isBudgetAvailable,
+    isBudgetReadOnly,
+    isHydratingBudget,
+    refreshBudgetAndGoal,
+    saveActiveGoal,
+    allocateToActiveGoal,
     onboardingProfile,
     applyOnboardingProfile,
   ]);
