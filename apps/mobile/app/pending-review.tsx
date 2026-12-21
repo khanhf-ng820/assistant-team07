@@ -20,6 +20,7 @@ import { useAuth } from '../src/auth/AuthContext';
 import { Button } from '../src/components/Button';
 import { Card } from '../src/components/Card';
 import { PressableScale } from '../src/components/PressableScale';
+import { VndAmountInput } from '../src/components/VndAmountInput';
 import { useOptionalLedger } from '../src/context/LedgerContext';
 import {
   type ComponentColors,
@@ -526,8 +527,7 @@ export default function PendingReviewScreen() {
                 <View style={styles.section}>
                   <Text style={styles.sectionTitle}>Chỉnh sửa giao dịch trước khi xác nhận</Text>
                   <Text style={styles.fieldLabel}>Số tiền (VNĐ)</Text>
-                  <TextInput
-                    keyboardType="numeric"
+                  <VndAmountInput
                     onChangeText={(text) =>
                       updateDraft(capture.id, (curr) => ({ ...curr, amountText: text }))
                     }

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { VoiceCaptureDraftItem, VoiceDraftLike } from '../../api/contracts';
 import type { ManualEntryPrefill } from '../../context/LedgerContext';
-import { formatVnd } from '../../format';
+import { MAX_VALIDATION_VND_INPUT_DIGITS, formatVnd } from '../../format';
 import { todayInVietnam } from '../../savings/goal';
 import { radius, spacing, typography } from '../../theme';
 import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
@@ -13,6 +13,7 @@ import {
   todayIsoDate,
 } from '../../types/transaction';
 import { Button } from '../Button';
+import { VndAmountInput } from '../VndAmountInput';
 
 export interface VoiceDraftReviewSheetProps {
   draft: VoiceDraftLike;
@@ -439,14 +440,14 @@ export function VoiceDraftReviewSheet({
 
                 {isEditing ? (
                   <View style={styles.inlineEditor} testID={`voice-draft-item-editor-${idx}`}>
-                    <TextInput
+                    <VndAmountInput
                       value={editAmountText}
                       onChangeText={(text) => {
                         setEditAmountText(text);
                         if (editAmountError) setEditAmountError(null);
                       }}
                       editable={!saving}
-                      keyboardType="numeric"
+                      maxDigits={MAX_VALIDATION_VND_INPUT_DIGITS}
                       placeholder="Số tiền (VND)"
                       placeholderTextColor={colors.subtle}
                       style={styles.inlineInput}

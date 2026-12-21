@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { formatVndDigits } from '../format';
+import { MAX_VALIDATION_VND_INPUT_DIGITS, formatVndDigits } from '../format';
 import { formatVnd, parseLocalDate, parseVnd, progressPercent, recommendSavings, type SavingsRecommendation } from '../savings/goal';
 import { type } from '../theme';
 import { useComponentColors, useThemeMode, useThemedStyles } from '../context/ThemeContext';
 import { AppIcon } from './AppIcon';
 import { GoalDeadlinePickerModal } from './onboarding/GoalDeadlinePickerModal';
+import { VndAmountInput } from './VndAmountInput';
 
 export type GoalDraft = { title: string; targetVnd: number; deadline: string };
 
@@ -143,29 +144,27 @@ export function GoalEditorModal({
             </View>
             {titleError ? <Text style={styles.error}>{titleError}</Text> : null}
 
-            <View style={styles.fieldRow}>
-              <View style={styles.field}>
-                <Text style={styles.label}>Số tiền thực tế</Text>
-                <View style={styles.readOnlyField}>
-                  <Text accessibilityLabel={`Số tiền thực tế ${formatVnd(cashVnd)}, chỉ đọc`} style={styles.fieldValue}>
-                    {formatVnd(cashVnd)}
-                  </Text>
-                </View>
+            <View style={styles.fieldFull}>
+              <Text style={styles.label}>Số tiền thực tế</Text>
+              <View style={styles.readOnlyField}>
+                <Text accessibilityLabel={`Số tiền thực tế ${formatVnd(cashVnd)}, chỉ đọc`} style={styles.fieldValue}>
+                  {formatVnd(cashVnd)}
+                </Text>
               </View>
-              <View style={styles.field}>
-                <Text style={styles.label}>Số tiền mục tiêu (₫)</Text>
-                <TextInput
-                  accessibilityLabel="Số tiền mục tiêu"
-                  keyboardType="number-pad"
-                  value={targetText}
-                  onChangeText={(next) => {
-                    setTargetText(next);
-                    if (saveError) setSaveError(null);
-                  }}
-                  editable={!isSaving}
-                  style={styles.input}
-                />
-              </View>
+            </View>
+            <View style={styles.fieldFull}>
+              <Text style={styles.label}>Số tiền mục tiêu (₫)</Text>
+              <VndAmountInput
+                accessibilityLabel="Số tiền mục tiêu"
+                maxDigits={MAX_VALIDATION_VND_INPUT_DIGITS}
+                value={targetText}
+                onChangeText={(next) => {
+                  setTargetText(next);
+                  if (saveError) setSaveError(null);
+                }}
+                editable={!isSaving}
+                style={styles.input}
+              />
             </View>
             {targetError ? <Text style={styles.error}>{targetError}</Text> : null}
 
@@ -282,8 +281,6 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
   progressLabel: { ...type.captionBold, color: colors.primary, paddingVertical: 4, paddingHorizontal: 10, borderRadius: 20, backgroundColor: colors.primaryTint },
   progressTrack: { height: 5, borderRadius: 4, backgroundColor: colors.borderStrong, overflow: 'hidden' },
   progressFill: { height: '100%', backgroundColor: colors.primary },
-  fieldRow: { flexDirection: 'row', gap: 8 },
-  field: { flex: 1, gap: 5 },
   fieldFull: { gap: 5 },
   readOnlyField: { minHeight: 48, backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.borderStrong, paddingHorizontal: 10, justifyContent: 'center' },
   fieldValue: { ...type.bodyBold, color: colors.text, fontSize: 13 },
