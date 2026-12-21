@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { computeAllocatablePool, useLedger } from '../context/LedgerContext';
 import { useThemeMode } from '../context/ThemeContext';
@@ -9,6 +9,7 @@ import { type, type ThemePalette } from '../theme';
 import { AppIcon, type AppIconName } from './AppIcon';
 import { GoalEditorModal, type GoalDraft, type GoalSaveResult } from './GoalEditorModal';
 import { PiggyIllustration, PiggyMascot } from './PiggyIllustration';
+import { VndAmountInput } from './VndAmountInput';
 
 type Props = { today?: string };
 
@@ -339,11 +340,10 @@ function AllocateSavingsModal({
               : 'Giới hạn bởi tiền mặt còn lại sau khoản cố định và tiền đã đút heo.'}
           </Text>
 
-          <TextInput
+          <VndAmountInput
             accessibilityLabel="Số tiền đút heo"
             placeholder="Nhập số tiền VND"
             placeholderTextColor={palette.muted}
-            keyboardType="number-pad"
             value={amountText}
             onChangeText={(next) => {
               setAmountText(next);
