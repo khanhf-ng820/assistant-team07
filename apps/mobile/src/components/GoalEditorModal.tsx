@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { formatVndDigits } from '../format';
+import { MAX_VALIDATION_VND_INPUT_DIGITS, formatVndDigits } from '../format';
 import { formatVnd, parseLocalDate, parseVnd, progressPercent, recommendSavings, type SavingsRecommendation } from '../savings/goal';
 import { type } from '../theme';
 import { useComponentColors, useThemeMode, useThemedStyles } from '../context/ThemeContext';
@@ -156,7 +156,7 @@ export function GoalEditorModal({
               <Text style={styles.label}>Số tiền mục tiêu (₫)</Text>
               <VndAmountInput
                 accessibilityLabel="Số tiền mục tiêu"
-                maxDigits={13}
+                maxDigits={MAX_VALIDATION_VND_INPUT_DIGITS}
                 value={targetText}
                 onChangeText={(next) => {
                   setTargetText(next);

@@ -110,8 +110,8 @@ const makeStyles = (colors: ComponentColors) =>
     tripleZeroButton: {
       minHeight: 48,
       minWidth: 48,
-      paddingHorizontal: spacing.sm,
-      borderRadius: radius.md,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.full,
       borderWidth: 1,
       borderColor: colors.border,
       backgroundColor: colors.surfaceSubtle,

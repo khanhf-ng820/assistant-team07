@@ -5,16 +5,18 @@ import { VndAmountInput } from '../src/components/VndAmountInput';
 import { ThemeProvider } from '../src/context/ThemeContext';
 import {
   DEFAULT_MAX_VND_INPUT_DIGITS,
+  MAX_VALIDATION_VND_INPUT_DIGITS,
   appendTripleZero,
   canAppendTripleZero,
   formatVndInput,
   sanitizeVndInputDigits,
 } from '../src/format';
-import { darkPalette, getComponentColors } from '../src/theme';
+import { darkPalette, getComponentColors, lightPalette, radius } from '../src/theme';
 
 describe('VND input format helpers', () => {
-  it('defaults max digits to 9 (999.999.999)', () => {
+  it('defaults max digits to 9 (999.999.999) and defines 13-digit validation max', () => {
     expect(DEFAULT_MAX_VND_INPUT_DIGITS).toBe(9);
+    expect(MAX_VALIDATION_VND_INPUT_DIGITS).toBe(13);
   });
 
   describe('sanitizeVndInputDigits', () => {
@@ -171,8 +173,9 @@ describe('VndAmountInput', () => {
     expect(screen.queryByTestId('amount-input-000')).toBeNull();
   });
 
-  it('uses dark and light theme tokens for the 000 button and keeps caller style on TextInput', async () => {
+  it('uses dark and light theme tokens for the pill 000 button and keeps caller style on TextInput', async () => {
     const darkColors = getComponentColors(darkPalette);
+    const lightColors = getComponentColors(lightPalette);
     const customInputStyle = { backgroundColor: '#112233', borderColor: '#445566', color: '#ffffff' };
     const screen = await render(
       <ThemeProvider initialMode="dark">
@@ -190,6 +193,25 @@ describe('VndAmountInput', () => {
     expect(StyleSheet.flatten(screen.getByTestId('amount-input-000').props.style)).toMatchObject({
       backgroundColor: darkColors.surfaceSubtle,
       borderColor: darkColors.border,
+      borderRadius: radius.full,
+      minHeight: 48,
+      minWidth: 48,
+    });
+
+    await screen.rerender(
+      <ThemeProvider key="light" initialMode="light">
+        <VndAmountInput
+          testID="amount-input"
+          value="50"
+          style={customInputStyle}
+          onChangeText={jest.fn()}
+        />
+      </ThemeProvider>
+    );
+    expect(StyleSheet.flatten(screen.getByTestId('amount-input-000').props.style)).toMatchObject({
+      backgroundColor: lightColors.surfaceSubtle,
+      borderColor: lightColors.border,
+      borderRadius: radius.full,
       minHeight: 48,
       minWidth: 48,
     });

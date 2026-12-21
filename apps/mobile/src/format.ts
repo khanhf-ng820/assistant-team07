@@ -1,7 +1,12 @@
 export const DEFAULT_MAX_VND_INPUT_DIGITS = 9;
+export const MAX_VALIDATION_VND_INPUT_DIGITS = 13;
 
 function groupDigitsWithDots(digits: string): string {
   return digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+function hasRoomForTripleZero(digits: string, maxDigits: number): boolean {
+  return digits.length > 0 && digits !== '0' && digits.length + 3 <= maxDigits;
 }
 
 /** Format an integer amount with dot thousand separators (e.g. -1250000 -> "-1.250.000"). */
@@ -44,8 +49,7 @@ export function canAppendTripleZero(
   raw: string,
   maxDigits: number = DEFAULT_MAX_VND_INPUT_DIGITS
 ): boolean {
-  const digits = sanitizeVndInputDigits(raw, maxDigits);
-  return digits.length > 0 && digits !== '0' && digits.length + 3 <= maxDigits;
+  return hasRoomForTripleZero(sanitizeVndInputDigits(raw, maxDigits), maxDigits);
 }
 
 /** Append "000" to a sanitized VND input string when allowed; otherwise keep formatted value. */
@@ -54,7 +58,7 @@ export function appendTripleZero(
   maxDigits: number = DEFAULT_MAX_VND_INPUT_DIGITS
 ): string {
   const digits = sanitizeVndInputDigits(raw, maxDigits);
-  if (!digits || digits === '0' || digits.length + 3 > maxDigits) {
+  if (!hasRoomForTripleZero(digits, maxDigits)) {
     return digits ? groupDigitsWithDots(digits) : '';
   }
   return groupDigitsWithDots(`${digits}000`);
