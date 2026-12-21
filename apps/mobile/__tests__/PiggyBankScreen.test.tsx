@@ -431,13 +431,14 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
       });
       return goal;
     });
+    const getBudgetSummary = jest.fn(async () => ({
+      data: summary,
+      fromCache: false as const,
+      ledgerRevision: 1,
+    }));
     const runtime = makeRuntime({
       allocateToActiveGoal,
-      getBudgetSummary: jest.fn(async () => ({
-        data: summary,
-        fromCache: false as const,
-        ledgerRevision: 1,
-      })),
+      getBudgetSummary,
       getActiveGoal: jest.fn(async () => ({
         data: goal,
         fromCache: false as const,
@@ -473,6 +474,10 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
 
     await waitFor(() => {
       expect(allocateToActiveGoal).toHaveBeenCalledWith({ amount: 500_000 }, today);
+      expect(getBudgetSummary).toHaveBeenCalledWith(
+        { today },
+        { allowOfflineFallback: false }
+      );
       expect(screen.getByLabelText('Đã đút heo: 1.500.000 ₫')).toBeVisible();
       expect(screen.getByLabelText('Dự phòng tiết kiệm kỳ này: 0 ₫')).toBeVisible();
       expect(screen.getByLabelText('Tổng quỹ được bảo vệ: 2.000.000 ₫')).toBeVisible();

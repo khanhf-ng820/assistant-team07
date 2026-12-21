@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLedger } from '../context/LedgerContext';
+import { computeAllocatablePool, useLedger } from '../context/LedgerContext';
 import { useThemeMode } from '../context/ThemeContext';
 import { formatVndDigits } from '../format';
 import { addDays, formatVnd, parseVnd, progressPercent, todayInVietnam } from '../savings/goal';
@@ -46,7 +46,11 @@ export function PiggyBankScreen({ today }: Props) {
   const isCompleted =
     activeGoal !== null &&
     (activeGoal.is_completed || activeGoal.allocated_amount >= activeGoal.target_amount);
-  const allocatablePoolVnd = Math.max(0, availableBalance - unpaidCommitments - savingsAllocated);
+  const allocatablePoolVnd = computeAllocatablePool(
+    availableBalance,
+    unpaidCommitments,
+    savingsAllocated
+  );
   // Never present fixture/initial values as financial data before a real or cached budget loads.
   const shown = (value: number): number | null => (isBudgetAvailable ? value : null);
 
@@ -380,7 +384,7 @@ function AllocateSavingsModal({
               accessibilityLabel="Hủy đút heo"
               disabled={isSubmitting}
               onPress={onCancel}
-              style={[styles.secondaryAction, styles.modalActionButton]}
+              style={styles.secondaryAction}
             >
               <Text style={styles.secondaryActionText}>Hủy</Text>
             </Pressable>
@@ -392,7 +396,7 @@ function AllocateSavingsModal({
               onPress={() => {
                 void handleSubmit();
               }}
-              style={[styles.primaryAction, styles.modalActionButton, !canConfirm && styles.disabled]}
+              style={[styles.primaryAction, !canConfirm && styles.disabled]}
             >
               <Text style={styles.primaryActionText}>
                 {isSubmitting ? 'Đang lưu...' : 'Xác nhận đút heo'}
@@ -465,9 +469,9 @@ const makeStyles = (palette: ThemePalette) => StyleSheet.create({
   fill: { height: '100%', backgroundColor: palette.primary, borderRadius: 5 },
   percent: { ...type.title, fontSize: 24, lineHeight: 30, color: palette.primary },
   goalActions: { flexDirection: 'row', gap: 8 },
-  primaryAction: { flex: 1, minHeight: 44, borderRadius: 12, backgroundColor: palette.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  primaryAction: { flex: 1, minHeight: 48, borderRadius: 12, backgroundColor: palette.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
   primaryActionText: { ...type.bodyBold, color: palette.surface },
-  secondaryAction: { flex: 1, minHeight: 44, borderRadius: 12, backgroundColor: palette.primaryTint, borderWidth: 1, borderColor: palette.primaryLight, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  secondaryAction: { flex: 1, minHeight: 48, borderRadius: 12, backgroundColor: palette.primaryTint, borderWidth: 1, borderColor: palette.primaryLight, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
   secondaryActionText: { ...type.bodyBold, color: palette.primary },
   editButton: { minHeight: 48, minWidth: 48, borderRadius: 13, backgroundColor: palette.primaryTint, borderWidth: 1, borderColor: palette.primaryLight, alignItems: 'center', justifyContent: 'center' },
   disabled: { opacity: 0.5 },
@@ -475,7 +479,7 @@ const makeStyles = (palette: ThemePalette) => StyleSheet.create({
   offlineTextBlock: { flex: 1, gap: 2 },
   offlineTitle: { ...type.captionBold, color: palette.warningText },
   offlineMessage: { ...type.caption, color: palette.text },
-  retryButton: { minHeight: 40, paddingHorizontal: 12, borderRadius: 10, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.warningText, alignItems: 'center', justifyContent: 'center' },
+  retryButton: { minHeight: 48, minWidth: 48, paddingHorizontal: 12, borderRadius: 10, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.warningText, alignItems: 'center', justifyContent: 'center' },
   retryText: { ...type.captionBold, color: palette.warningText },
   metrics: { flexDirection: 'row', gap: 7 },
   metric: { flex: 1, minWidth: 0, backgroundColor: palette.surface, borderRadius: 13, padding: 9, gap: 5, borderWidth: 1, borderColor: palette.border },
@@ -493,9 +497,8 @@ const makeStyles = (palette: ThemePalette) => StyleSheet.create({
   poolHint: { ...type.bodyBold, color: palette.primary },
   input: { ...type.body, minHeight: 48, borderWidth: 1, borderColor: palette.borderStrong, backgroundColor: palette.background, borderRadius: 12, paddingHorizontal: 12, color: palette.text },
   presetRow: { flexDirection: 'row', gap: 6 },
-  presetChip: { flex: 1, minHeight: 38, borderRadius: 10, backgroundColor: palette.primaryTint, borderWidth: 1, borderColor: palette.primaryLight, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  presetChip: { flex: 1, minHeight: 48, borderRadius: 10, backgroundColor: palette.primaryTint, borderWidth: 1, borderColor: palette.primaryLight, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
   presetText: { ...type.captionBold, fontSize: 11, color: palette.primary },
   errorText: { ...type.caption, color: palette.dangerText },
   modalActions: { flexDirection: 'row', gap: 8, marginTop: 4 },
-  modalActionButton: { minHeight: 48 },
 });

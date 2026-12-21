@@ -74,6 +74,14 @@ const MAX_BUDGET_SNAPSHOT_ATTEMPTS = 3;
 const STALE_BUDGET_SNAPSHOT_MESSAGE =
   'Dữ liệu ngân sách đang thay đổi. Nhấn Thử lại để cập nhật.';
 
+export function computeAllocatablePool(
+  cash: number,
+  unpaidCommitments: number,
+  savingsAllocated: number
+): number {
+  return Math.max(0, cash - unpaidCommitments - savingsAllocated);
+}
+
 function computeNetCashDelta(transactions: readonly Transaction[]): number {
   return transactions.reduce(
     (sum, tx) => sum + (tx.kind === 'income' ? tx.amount : -tx.amount),
@@ -1078,7 +1086,10 @@ export function LedgerProvider({
         let goalAbsent = false;
         let goalAbsentRevision: number | undefined;
         const [summaryResult, goalResult] = await Promise.all([
-          auth.apiClient.getBudgetSummary(undefined, { allowOfflineFallback: false }),
+          auth.apiClient.getBudgetSummary(
+            { today: effectiveToday },
+            { allowOfflineFallback: false }
+          ),
           typeof auth.apiClient.getActiveGoal === 'function'
             ? auth.apiClient
                 .getActiveGoal(effectiveToday, { allowOfflineFallback: false })
@@ -1305,7 +1316,11 @@ export function LedgerProvider({
         ? serverBudgetAnchor.summary.unpaid_commitments
         : localUnpaidCommitments;
       const currentAllocated = activeGoal.allocated_amount;
-      const allocatablePool = Math.max(0, currentCash - currentCommitments - currentAllocated);
+      const allocatablePool = computeAllocatablePool(
+        currentCash,
+        currentCommitments,
+        currentAllocated
+      );
 
       if (allocatablePool <= 0) {
         return { ok: false, error: 'Hiện không còn tiền khả dụng (0 ₫) để đút heo.' };
