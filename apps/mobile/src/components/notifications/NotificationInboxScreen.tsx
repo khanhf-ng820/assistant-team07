@@ -214,7 +214,10 @@ export function NotificationInboxScreen({
                         pressed && styles.pressed,
                       ]}
                     >
-                      <View style={[styles.badgeCircle, { backgroundColor: badge.bg }]}>
+                      <View
+                        testID={`notification-badge-${item.id}`}
+                        style={[styles.badgeCircle, { backgroundColor: badge.bg }]}
+                      >
                         <Text style={[styles.badgeIcon, { color: badge.tint }]}>
                           {badge.icon}
                         </Text>
