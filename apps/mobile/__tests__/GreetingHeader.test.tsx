@@ -7,15 +7,16 @@ describe('GreetingHeader', () => {
   it('renders greeting title, subtitle and initial balance in LedgerProvider', async () => {
     await render(
       <LedgerProvider>
-        <GreetingHeader userName="Minh" />
+        <GreetingHeader userName="Minh" today="2026-04-15" />
       </LedgerProvider>
     );
 
     expect(screen.getByText('Xin chào, Minh!')).toBeTruthy();
     expect(screen.getByText('Từng bước nhỏ. Thêm tự do.')).toBeTruthy();
-    expect(screen.getByText('Tổng số dư ghi nhận')).toBeTruthy();
+    expect(screen.getByText('Số dư còn lại trong tháng')).toBeTruthy();
     expect(screen.getByTestId('balance-amount-display')).toHaveTextContent('4.500.000 ₫');
     expect(screen.getByText('Bạn đang chi tiêu rất hợp lý')).toBeTruthy();
+    expect(screen.getByText('Còn 16 ngày trong tháng (tính cả hôm nay)')).toBeTruthy();
   });
 
   it('toggles balance visibility when eye icon is pressed', async () => {

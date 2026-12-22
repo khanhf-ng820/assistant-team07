@@ -71,6 +71,7 @@ def _build_coach_prompt(
         "start_date": report.start_date.isoformat(),
         "end_date": report.end_date.isoformat(),
         "total_expense_vnd": report.total_expense,
+        "total_income_vnd": report.total_income,
         "previous_total_expense_vnd": report.previous_total_expense,
         "change_percent": report.change_percent,
         "categories": [

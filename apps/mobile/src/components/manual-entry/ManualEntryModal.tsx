@@ -24,6 +24,7 @@ import {
   formatVietnameseDate,
   formatVND,
   shiftIsoDate,
+  type TransactionKind,
 } from '../../types/transaction';
 import { CategoryPickerModal } from './CategoryPickerModal';
 import { VirtualNumpad } from './VirtualNumpad';
@@ -45,6 +46,9 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
     closeManualEntry,
     addTransaction,
     addConfirmedExpense,
+    refreshBudgetAndGoal,
+    availableBalance,
+    isBudgetAvailable,
     selectedDate,
     dailyBudgetLimit,
     getSummaryForDate,
@@ -52,7 +56,25 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
   } = useLedger();
 
   const isModalVisible = visible ?? (isManualEntryOpen || manualEntryPrefill !== null);
+  const resetForm = (options?: {
+    kind?: TransactionKind;
+    resetCategory?: boolean;
+    clearErrors?: boolean;
+  }) => {
+    if (options?.kind !== undefined) setEntryKind(options.kind);
+    setAmountStr('0');
+    if (options?.resetCategory) setSelectedCategoryId('food');
+    setNote('');
+    if (options?.clearErrors) {
+      setValidationError(null);
+      setLargeConfirmation(null);
+    }
+  };
+
   const handleClose = () => {
+    if (entryKind === 'income') {
+      resetForm({ kind: 'expense' });
+    }
     closeManualEntry();
     onClose?.();
   };
@@ -60,6 +82,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
 
   // The local fixture preserves Figma's prefilled example.
   const [amountStr, setAmountStr] = useState(isApiConfigured ? '0' : '45000');
+  const [entryKind, setEntryKind] = useState<TransactionKind>('expense');
   const [selectedCategoryId, setSelectedCategoryId] = useState<CategoryId>('food');
   const [note, setNote] = useState(isApiConfigured ? '' : 'Cơm trưa');
   const [entryDate, setEntryDate] = useState<string>(selectedDate || '2024-07-10');
@@ -82,29 +105,36 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
   useEffect(() => {
     if (manualEntryPrefill) {
       editingSuggestion.current = true;
+      setEntryKind('expense');
       setAmountStr(manualEntryPrefill.amount);
       setSelectedCategoryId(manualEntryPrefill.categoryId);
       setNote(manualEntryPrefill.note);
     } else if (editingSuggestion.current) {
       editingSuggestion.current = false;
-      setAmountStr('0');
-      setSelectedCategoryId('food');
-      setNote('');
+      resetForm({ resetCategory: true });
     }
   }, [manualEntryPrefill]);
 
   const selectedCategory: Category = CATEGORIES[selectedCategoryId] || CATEGORIES.food;
+  const isIncome = entryKind === 'income';
   const numericAmount = parseInt(amountStr || '0', 10);
   const payload = {
-    kind: 'expense' as const,
+    kind: entryKind,
     amount: numericAmount,
-    category: selectedCategoryId,
-    note: note.trim() || null,
+    category: isIncome ? 'other' : selectedCategoryId,
+    note: note.trim() || (isIncome ? 'Thu nhập khác' : null),
     date: entryDate,
   };
   const fingerprint = JSON.stringify(payload);
   const needsLargeConfirmation = largeConfirmation === fingerprint;
-  const saveLabel = needsLargeConfirmation ? 'Xác nhận lưu khoản chi lớn' : 'Lưu khoản chi';
+  const saveLabel = needsLargeConfirmation
+    ? `Xác nhận lưu khoản ${isIncome ? 'thu' : 'chi'} lớn`
+    : `Lưu khoản ${isIncome ? 'thu' : 'chi'}`;
+
+  function changeEntryKind(kind: TransactionKind) {
+    if (kind === entryKind) return;
+    resetForm({ kind, clearErrors: true });
+  }
 
   // Virtual numpad handlers
   const handleDigitPress = (digit: string) => {
@@ -149,7 +179,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
     saving.current = true;
     setIsSaving(true);
     setValidationError(null);
-    const description = note.trim() || selectedCategory.name;
+    const description = note.trim() || (isIncome ? 'Thu nhập khác' : selectedCategory.name);
     try {
       if (isApiConfigured && auth) {
         if (pending.current?.fingerprint !== fingerprint) {
@@ -163,6 +193,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
           ...(needsLargeConfirmation ? { confirm_large_amount: true } : {}),
         });
         addConfirmedExpense(tx);
+        if (isIncome) await refreshBudgetAndGoal();
         pending.current = null;
       } else {
         const now = new Date();
@@ -170,20 +201,20 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
         const minutes = now.getMinutes().toString().padStart(2, '0');
         addTransaction({
           amount: numericAmount,
-          categoryId: selectedCategoryId,
+          kind: entryKind,
+          categoryId: isIncome ? 'other' : selectedCategoryId,
           note: description,
           date: entryDate,
           time: `${hours}:${minutes}`,
         });
       }
-      setAmountStr('0');
-      setNote('');
+      resetForm({ kind: 'expense' });
       handleClose();
     } catch (error) {
       if (isApiError(error) && error.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED') {
         setLargeConfirmation(fingerprint);
       }
-      setValidationError(isApiError(error) ? error.userMessage : 'Không thể lưu khoản chi. Vui lòng thử lại.');
+      setValidationError(isApiError(error) ? error.userMessage : `Không thể lưu khoản ${isIncome ? 'thu' : 'chi'}. Vui lòng thử lại.`);
     } finally {
       saving.current = false;
       setIsSaving(false);
@@ -216,7 +247,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
           </Pressable>
 
           <Text accessibilityRole="header" style={styles.headerTitle}>
-            Thêm khoản chi
+            {isIncome ? 'Thêm khoản thu' : 'Thêm khoản chi'}
           </Text>
           <View style={styles.headerSpacer} />
         </View>
@@ -229,12 +260,29 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
+          <View style={styles.kindRow}>
+            {(['expense', 'income'] as const).map((kind) => (
+              <Pressable
+                key={kind}
+                accessibilityRole="button"
+                accessibilityState={{ selected: entryKind === kind }}
+                disabled={isSaving}
+                onPress={() => changeEntryKind(kind)}
+                style={[styles.kindButton, entryKind === kind && styles.kindButtonActive]}
+                testID={`manual-kind-${kind}`}
+              >
+                <Text style={[styles.kindText, { color: kind === 'income' ? colors.successText : colors.danger }]}>
+                  {kind === 'income' ? '+ Khoản thu' : '− Khoản chi'}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
           {/* Amount Display Section */}
           <View style={styles.amountSection}>
-            <Text style={styles.amountLabel}>SỐ TIỀN CHI TIÊU</Text>
+            <Text style={styles.amountLabel}>{isIncome ? 'SỐ TIỀN NHẬN ĐƯỢC' : 'SỐ TIỀN CHI TIÊU'}</Text>
             <View style={styles.amountRow}>
-              <Text style={styles.amountNumberText} testID="amount-display-value">
-                {formattedAmountDisplay}
+              <Text style={[styles.amountNumberText, isIncome && { color: colors.successText }]} testID="amount-display-value">
+                {isIncome ? '+' : ''}{formattedAmountDisplay}
               </Text>
               <Text style={styles.amountCurrencyUnderlined}> ₫</Text>
             </View>
@@ -243,17 +291,21 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
             <View
               style={[
                 styles.budgetBadge,
-                remainingAfterExpense < 0 && styles.budgetBadgeOverspent,
+                !isIncome && remainingAfterExpense < 0 && styles.budgetBadgeOverspent,
               ]}
               testID="remaining-budget-badge"
             >
               <Text
                 style={[
                   styles.budgetBadgeText,
-                  remainingAfterExpense < 0 && styles.budgetBadgeTextOverspent,
+                  !isIncome && remainingAfterExpense < 0 && styles.budgetBadgeTextOverspent,
                 ]}
               >
-                {remainingAfterExpense >= 0
+                {isIncome
+                  ? isBudgetAvailable
+                    ? `Số dư sau khi nhận: ${formatVND(availableBalance + numericAmount)}`
+                    : 'Số dư sẽ được cập nhật sau khi đồng bộ'
+                  : remainingAfterExpense >= 0
                   ? `Còn ${formatVND(remainingAfterExpense)} sau khoản chi này`
                   : `Vượt ngân sách ${formatVND(Math.abs(remainingAfterExpense))} sau khoản chi này`}
               </Text>
@@ -267,7 +319,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
           {/* Form Card (Category & Note) */}
           <View style={styles.formCard}>
             {/* Category Row */}
-            <Pressable
+            {!isIncome ? <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Danh mục hiện tại: ${selectedCategory.name}. Bấm để thay đổi.`}
               onPress={() => setIsCategoryPickerOpen(true)}
@@ -291,7 +343,16 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
               </View>
 
               <Text style={styles.chevronIcon}>⌄</Text>
-            </Pressable>
+            </Pressable> : (
+              <View style={styles.kindRow}>
+                {['Làm việc', 'Được tặng', 'Nhặt được'].map((source) => (
+                  <Pressable key={source} accessibilityRole="button" accessibilityState={{ selected: note === source }} disabled={isSaving}
+                    onPress={() => setNote(source)} style={[styles.kindButton, note === source && styles.kindButtonActive]}>
+                    <Text style={styles.kindText}>{source}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
 
             {/* Inner divider */}
             <View style={styles.cardDivider} />
@@ -305,11 +366,11 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
               <View style={styles.fieldInfo}>
                 <Text style={styles.fieldLabel}>Ghi chú</Text>
                 <TextInput
-                  accessibilityLabel="Nhập ghi chú khoản chi"
+                  accessibilityLabel={isIncome ? 'Nhập ghi chú khoản thu' : 'Nhập ghi chú khoản chi'}
                   value={note}
                   onChangeText={setNote}
                   maxLength={255}
-                  placeholder="Nhập tên khoản chi..."
+                  placeholder={isIncome ? 'Ví dụ: Tiền làm thêm...' : 'Nhập tên khoản chi...'}
                   placeholderTextColor={colors.subtle}
                   style={styles.noteInput}
                   testID="manual-entry-note-input"
@@ -371,7 +432,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
         <View style={styles.saveFooter}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={isSaving ? 'Đang lưu khoản chi' : saveLabel}
+            accessibilityLabel={isSaving ? 'Đang lưu giao dịch' : saveLabel}
             accessibilityState={{ disabled: isSaving }}
             disabled={isSaving}
             onPress={handleSave}
@@ -380,7 +441,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
               isSaving && styles.saveButtonDisabled,
               pressed && styles.pressed,
             ]}
-            testID="submit-expense-button"
+            testID={isIncome ? 'submit-income-button' : 'submit-expense-button'}
           >
             <Text style={styles.saveCheckIcon}>✓</Text>
             <Text style={styles.saveButtonText}>
@@ -448,6 +509,13 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
     paddingBottom: 24,
     gap: 10,
   },
+  kindRow: { flexDirection: 'row', gap: 6 },
+  kindButton: {
+    flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center',
+    borderRadius: 12, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface,
+  },
+  kindButtonActive: { backgroundColor: colors.primaryTint, borderColor: colors.primary },
+  kindText: { ...type.captionBold, color: colors.text, textAlign: 'center' },
   amountSection: {
     alignItems: 'center',
     paddingVertical: 8,

@@ -55,7 +55,7 @@ export function SpendingChartsCard({
   const colors = useComponentColors();
   const styles = useThemedStyles(makeStyles);
   const SEGMENT_PALETTE = [colors.primary, colors.blue, colors.amber, colors.accentPink, colors.emerald, colors.accentPurple, colors.muted];
-  const maxBar = Math.max(1, ...report.bars.map((b) => b.total_expense));
+  const maxBar = Math.max(1, ...report.bars.map((b) => Math.max(b.total_expense, b.total_income)));
 
   return (
     <View style={styles.container}>
@@ -89,24 +89,32 @@ export function SpendingChartsCard({
 
       <View style={styles.card} testID="spending-bar-chart">
         <View style={styles.cardHeader}>
-          <Text style={styles.cardTitle}>Biểu đồ chi tiêu</Text>
-          <Text style={styles.totalAmount} testID="report-total-expense">
-            {formatVnd(report.total_expense)}
-          </Text>
+          <Text style={styles.cardTitle}>Biểu đồ thu chi</Text>
+        </View>
+        <View style={styles.flowTotals}>
+          <View style={styles.flowTotal}>
+            <Text style={styles.flowLabel}>Tổng thu</Text>
+            <Text style={styles.incomeTotal} testID="report-total-income">+{formatVnd(report.total_income)}</Text>
+          </View>
+          <View style={styles.flowTotal}>
+            <Text style={styles.flowLabel}>Tổng chi</Text>
+            <Text style={styles.totalAmount} testID="report-total-expense">{formatVnd(report.total_expense)}</Text>
+          </View>
         </View>
         <View style={styles.barsRow}>
           {report.bars.map((bar, idx) => {
-            const heightPct = Math.round((bar.total_expense / maxBar) * 100);
-            const barHeight = bar.total_expense > 0 ? Math.max(8, Math.round((heightPct / 100) * 96)) : 4;
+            const barHeight = bar.total_expense > 0 ? Math.max(4, Math.round((bar.total_expense / maxBar) * 96)) : 0;
+            const incomeHeight = bar.total_income > 0 ? Math.max(4, Math.round((bar.total_income / maxBar) * 96)) : 0;
             return (
               <View key={`${bar.label}-${idx}`} style={styles.barCol} testID={`bar-col-${bar.label}`}>
-                <View style={styles.barTrack}>
+                <View style={styles.barTrack} accessibilityLabel={`${bar.label}: thu ${formatVnd(bar.total_income)}, chi ${formatVnd(bar.total_expense)}`}>
+                  <View style={[styles.barFill, styles.incomeBar, { height: incomeHeight }]} testID={`income-bar-${bar.label}`} />
                   <View
                     style={[
                       styles.barFill,
                       { height: barHeight },
-                      bar.total_expense === 0 && styles.barEmpty,
                     ]}
+                    testID={`expense-bar-${bar.label}`}
                   />
                 </View>
                 <Text style={styles.barLabel} numberOfLines={1}>
@@ -223,7 +231,11 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
   },
   cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   cardTitle: { ...type.bodyBold, color: colors.text, fontSize: 15, fontWeight: '700' },
-  totalAmount: { ...type.bodyBold, color: colors.primary, fontSize: 15, fontWeight: '700' },
+  totalAmount: { ...type.bodyBold, color: colors.danger, fontSize: 15, fontWeight: '700' },
+  flowTotals: { flexDirection: 'row', gap: 8 },
+  flowTotal: { flex: 1, gap: 3, minWidth: 0 },
+  flowLabel: { ...type.caption, color: colors.muted },
+  incomeTotal: { ...type.bodyBold, color: colors.successText, fontSize: 15 },
   barsRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
@@ -233,9 +245,9 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
     paddingTop: 8,
   },
   barCol: { flex: 1, alignItems: 'center', gap: 6 },
-  barTrack: { flex: 1, justifyContent: 'flex-end', width: '100%', alignItems: 'center' },
-  barFill: { width: '70%', maxWidth: 22, borderRadius: 6, backgroundColor: colors.primary },
-  barEmpty: { backgroundColor: colors.border },
+  barTrack: { flex: 1, flexDirection: 'row', justifyContent: 'center', width: '100%', alignItems: 'flex-end', gap: 2 },
+  barFill: { width: '36%', maxWidth: 16, borderRadius: 4, backgroundColor: colors.danger },
+  incomeBar: { backgroundColor: colors.successText },
   barLabel: { ...type.caption, color: colors.muted, fontSize: 11 },
   donutSummary: { alignItems: 'center', gap: 12 },
   donutRing: {

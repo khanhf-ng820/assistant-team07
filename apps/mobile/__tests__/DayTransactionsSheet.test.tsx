@@ -5,6 +5,21 @@ import { DayTransactionsSheet } from '../src/components/calendar/DayTransactions
 import { LedgerProvider } from '../src/context/LedgerContext';
 
 describe('DayTransactionsSheet', () => {
+  it('shows income separately without adding it to the daily expenditure', async () => {
+    await render(
+      <LedgerProvider initialDate="2024-07-10" initialTransactions={[
+        { id: 'received', kind: 'income', amount: 500000, categoryId: 'other', note: 'Được tặng', date: '2024-07-10', time: '10:00', createdAt: '2024-07-10T03:00:00Z' },
+        { id: 'spent', kind: 'expense', amount: 50000, categoryId: 'food', note: 'Ăn trưa', date: '2024-07-10', time: '12:00', createdAt: '2024-07-10T05:00:00Z' },
+      ]}>
+        <DayTransactionsSheet visible />
+      </LedgerProvider>
+    );
+    expect(screen.getByTestId('day-total-amount')).toHaveTextContent('50.000 ₫');
+    expect(screen.getByTestId('day-total-income')).toHaveTextContent('+500.000 ₫');
+    expect(screen.getByTestId('transaction-item-received')).toHaveTextContent(/\+500\.000 ₫/);
+    expect(screen.getByTestId('transaction-item-spent')).toHaveTextContent(/−50\.000 ₫/);
+  });
+
   afterEach(() => {
     jest.restoreAllMocks();
   });
@@ -18,19 +33,19 @@ describe('DayTransactionsSheet', () => {
       </LedgerProvider>
     );
 
-    expect(screen.getByText('Chi tiêu ngày đã chọn')).toBeTruthy();
+    expect(screen.getByText('Thu chi ngày đã chọn')).toBeTruthy();
     expect(screen.getByTestId('day-total-amount')).toHaveTextContent('290.000 ₫');
     expect(screen.getByText('3 khoản chi')).toBeTruthy();
 
     // Verify all 3 itemized transactions matching Figma Page 18
     expect(screen.getByText('Cơm trưa')).toBeTruthy();
-    expect(screen.getByText('65.000 ₫')).toBeTruthy();
+    expect(screen.getByText('−65.000 ₫')).toBeTruthy();
 
     expect(screen.getByText('GrabBike')).toBeTruthy();
-    expect(screen.getByText('45.000 ₫')).toBeTruthy();
+    expect(screen.getByText('−45.000 ₫')).toBeTruthy();
 
     expect(screen.getByText('Áo thun')).toBeTruthy();
-    expect(screen.getByText('180.000 ₫')).toBeTruthy();
+    expect(screen.getByText('−180.000 ₫')).toBeTruthy();
 
     // Close button triggers callback
     await fireEvent.press(screen.getByTestId('close-day-sheet'));

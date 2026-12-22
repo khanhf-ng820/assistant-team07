@@ -6,7 +6,7 @@ import type {
   SpendingReportResponse,
 } from '../api/contracts';
 import { formatVnd } from '../format';
-import { CATEGORIES, type CategoryId, type Transaction } from '../types/transaction';
+import { CATEGORIES, isIncomeTransaction, type CategoryId, type Transaction } from '../types/transaction';
 
 const WEEKDAY_LABELS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'] as const;
 
@@ -100,9 +100,11 @@ function buildBars(period: ReportPeriod, startIso: string, endIso: string, txs: 
     start_date: b.start,
     end_date: b.end,
     total_expense: txs
-      .filter((t) => t.date >= b.start && t.date <= b.end)
+      .filter((t) => !isIncomeTransaction(t) && t.date >= b.start && t.date <= b.end)
       .reduce((sum, t) => sum + t.amount, 0),
-    total_income: 0,
+    total_income: txs
+      .filter((t) => isIncomeTransaction(t) && t.date >= b.start && t.date <= b.end)
+      .reduce((sum, t) => sum + t.amount, 0),
   }));
 }
 
@@ -119,17 +121,20 @@ export function buildLocalSpendingReport(
   const inPeriod = transactions.filter((t) => t.date >= start && t.date <= end);
   const inPrev = transactions.filter((t) => t.date >= prevStart && t.date <= prevEnd);
 
-  const totalExpense = inPeriod.reduce((sum, t) => sum + t.amount, 0);
-  const prevTotalExpense = inPrev.reduce((sum, t) => sum + t.amount, 0);
+  const periodExpenses = inPeriod.filter((t) => !isIncomeTransaction(t));
+  const previousExpenses = inPrev.filter((t) => !isIncomeTransaction(t));
+  const totalExpense = periodExpenses.reduce((sum, t) => sum + t.amount, 0);
+  const totalIncome = inPeriod.filter((t) => isIncomeTransaction(t)).reduce((sum, t) => sum + t.amount, 0);
+  const prevTotalExpense = previousExpenses.reduce((sum, t) => sum + t.amount, 0);
 
   const catTotals = new Map<string, number>();
-  for (const t of inPeriod) {
+  for (const t of periodExpenses) {
     const name = resolveCategoryName(t.categoryId);
     catTotals.set(name, (catTotals.get(name) ?? 0) + t.amount);
   }
 
   const prevCatTotals = new Map<string, number>();
-  for (const t of inPrev) {
+  for (const t of previousExpenses) {
     const name = resolveCategoryName(t.categoryId);
     prevCatTotals.set(name, (prevCatTotals.get(name) ?? 0) + t.amount);
   }
@@ -259,7 +264,7 @@ export function buildLocalSpendingReport(
     start_date: start,
     end_date: end,
     total_expense: totalExpense,
-    total_income: 0,
+    total_income: totalIncome,
     previous_total_expense: prevTotalExpense,
     change_percent:
       prevTotalExpense > 0

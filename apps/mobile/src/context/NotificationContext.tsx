@@ -36,6 +36,7 @@ import {
   ReminderPreferencesStorage,
   ReminderStorageError,
 } from '../notifications/localNotifications';
+import { isIncomeTransaction } from '../types/transaction';
 import { useLedger } from './LedgerContext';
 
 export interface PushDispatchRecord {
@@ -480,9 +481,11 @@ export function NotificationProvider({
     transactions,
   ]);
 
+  const hasConfirmedExpenseToday = activeSummary.transactions.some((tx) => !isIncomeTransaction(tx));
+
   // Trigger or cancel same-day evening check-in notification based on live confirmed expenses
   useEffect(() => {
-    if (activeSummary.transactions.length > 0) {
+    if (hasConfirmedExpenseToday) {
       const existingId = eveningCheckInNotificationByDateRef.current[selectedDate];
       if (existingId) {
         delete eveningCheckInNotificationByDateRef.current[selectedDate];
@@ -526,9 +529,9 @@ export function NotificationProvider({
       });
     });
   }, [
-    activeSummary.transactions.length,
     adapter,
     eveningCheckInAlert,
+    hasConfirmedExpenseToday,
     permissionStatus,
     preferences.enabled,
     selectedDate,

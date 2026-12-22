@@ -34,7 +34,7 @@ describe('Quick-capture deep-link to save performance and repeat flows', () => {
     expect(screen.queryByText('Thêm khoản chi')).toBeNull();
     expect(screen).toHavePathname('/');
     expect(screen.getByRole('tab', { name: 'Menu' })).toBeSelected();
-    expect(screen.getByTestId('hub-metric-budget')).toHaveTextContent('4.455.000 ₫');
+    expect(screen.getByTestId('hub-metric-budget')).toHaveTextContent('235.000 ₫');
 
     // Launch carenta://capture/manual a second time in the same session and enter 25.000 đ
     await act(async () => {
@@ -51,7 +51,7 @@ describe('Quick-capture deep-link to save performance and repeat flows', () => {
     expect(screen.queryByText('Thêm khoản chi')).toBeNull();
     expect(screen).toHavePathname('/');
     expect(screen.getByRole('tab', { name: 'Menu' })).toBeSelected();
-    expect(screen.getByTestId('hub-metric-budget')).toHaveTextContent('4.430.000 ₫');
+    expect(screen.getByTestId('hub-metric-budget')).toHaveTextContent('210.000 ₫');
     expect(elapsedMs).toBeLessThan(CAPTURE_LIMIT_MS);
   });
 });

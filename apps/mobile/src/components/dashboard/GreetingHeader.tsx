@@ -4,6 +4,8 @@ import { useLedger } from '../../context/LedgerContext';
 import { useThemeMode } from '../../context/ThemeContext';
 import { type } from '../../theme';
 import { formatVND } from '../../types/transaction';
+import { daysRemainingInMonth } from '../../onboarding/financialOnboarding';
+import { todayInVietnam } from '../../savings/goal';
 import { PressableScale } from '../PressableScale';
 import { ThemeToggleButton } from '../ThemeToggleButton';
 import { AppIcon } from '../AppIcon';
@@ -11,6 +13,7 @@ import { PiggyMascot } from '../PiggyIllustration';
 
 interface GreetingHeaderProps {
   userName?: string;
+  today?: string;
   onWalletPress?: () => void;
   onNotificationsPress?: () => void;
   onProfilePress?: () => void;
@@ -19,12 +22,14 @@ interface GreetingHeaderProps {
 
 export function GreetingHeader({
   userName = 'Minh',
+  today,
   onWalletPress,
   onNotificationsPress,
   onProfilePress,
   showThemeToggle = true,
 }: GreetingHeaderProps) {
   const { availableBalance, isBalanceVisible, toggleBalanceVisibility } = useLedger();
+  const daysLeft = daysRemainingInMonth(today ?? todayInVietnam());
   const { palette } = useThemeMode();
   const isNegativeBalance = availableBalance < 0;
 
@@ -111,7 +116,7 @@ export function GreetingHeader({
         </View>
       </View>
 
-      {/* Recorded Balance Card (labeled 'Tổng số dư ghi nhận' per carenta-implementation-plan §4 line 119) */}
+      {/* Recorded Balance Card (displays availableBalance labeled 'Số dư còn lại trong tháng') */}
       <View
         style={[
           styles.balanceCard,
@@ -125,7 +130,7 @@ export function GreetingHeader({
       >
         <View style={styles.cardHeaderRow}>
           <Text style={[styles.balanceLabel, { color: palette.muted }]}>
-            Tổng số dư ghi nhận
+            Số dư còn lại trong tháng
           </Text>
           <PressableScale
             accessibilityRole="button"
@@ -181,7 +186,7 @@ export function GreetingHeader({
                 : 'Bạn đang chi tiêu rất hợp lý'}
             </Text>
             <Text style={[styles.statusSubtitle, { color: palette.subtle }]}>
-              Cập nhật 2 phút trước
+              Còn {daysLeft} ngày trong tháng (tính cả hôm nay)
             </Text>
           </View>
         </View>

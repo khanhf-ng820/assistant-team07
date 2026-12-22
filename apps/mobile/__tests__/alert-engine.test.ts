@@ -20,6 +20,7 @@ function makeSummary(overrides: Partial<DailyExpenseSummary> = {}): DailyExpense
     month: 7,
     year: 2024,
     totalSpent: 0,
+    totalIncome: 0,
     isOverBudget: false,
     status: 'empty',
     transactions: [],

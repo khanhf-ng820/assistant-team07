@@ -11,6 +11,7 @@ import TransactionsHistoryScreen from '../app/transactions';
 import { GreetingHeader } from '../src/components/dashboard/GreetingHeader';
 import { HomeAiHubSection } from '../src/components/dashboard/HomeAiHubSection';
 import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
+import * as goalModule from '../src/savings/goal';
 import { type Transaction } from '../src/types/transaction';
 
 jest.mock('expo-notifications', () => ({
@@ -28,7 +29,7 @@ describe('HomeAiHubSection (Issue #161)', () => {
     );
 
     expect(screen.getByRole('header', { name: 'Trung tâm tài chính AI của bạn' })).toBeVisible();
-    expect(screen.getByTestId('hub-metric-budget')).toHaveTextContent('4.500.000 ₫');
+    expect(screen.getByTestId('hub-metric-budget')).toHaveTextContent('280.000 ₫');
     expect(screen.getByTestId('hub-metric-spent')).toBeTruthy();
     expect(screen.getByTestId('hub-metric-piggy')).toHaveTextContent('0 ₫');
     expect(screen.queryByText(/68%/)).toBeNull();
@@ -47,7 +48,7 @@ describe('HomeAiHubSection (Issue #161)', () => {
       </LedgerProvider>
     );
 
-    expect(screen.getByTestId('hub-metric-budget')).toHaveTextContent('4.500.000 ₫');
+    expect(screen.getByTestId('hub-metric-budget')).toHaveTextContent('280.000 ₫');
     await fireEvent.press(screen.getByTestId('toggle-balance-visibility'));
     expect(screen.getByTestId('hub-metric-budget')).toHaveTextContent('•••••••• ₫');
   });
@@ -106,6 +107,7 @@ describe('HomeAiHubSection (Issue #161)', () => {
       'hub-recent-tx-mid-exp',
     ]);
     expect(screen.getByText('+1.500.000 ₫')).toBeVisible();
+    expect(screen.getByText('−40.000 ₫')).toBeVisible();
     expect(screen.queryByTestId('hub-recent-tx-old-exp')).toBeNull();
   });
 
@@ -144,6 +146,63 @@ describe('HomeAiHubSection (Issue #161)', () => {
     await fireEvent.press(screen.getByTestId('apply-hub-goal'));
     expect(screen.getByTestId('hub-metric-piggy')).toHaveTextContent('4.000.000 ₫');
     expect(screen.getByText(/Laptop học tập.*40%/)).toBeVisible();
+  });
+
+  it('shows the remaining daily allowance after today\'s spending (230,807 - 79,000 = 151,807)', async () => {
+    const todaySpy = jest.spyOn(goalModule, 'todayInVietnam').mockReturnValue('2024-07-01');
+    const todayTransactions: Transaction[] = [
+      {
+        id: 'spent-today',
+        amount: 79_000,
+        categoryId: 'food',
+        note: 'Ăn uống hôm nay',
+        date: '2024-07-01',
+        time: '09:00',
+        createdAt: '2024-07-01T02:00:00.000Z',
+      },
+    ];
+    function BudgetSetupHarness() {
+      const { applyOnboardingProfile } = useLedger();
+      return (
+        <Pressable
+          testID="apply-daily-allowance"
+          onPress={() => {
+            void applyOnboardingProfile(
+              {
+                monthlyAllowanceVnd: 7_155_017, // 31 days remaining -> 230,807 VND/day
+                commitments: [],
+                goal: {
+                  title: 'Quỹ kiểm tra',
+                  targetVnd: 0,
+                  initialSavedVnd: 0,
+                  deadline: '2025-01-01',
+                },
+                completedAt: '2024-07-01T00:00:00.000Z',
+              },
+              '2024-07-01'
+            );
+          }}
+        >
+          <Text>Thiết lập</Text>
+        </Pressable>
+      );
+    }
+
+    try {
+      await render(
+        <LedgerProvider initialDate="2024-07-01" initialTransactions={todayTransactions}>
+          <BudgetSetupHarness />
+          <HomeAiHubSection />
+        </LedgerProvider>
+      );
+
+      await fireEvent.press(screen.getByTestId('apply-daily-allowance'));
+      expect(screen.getByText('Ngân sách trong ngày')).toBeVisible();
+      expect(screen.getByTestId('hub-metric-spent')).toHaveTextContent('79.000 ₫');
+      expect(screen.getByTestId('hub-metric-budget')).toHaveTextContent('151.807 ₫');
+    } finally {
+      todaySpy.mockRestore();
+    }
   });
 
   it('shows empty state when LedgerProvider has empty initialTransactions', async () => {

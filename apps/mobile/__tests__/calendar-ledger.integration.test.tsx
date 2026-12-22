@@ -57,7 +57,7 @@ it('opens the full calendar, navigates months and shows the selected day ledger'
   expect(screen.getByTestId('selected-day-label')).toHaveTextContent('Thứ Tư, 10 tháng 7, 2024');
   expect(screen.getByText('3 khoản chi')).toBeVisible();
   expect(screen.getByTestId('day-total-amount')).toHaveTextContent('290.000 ₫');
-  for (const amount of ['65.000 ₫', '45.000 ₫', '180.000 ₫']) {
+  for (const amount of ['−65.000 ₫', '−45.000 ₫', '−180.000 ₫']) {
     expect(screen.getByText(amount)).toBeVisible();
   }
 });

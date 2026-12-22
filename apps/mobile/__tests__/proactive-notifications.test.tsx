@@ -92,6 +92,21 @@ function HarnessControls() {
         <Text>Day 16</Text>
       </Pressable>
       <Pressable
+        testID="log-income-on-day-16"
+        onPress={() =>
+          addTransaction({
+            amount: 500000,
+            kind: 'income',
+            categoryId: 'other',
+            note: 'Được tặng',
+            date: '2024-07-16',
+            time: '18:00',
+          })
+        }
+      >
+        <Text>Add 500k income on Day 16</Text>
+      </Pressable>
+      <Pressable
         testID="log-overspending-on-day-9"
         onPress={() =>
           addTransaction({
@@ -279,6 +294,11 @@ describe('Phase 3 proactive push notifications & overspending alert UI', () => {
         })
       );
     });
+
+    // Recording an income-only entry keeps evening check-in active and does not cancel reminder
+    await fireEvent.press(screen.getByTestId('log-income-on-day-16'));
+    expect(screen.getByTestId('alert-banner-evening_checkin')).toBeVisible();
+    expect(adapter.cancelScheduledNotification).not.toHaveBeenCalled();
 
     // Recording an expense clears the evening alert and cancels same-day notification
     await fireEvent.press(screen.getByTestId('log-expense-on-day-16'));
