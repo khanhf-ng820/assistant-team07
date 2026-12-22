@@ -1,4 +1,7 @@
+import type { TransactionKind } from '../api/contracts';
+
 export { formatVnd as formatVND } from '../format';
+export type { TransactionKind };
 
 export type CategoryId =
   | 'food'
@@ -21,12 +24,16 @@ export interface Category {
 export interface Transaction {
   id: string;
   amount: number;
-  kind?: 'expense' | 'income';
+  kind?: TransactionKind;
   categoryId: CategoryId;
   note: string;
   date: string; // ISO format: 'YYYY-MM-DD'
   time: string; // 'HH:mm'
   createdAt: string;
+}
+
+export function isIncomeTransaction(tx: { kind?: TransactionKind }): boolean {
+  return tx.kind === 'income';
 }
 
 export interface DailyExpenseSummary {

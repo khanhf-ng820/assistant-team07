@@ -6,7 +6,7 @@ import type {
   SpendingReportResponse,
 } from '../api/contracts';
 import { formatVnd } from '../format';
-import { CATEGORIES, type CategoryId, type Transaction } from '../types/transaction';
+import { CATEGORIES, isIncomeTransaction, type CategoryId, type Transaction } from '../types/transaction';
 
 const WEEKDAY_LABELS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'] as const;
 
@@ -100,10 +100,10 @@ function buildBars(period: ReportPeriod, startIso: string, endIso: string, txs: 
     start_date: b.start,
     end_date: b.end,
     total_expense: txs
-      .filter((t) => t.kind !== 'income' && t.date >= b.start && t.date <= b.end)
+      .filter((t) => !isIncomeTransaction(t) && t.date >= b.start && t.date <= b.end)
       .reduce((sum, t) => sum + t.amount, 0),
     total_income: txs
-      .filter((t) => t.kind === 'income' && t.date >= b.start && t.date <= b.end)
+      .filter((t) => isIncomeTransaction(t) && t.date >= b.start && t.date <= b.end)
       .reduce((sum, t) => sum + t.amount, 0),
   }));
 }
@@ -121,10 +121,10 @@ export function buildLocalSpendingReport(
   const inPeriod = transactions.filter((t) => t.date >= start && t.date <= end);
   const inPrev = transactions.filter((t) => t.date >= prevStart && t.date <= prevEnd);
 
-  const periodExpenses = inPeriod.filter((t) => t.kind !== 'income');
-  const previousExpenses = inPrev.filter((t) => t.kind !== 'income');
+  const periodExpenses = inPeriod.filter((t) => !isIncomeTransaction(t));
+  const previousExpenses = inPrev.filter((t) => !isIncomeTransaction(t));
   const totalExpense = periodExpenses.reduce((sum, t) => sum + t.amount, 0);
-  const totalIncome = inPeriod.filter((t) => t.kind === 'income').reduce((sum, t) => sum + t.amount, 0);
+  const totalIncome = inPeriod.filter((t) => isIncomeTransaction(t)).reduce((sum, t) => sum + t.amount, 0);
   const prevTotalExpense = previousExpenses.reduce((sum, t) => sum + t.amount, 0);
 
   const catTotals = new Map<string, number>();

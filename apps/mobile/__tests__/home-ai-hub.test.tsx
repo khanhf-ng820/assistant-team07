@@ -107,6 +107,7 @@ describe('HomeAiHubSection (Issue #161)', () => {
       'hub-recent-tx-mid-exp',
     ]);
     expect(screen.getByText('+1.500.000 ₫')).toBeVisible();
+    expect(screen.getByText('−40.000 ₫')).toBeVisible();
     expect(screen.queryByTestId('hub-recent-tx-old-exp')).toBeNull();
   });
 

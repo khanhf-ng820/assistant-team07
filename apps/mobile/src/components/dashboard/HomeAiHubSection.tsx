@@ -6,9 +6,9 @@ import { useThemeMode } from '../../context/ThemeContext';
 import {
   DAILY_BUDGET_LIMIT,
 } from '../../fixtures/initialLedger';
-import { todayInVietnam } from '../../savings/goal';
+import { progressPercent, todayInVietnam } from '../../savings/goal';
 import { radius, spacing, typography, type ThemePalette } from '../../theme';
-import { CATEGORIES, formatVND } from '../../types/transaction';
+import { CATEGORIES, formatVND, isIncomeTransaction } from '../../types/transaction';
 import { AppIcon, CATEGORY_ICONS, type AppIconName } from '../AppIcon';
 import { PressableScale } from '../PressableScale';
 
@@ -69,10 +69,7 @@ export function HomeAiHubSection({
       return `Hôm nay bạn đã vượt hạn mức ${formatVND(Math.abs(remainingToday))}. Hãy ưu tiên các khoản thiết yếu trong phần còn lại của ngày.`;
     }
     if (activeGoal && activeGoal.target_amount > 0) {
-      const goalPct = Math.min(
-        100,
-        Math.floor((Math.max(0, piggyBankVnd) / activeGoal.target_amount) * 100)
-      );
+      const goalPct = progressPercent(activeGoal.target_amount, piggyBankVnd);
       return `Còn ${formatVND(dailySpendable)} cho chi tiêu hôm nay. Giữ nhịp hiện tại giúp bạn tiến gần mục tiêu "${activeGoal.title}" (${goalPct}%).`;
     }
     return `Còn ${formatVND(dailySpendable)} cho chi tiêu hôm nay. Hãy thiết lập mục tiêu Heo đất để AI theo dõi tiến độ tiết kiệm.`;
@@ -121,7 +118,7 @@ export function HomeAiHubSection({
   ];
 
   const progress = activeGoal && activeGoal.target_amount > 0
-    ? Math.min(100, Math.floor((piggyBankVnd / activeGoal.target_amount) * 100))
+    ? progressPercent(activeGoal.target_amount, piggyBankVnd)
     : null;
 
   return (
@@ -279,7 +276,7 @@ export function HomeAiHubSection({
           <View style={styles.txList}>
             {recentTransactions.map((tx) => {
               const cat = CATEGORIES[tx.categoryId] ?? CATEGORIES.other;
-              const isIncome = tx.kind === 'income';
+              const isIncome = isIncomeTransaction(tx);
               const icon: AppIconName = isIncome
                 ? 'wallet'
                 : (CATEGORY_ICONS[tx.categoryId] ?? 'receipt');
@@ -293,7 +290,7 @@ export function HomeAiHubSection({
                     <Text style={styles.txMeta}>{tx.time} · {tx.date}</Text>
                   </View>
                   <Text style={[styles.txAmount, isIncome && styles.txAmountIncome]}>
-                    {isIncome ? '+' : '-'}{formatVND(tx.amount)}
+                    {isIncome ? '+' : '−'}{formatVND(tx.amount)}
                   </Text>
                 </View>
               );

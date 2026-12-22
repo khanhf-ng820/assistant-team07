@@ -12,7 +12,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLedger } from '../../context/LedgerContext';
 import { type } from '../../theme';
 import { type ComponentColors, useComponentColors, useThemedStyles } from '../../context/ThemeContext';
-import { CATEGORIES, formatVietnameseDate, formatVND } from '../../types/transaction';
+import {
+  CATEGORIES,
+  formatVietnameseDate,
+  formatVND,
+  isIncomeTransaction,
+} from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
 
 interface DayTransactionsSheetProps {
@@ -102,7 +107,7 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
             <View style={styles.summaryLeft}>
               <Text style={styles.summaryLabel}>Tổng chi trong ngày</Text>
               <Text style={styles.summaryCount}>
-                {transactions.filter((tx) => tx.kind !== 'income').length} khoản chi
+                {transactions.filter((tx) => !isIncomeTransaction(tx)).length} khoản chi
               </Text>
             </View>
             <View style={styles.summaryRight}>
@@ -137,7 +142,7 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
             ) : (
               transactions.map((tx) => {
                 const category = CATEGORIES[tx.categoryId] || CATEGORIES.other;
-                const isIncome = tx.kind === 'income';
+                const isIncome = isIncomeTransaction(tx);
                 return (
                   <View
                     key={tx.id}

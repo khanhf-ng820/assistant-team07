@@ -24,6 +24,7 @@ import {
   formatVietnameseDate,
   formatVND,
   shiftIsoDate,
+  type TransactionKind,
 } from '../../types/transaction';
 import { CategoryPickerModal } from './CategoryPickerModal';
 import { VirtualNumpad } from './VirtualNumpad';
@@ -55,11 +56,24 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
   } = useLedger();
 
   const isModalVisible = visible ?? (isManualEntryOpen || manualEntryPrefill !== null);
+  const resetForm = (options?: {
+    kind?: TransactionKind;
+    resetCategory?: boolean;
+    clearErrors?: boolean;
+  }) => {
+    if (options?.kind !== undefined) setEntryKind(options.kind);
+    setAmountStr('0');
+    if (options?.resetCategory) setSelectedCategoryId('food');
+    setNote('');
+    if (options?.clearErrors) {
+      setValidationError(null);
+      setLargeConfirmation(null);
+    }
+  };
+
   const handleClose = () => {
     if (entryKind === 'income') {
-      setEntryKind('expense');
-      setAmountStr('0');
-      setNote('');
+      resetForm({ kind: 'expense' });
     }
     closeManualEntry();
     onClose?.();
@@ -68,7 +82,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
 
   // The local fixture preserves Figma's prefilled example.
   const [amountStr, setAmountStr] = useState(isApiConfigured ? '0' : '45000');
-  const [entryKind, setEntryKind] = useState<'expense' | 'income'>('expense');
+  const [entryKind, setEntryKind] = useState<TransactionKind>('expense');
   const [selectedCategoryId, setSelectedCategoryId] = useState<CategoryId>('food');
   const [note, setNote] = useState(isApiConfigured ? '' : 'Cơm trưa');
   const [entryDate, setEntryDate] = useState<string>(selectedDate || '2024-07-10');
@@ -97,9 +111,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
       setNote(manualEntryPrefill.note);
     } else if (editingSuggestion.current) {
       editingSuggestion.current = false;
-      setAmountStr('0');
-      setSelectedCategoryId('food');
-      setNote('');
+      resetForm({ resetCategory: true });
     }
   }, [manualEntryPrefill]);
 
@@ -119,13 +131,9 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
     ? `Xác nhận lưu khoản ${isIncome ? 'thu' : 'chi'} lớn`
     : `Lưu khoản ${isIncome ? 'thu' : 'chi'}`;
 
-  function changeEntryKind(kind: 'expense' | 'income') {
+  function changeEntryKind(kind: TransactionKind) {
     if (kind === entryKind) return;
-    setEntryKind(kind);
-    setAmountStr('0');
-    setNote('');
-    setValidationError(null);
-    setLargeConfirmation(null);
+    resetForm({ kind, clearErrors: true });
   }
 
   // Virtual numpad handlers
@@ -200,9 +208,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
           time: `${hours}:${minutes}`,
         });
       }
-      setAmountStr('0');
-      setNote('');
-      setEntryKind('expense');
+      resetForm({ kind: 'expense' });
       handleClose();
     } catch (error) {
       if (isApiError(error) && error.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED') {

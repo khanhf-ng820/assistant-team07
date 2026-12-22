@@ -2,6 +2,7 @@ import {
   CategoryId,
   DailyExpenseSummary,
   formatIsoDate,
+  isIncomeTransaction,
   MonthlyBudgetSummary,
   parseIsoDate,
   Transaction,
@@ -64,8 +65,8 @@ export function buildDailyExpenseSummary(
   dailyBudgetLimit: number = DAILY_BUDGET_LIMIT
 ): DailyExpenseSummary {
   const { year, month, day } = parseIsoDate(date);
-  const totalSpent = transactionsForDate.reduce((sum, tx) => tx.kind === 'income' ? sum : sum + tx.amount, 0);
-  const totalIncome = transactionsForDate.reduce((sum, tx) => tx.kind === 'income' ? sum + tx.amount : sum, 0);
+  const totalSpent = transactionsForDate.reduce((sum, tx) => (isIncomeTransaction(tx) ? sum : sum + tx.amount), 0);
+  const totalIncome = transactionsForDate.reduce((sum, tx) => (isIncomeTransaction(tx) ? sum + tx.amount : sum), 0);
   const isOverBudget = totalSpent > dailyBudgetLimit;
 
   return {

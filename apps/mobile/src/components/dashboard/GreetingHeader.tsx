@@ -13,6 +13,7 @@ import { PiggyMascot } from '../PiggyIllustration';
 
 interface GreetingHeaderProps {
   userName?: string;
+  today?: string;
   onWalletPress?: () => void;
   onNotificationsPress?: () => void;
   onProfilePress?: () => void;
@@ -21,13 +22,14 @@ interface GreetingHeaderProps {
 
 export function GreetingHeader({
   userName = 'Minh',
+  today,
   onWalletPress,
   onNotificationsPress,
   onProfilePress,
   showThemeToggle = true,
 }: GreetingHeaderProps) {
   const { availableBalance, isBalanceVisible, toggleBalanceVisibility } = useLedger();
-  const daysLeft = daysRemainingInMonth(todayInVietnam());
+  const daysLeft = daysRemainingInMonth(today ?? todayInVietnam());
   const { palette } = useThemeMode();
   const isNegativeBalance = availableBalance < 0;
 
@@ -114,7 +116,7 @@ export function GreetingHeader({
         </View>
       </View>
 
-      {/* Recorded Balance Card (labeled 'Tổng số dư ghi nhận' per carenta-implementation-plan §4 line 119) */}
+      {/* Recorded Balance Card (displays availableBalance labeled 'Số dư còn lại trong tháng') */}
       <View
         style={[
           styles.balanceCard,

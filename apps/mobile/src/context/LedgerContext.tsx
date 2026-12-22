@@ -45,6 +45,7 @@ import {
   CategoryId,
   DailyExpenseSummary,
   formatVND,
+  isIncomeTransaction,
   MonthlyBudgetSummary,
   parseIsoDate,
   Transaction,
@@ -84,14 +85,14 @@ export function computeAllocatablePool(
 
 function computeNetCashDelta(transactions: readonly Transaction[]): number {
   return transactions.reduce(
-    (sum, tx) => sum + (tx.kind === 'income' ? tx.amount : -tx.amount),
+    (sum, tx) => sum + (isIncomeTransaction(tx) ? tx.amount : -tx.amount),
     0
   );
 }
 
 function computeExpenseForDate(transactions: readonly Transaction[], date: string): number {
   return transactions.reduce(
-    (sum, tx) => (tx.kind !== 'income' && tx.date === date ? sum + tx.amount : sum),
+    (sum, tx) => (!isIncomeTransaction(tx) && tx.date === date ? sum + tx.amount : sum),
     0
   );
 }
@@ -284,7 +285,7 @@ export function LedgerProvider({
     };
   });
   const transactions = useMemo(
-    () => allTransactions.filter((tx) => tx.kind !== 'income'),
+    () => allTransactions.filter((tx) => !isIncomeTransaction(tx)),
     [allTransactions]
   );
   const [dailyBudgetLimit, setDailyBudgetLimit] = useState<number>(DAILY_BUDGET_LIMIT);
@@ -923,7 +924,8 @@ export function LedgerProvider({
         ...previous,
         transactions: [newTx, ...previous.transactions],
       }));
-      if (txData.kind === 'income') {
+      // Synchronous local mutation has no server refresh, so recompute immediately for income.
+      if (isIncomeTransaction(txData)) {
         recomputeDailyBudgetForTransactions([newTx, ...allTransactionsRef.current]);
       }
     },
@@ -1656,7 +1658,8 @@ export function LedgerProvider({
         ...previous,
         transactions: previous.transactions.filter((tx) => tx.id !== id),
       }));
-      if (!auth?.isApiConfigured && deletedTx?.kind === 'income') {
+      // API mode refreshes the authoritative budget via runDeleteRefresh below.
+      if (!auth?.isApiConfigured && deletedTx && isIncomeTransaction(deletedTx)) {
         recomputeDailyBudgetForTransactions(nextLocalTransactions);
       }
       setToastMessage('Đã xóa giao dịch');
@@ -1863,10 +1866,10 @@ export function LedgerProvider({
     const summary: BudgetSummaryResponse = {
       cash: availableBalance,
       total_income: allTransactions
-        .filter((tx) => tx.kind === 'income')
+        .filter((tx) => isIncomeTransaction(tx))
         .reduce((sum, tx) => sum + tx.amount, 0),
       total_expense: allTransactions
-        .filter((tx) => tx.kind !== 'income')
+        .filter((tx) => !isIncomeTransaction(tx))
         .reduce((sum, tx) => sum + tx.amount, 0),
       unpaid_commitments: nextUnpaidCommitments,
       savings_allocated: nextSavingsAllocated,

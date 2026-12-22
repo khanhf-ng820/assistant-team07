@@ -158,7 +158,7 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
             <Text style={styles.body}>
               Đặt một mục tiêu để theo dõi tiến độ và tự động bảo vệ khoản tiền dành dụm của bạn.
             </Text>
-            <View style={styles.pig}><PiggyIllustration /></View>
+            <View style={styles.pig}><PiggyIllustration animate={isFocused} /></View>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Mở thiết lập tài chính"
