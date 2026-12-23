@@ -59,6 +59,8 @@ export interface PlannerContextValue {
   readonly setHabitActive: (id: string, active: boolean) => Promise<WriteResult>;
   readonly removeHabit: (id: string) => Promise<WriteResult>;
   readonly addPlan: (draft: PlanDraft, source: PlannedEntry['source']) => Promise<WriteResult>;
+  /** Days already written to the ledger or skipped stay as they are. */
+  readonly updatePlan: (id: string, draft: PlanDraft) => Promise<WriteResult>;
   readonly removePlan: (id: string) => Promise<WriteResult>;
   readonly skipOccurrence: (planId: string, date: string) => Promise<WriteResult>;
   readonly occurrences: (from: string, to: string) => PlannedOccurrence[];
@@ -72,6 +74,14 @@ const MAX_RESOLVED = 200;
 const TITLE_MAX = 60;
 /** Before any plan can start; every earlier due day is included. */
 const FIRST_DAY = '2000-01-01';
+
+function validatePlan(draft: PlanDraft): string | null {
+  if (!draft.title.trim()) return 'Nhập tên khoản chi.';
+  if (!validAmount(draft.amountVnd)) return 'Nhập số tiền lớn hơn 0.';
+  const occurrences = countOccurrences(draft);
+  if (occurrences === 0) return 'Khoảng thời gian này không có ngày nào được chọn.';
+  return occurrences > 366 ? 'Chỉ đặt lịch tối đa một năm.' : null;
+}
 
 function newId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -236,12 +246,9 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
 
   const addPlan = useCallback<PlannerContextValue['addPlan']>(
     async (draft, source) => {
+      const error = validatePlan(draft);
+      if (error) return refuse(error);
       const title = draft.title.trim().slice(0, TITLE_MAX);
-      if (!title) return refuse('Nhập tên khoản chi.');
-      if (!validAmount(draft.amountVnd)) return refuse('Nhập số tiền lớn hơn 0.');
-      const occurrences = countOccurrences(draft);
-      if (occurrences === 0) return refuse('Khoảng thời gian này không có ngày nào được chọn.');
-      if (occurrences > 366) return refuse('Chỉ đặt lịch tối đa một năm.');
       return mutate((current) => ({
         ...current,
         plans: [
@@ -249,6 +256,25 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
           { ...draft, title, id: newId('p'), source, skippedDates: [], postedDates: [] },
         ],
       }));
+    },
+    [mutate]
+  );
+
+  const updatePlan = useCallback<PlannerContextValue['updatePlan']>(
+    async (id, draft) => {
+      const error = validatePlan(draft);
+      if (error) return refuse(error);
+      const title = draft.title.trim().slice(0, TITLE_MAX);
+      return mutate((current) => {
+        const plan = current.plans.find((item) => item.id === id);
+        if (!plan) return refuse('Lịch này không còn nữa.');
+        // A different amount needs its own confirmation if it is unusually large.
+        const largeAmountConfirmed = plan.amountVnd === draft.amountVnd ? plan.largeAmountConfirmed : undefined;
+        return {
+          ...current,
+          plans: current.plans.map((item) => (item === plan ? { ...plan, ...draft, title, largeAmountConfirmed } : item)),
+        };
+      });
     },
     [mutate]
   );
@@ -399,6 +425,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
           };
         }),
       addPlan,
+      updatePlan,
       removePlan: (id) =>
         mutate((current) => ({ ...current, plans: current.plans.filter((plan) => plan.id !== id) })),
       skipOccurrence: (planId, date) =>
@@ -412,7 +439,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       addHabit, addPlan, analyzeNow, confirmSuggestion, data, largePlanIds, mutate, postingError, resolve, suggestions, today,
-      updateHabit,
+      updateHabit, updatePlan,
     ]
   );
 

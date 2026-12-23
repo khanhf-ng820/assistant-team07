@@ -6,13 +6,22 @@ import type { PlannerData } from '../planner/types';
 import type { StudentProfileData } from '../profile/studentProfile';
 import { deviceJsonStore, type JsonStore } from '../storage/jsonStore';
 import { createSerialQueue } from '../storage/serialQueue';
-import { readLedgerDocument, readPlannerDocument, readSessionDocument, type SessionDocument } from './documents';
+import {
+  type AssistantBubbleSettings,
+  DEFAULT_ASSISTANT_BUBBLE,
+  readLedgerDocument,
+  readPlannerDocument,
+  readSessionDocument,
+  type SessionDocument,
+} from './documents';
 
 export interface SessionContextValue {
   readonly scope: string;
   readonly profile: StudentProfileData | null;
   readonly needsSetup: boolean;
   readonly dailySpendTargetVnd: number | null;
+  readonly dayLimits: Readonly<Record<string, number>>;
+  readonly assistantBubble: AssistantBubbleSettings;
   readonly initialLedger: LocalLedgerSnapshot | null;
   readonly initialPlanner: PlannerData;
   /** The latest failed save. A new failure gets a new id, so a dismissed message can come back. */
@@ -20,6 +29,9 @@ export interface SessionContextValue {
   readonly completeSetup: (profile: StudentProfileData) => Promise<void>;
   readonly saveProfile: (profile: StudentProfileData) => Promise<void>;
   readonly setDailySpendTarget: (amountVnd: number | null) => Promise<void>;
+  /** Sets the limit of one day only; null goes back to the usual limit. */
+  readonly setDayLimit: (date: string, amountVnd: number | null) => Promise<void>;
+  readonly setAssistantBubble: (change: Partial<AssistantBubbleSettings>) => Promise<void>;
   readonly signOut: () => Promise<void>;
   readonly saveLedger: (snapshot: LocalLedgerSnapshot) => void;
   readonly savePlanner: (data: PlannerData) => Promise<void>;
@@ -37,6 +49,10 @@ interface LoadedDocuments {
   readonly ledger: LocalLedgerSnapshot | null;
   readonly planner: PlannerData;
 }
+
+const NO_DAY_LIMITS: Readonly<Record<string, number>> = {};
+/** Past days keep their own limit in the calendar for about two months. */
+const MAX_DAY_LIMITS = 62;
 
 const READ_ERROR = 'Không đọc được dữ liệu đã lưu trên máy. Dữ liệu cũ vẫn được giữ nguyên.';
 const WRITE_ERROR = 'Chưa lưu được thay đổi mới nhất trên máy. Vui lòng thử lại.';
@@ -97,11 +113,14 @@ export function SessionProvider({
   // One change at a time, so two quick changes never overwrite each other. Each is committed to
   // storage first, so what the student sees is what a restart will show.
   const updateSession = useCallback(
-    async (patch: Partial<SessionDocument>, options: { readonly publish?: boolean } = {}): Promise<void> => {
+    async (
+      patch: Partial<SessionDocument> | ((latest: SessionDocument) => Partial<SessionDocument>),
+      options: { readonly publish?: boolean } = {}
+    ): Promise<void> => {
       await enqueue(async () => {
         const latest = sessionRef.current;
         if (latest?.scope !== scope) throw new Error(WRITE_ERROR);
-        const next = { ...latest.session, ...patch };
+        const next = { ...latest.session, ...(typeof patch === 'function' ? patch(latest.session) : patch) };
         try {
           await store.write(`session-${scope}`, next);
         } catch (error) {
@@ -176,12 +195,24 @@ export function SessionProvider({
       profile: session.profile,
       needsSetup: session.profile === null || !session.signedIn,
       dailySpendTargetVnd: session.dailySpendTargetVnd,
+      dayLimits: session.dayLimits ?? NO_DAY_LIMITS,
+      assistantBubble: session.assistantBubble ?? DEFAULT_ASSISTANT_BUBBLE,
       initialLedger: current.ledger,
       initialPlanner: current.planner,
       storageError: lastFailure > 0 ? { id: lastFailure, message: WRITE_ERROR } : null,
       completeSetup: (profile) => updateSession({ profile, signedIn: true }),
       saveProfile: (profile) => updateSession({ profile }),
       setDailySpendTarget: (dailySpendTargetVnd) => updateSession({ dailySpendTargetVnd }),
+      setDayLimit: (date, amountVnd) =>
+        updateSession((latest) => {
+          const { [date]: _previous, ...others } = latest.dayLimits ?? {};
+          const next = amountVnd === null ? others : { ...others, [date]: amountVnd };
+          return { dayLimits: Object.fromEntries(Object.entries(next).sort().slice(-MAX_DAY_LIMITS)) };
+        }),
+      setAssistantBubble: (change) =>
+        updateSession((latest) => ({
+          assistantBubble: { ...(latest.assistantBubble ?? DEFAULT_ASSISTANT_BUBBLE), ...change },
+        })),
       signOut: () => signOut(),
       saveLedger,
       savePlanner,

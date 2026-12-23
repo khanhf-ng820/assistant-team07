@@ -242,7 +242,9 @@ def test_night_peak_congestion_and_rain_adjust_ranges_and_budget_fit():
     assert night_by_id["grabbike"]["fare"]["min_vnd"] == 40_000
     assert night_by_id["xanhsm_bike"]["fare"]["min_vnd"] == 38_000
     # Over budget against 25,000 Safe-to-Spend
-    assert all(o["budget_fit"] == "over_budget" for o in night_by_id.values())
+    assert all(
+        night_by_id[ride]["budget_fit"] == "over_budget" for ride in ("bebike", "grabbike", "xanhsm_bike")
+    )
 
     # Heavy congestion + peak (08:00 UTC+7 = 01:00Z) + rain
     app_heavy, headers_h = _make_app(

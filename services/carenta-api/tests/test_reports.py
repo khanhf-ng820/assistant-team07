@@ -321,7 +321,7 @@ def test_reports_quota_dedup_severity_badge_and_daily_avg_rounding() -> None:
         def __init__(self) -> None:
             self.calls = 0
 
-        async def generate_nudges(self, *, report, recent_expenses):
+        async def generate_nudges(self, *, report, recent_expenses, finances=None):
             self.calls += 1
             await asyncio.sleep(0.02)
             return [
@@ -425,7 +425,7 @@ def test_reports_quota_dedup_severity_badge_and_daily_avg_rounding() -> None:
 
         # Coach raising an unexpected exception falls back safely to deterministic report
         class _ExplodingCoach:
-            async def generate_nudges(self, *, report, recent_expenses):
+            async def generate_nudges(self, *, report, recent_expenses, finances=None):
                 raise RuntimeError("boom")
 
         exploding_service = SpendingReportService(coach=_ExplodingCoach())
@@ -590,3 +590,59 @@ def test_coach_prompt_includes_total_income_while_keeping_categories_expense_onl
     prompt = _build_coach_prompt(report, [txs[0]])
     assert '"total_income_vnd": 750000' in prompt
     assert '"total_expense_vnd": 120000' in prompt
+
+
+def test_coach_turns_statistics_into_steps_and_an_action_that_fits_the_budget() -> None:
+    import json
+
+    from app.reports_gemini import GeminiReportCoach
+
+    def card(action):
+        return {
+            "title": "Ăn ngoài tăng",
+            "message": "Bạn chi 300.000 ₫ cho ăn uống.",
+            "advice": "Nấu ăn hai tối để giảm 40.000 ₫ mỗi ngày.",
+            "severity": "warning",
+            "steps": ["Nấu tối thứ 2 và thứ 4", " ", "Mang nước đi học", "Đặt mức chi", "Bước thừa"],
+            "action": action,
+        }
+
+    prompts: list[str] = []
+
+    class _Models:
+        async def generate_content(self, **kwargs):
+            prompts.append(kwargs["contents"][0])
+            cards = [
+                card({"type": "set_daily_limit", "amount": 60_500}),
+                card({"type": "save_money", "amount": 90_000_000}),
+                card({"type": "buy_stocks", "amount": 1}),
+                card(None),
+            ]
+            return type("Response", (), {"prompt_feedback": None, "text": json.dumps({"cards": cards})})()
+
+    fake = type("Client", (), {"aio": type("Aio", (), {"models": _Models()})()})()
+    app = create_app(
+        auth_config=AuthConfig(local_dev_auth=True),
+        repository=InMemoryRepository(),
+        report_coach=GeminiReportCoach(client=fake, model="gemini-test"),
+    )
+    client = TestClient(app)
+    client.post("/api/v1/budget/config", json={"opening_balance": 900_000})
+    client.post(
+        "/api/v1/goal",
+        json={"title": "Bí mật của mình", "target_amount": 1_000_000, "deadline": "2026-12-25"},
+        params={"today": "2026-11-25"},
+    )
+    _create_tx(client, amount=300_000, kind="expense", category="food", date="2026-11-25", key="s1")
+
+    body = client.get("/api/v1/reports?period=week&today=2026-11-25").json()
+    assert body["engine"] == "gemini_report_coach"
+    first, too_much, unknown, none = body["coaching_nudges"]
+    assert first["steps"] == ["Nấu tối thứ 2 và thứ 4", "Mang nước đi học", "Đặt mức chi"]
+    assert first["action"] == {"type": "set_daily_limit", "amount": 60_000}
+    # More than the student has, or something the app cannot do: the advice stays, the action does not.
+    assert too_much["action"] is unknown["action"] is none["action"] is None
+
+    assert '"safe_to_spend_vnd": 600000' in prompts[0]
+    assert '"needed_per_day_vnd"' in prompts[0]
+    assert "Bí mật của mình" not in prompts[0]

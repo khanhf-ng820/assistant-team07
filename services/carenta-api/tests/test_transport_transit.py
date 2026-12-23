@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import random
 
 import httpx
 import jwt
@@ -17,7 +18,9 @@ from app.transport.schemas import (
     TransportPoint,
     TransportRouteMetric,
 )
-from app.transport.transit import load_transit_network
+from app.transport.transit import find_transit_options
+from app.transport.transit_network import load_osm_bus_network, load_transit_network
+from app.transport.walking import haversine_meters
 
 TEST_SECRET = "test-hmac-secret-at-least-32-bytes-long"
 TEST_ISSUER = "https://proj.supabase.co/auth/v1"
@@ -105,23 +108,60 @@ def _make_app(*, safe_to_spend: int = 100_000):
     return app, headers
 
 
-def test_curated_hcmc_transit_dataset_has_30_to_40_bus_routes_and_14_metro_stations():
+def test_transit_dataset_covers_the_city_and_all_metro_stations():
     network = load_transit_network()
-    bus_routes = network["bus_routes"]
-    assert 30 <= len(bus_routes) <= 40
+    buses = [line for line in network.lines if line.mode == "bus"]
+    assert len({line.code for line in buses}) >= 100
+    assert len(network.stops) >= 4_000
+    for line in buses:
+        assert len(line.stop_ids) == len(line.offsets_m) >= 5
+        assert list(line.offsets_m) == sorted(line.offsets_m)
+        assert all(stop_id in network.stops for stop_id in line.stop_ids)
 
-    route_codes = {r["code"] for r in bus_routes}
-    assert "109" in route_codes
-    bus_109 = next(r for r in bus_routes if r["code"] == "109")
-    assert bus_109["is_subsidized"] is False
+    osm = load_osm_bus_network()
+    assert osm["license"] == "ODbL-1.0"
+    assert "OpenStreetMap" in osm["attribution"]
 
-    metro = network["metro_line_1"]
+    metro = network.metro
     assert len(metro["station_ids"]) == 14
     assert metro["station_ids"][0] == "L1-01"
     assert metro["station_ids"][-1] == "L1-14"
     assert min(metro["cashless_fare_by_hops"].values()) == 6_000
     assert max(metro["cashless_fare_by_hops"].values()) == 19_000
     assert metro["cash_surcharge_vnd"] == 1_000
+
+
+def test_consecutive_stops_follow_the_road():
+    """Unordered OSM stops would make a bus jump across the city between two stops."""
+    network = load_transit_network()
+    for line in network.lines:
+        for index, (here_id, next_id) in enumerate(zip(line.stop_ids, line.stop_ids[1:], strict=False)):
+            here, following = network.stops[here_id], network.stops[next_id]
+            straight = haversine_meters(here.lat, here.lng, following.lat, following.lng)
+            # Each stop may lie up to 60 m from the road.
+            assert straight <= line.offsets_m[index + 1] - line.offsets_m[index] + 130, line.code
+
+
+def test_most_random_inner_city_trips_have_a_bus():
+    network = load_transit_network()
+    rng = random.Random(7)
+    found = 0
+    for _ in range(100):
+        origin, destination = (
+            TransportPoint(lat=rng.uniform(10.74, 10.82), lng=rng.uniform(106.63, 106.72)) for _ in "ab"
+        )
+        options, notice = find_transit_options(
+            origin,
+            destination,
+            departure_time=dt.datetime(2026, 12, 7, 3, 0, tzinfo=dt.timezone.utc),
+            is_student=True,
+            has_bus_monthly_pass=False,
+            has_metro_monthly_pass=False,
+            network=network,
+        )
+        found += bool(options)
+        assert bool(options) is (notice is None)
+    assert found >= 80
 
 
 def test_direct_subsidized_bus_fares_for_student_regular_and_monthly_pass():
@@ -177,14 +217,14 @@ def test_direct_subsidized_bus_fares_for_student_regular_and_monthly_pass():
 
 def test_non_subsidized_airport_bus_109_ignores_student_and_bus_pass_discounts():
     app, headers = _make_app()
-    # Công viên 23/9 -> Sân bay Tân Sơn Nhất (served by non-subsidized Bus 109)
+    # Công viên 23/9 -> Nhà ga T3 Sân bay Tân Sơn Nhất (served by non-subsidized Bus 109)
     res = _request(
         app,
         "POST",
         "/api/v1/transport/recommend",
         json={
             "origin": {"lat": 10.7689, "lng": 106.6928, "label": "Công viên 23/9"},
-            "destination": {"lat": 10.8185, "lng": 106.6588, "label": "Sân bay Tân Sơn Nhất"},
+            "destination": {"lat": 10.8112, "lng": 106.6536, "label": "Nhà ga T3 Tân Sơn Nhất"},
             "departure_time": "2026-12-06T03:00:00Z",
             "is_student": True,
             "has_bus_monthly_pass": True,
@@ -193,10 +233,11 @@ def test_non_subsidized_airport_bus_109_ignores_student_and_bus_pass_discounts()
     )
     assert res.status_code == 200
     bus_109 = next(o for o in res.json()["options"] if o["id"] == "bus_109")
+    # 15,000 VND is the full-route fare; a short ride costs less, so it is an estimate.
     assert bus_109["fare"] == {
         "min_vnd": 15_000,
         "max_vnd": 15_000,
-        "is_exact": True,
+        "is_exact": False,
         "currency": "VND",
     }
 
@@ -233,10 +274,10 @@ def test_direct_metro_line_1_exact_fare_and_monthly_pass():
 
 def test_one_transfer_bus_to_metro_sums_multi_leg_fares_accurately():
     app, headers = _make_app()
-    # ĐH KHTN CS1 (Q.5) -> Ga Thảo Điền (L1-06): bus to Bến Thành, transfer to Metro M1
+    # ĐH KHTN CS1 (Q.5) -> Ga Đại học Quốc gia (L1-13): bus to Bến Thành, transfer to Metro M1
     payload = {
         "origin": {"lat": 10.7629, "lng": 106.6822, "label": "ĐH KHTN CS1"},
-        "destination": {"lat": 10.8045, "lng": 106.7335, "label": "Ga Thảo Điền"},
+        "destination": {"lat": 10.8732, "lng": 106.8035, "label": "Ga Đại học Quốc gia"},
         "departure_time": "2026-12-06T03:00:00Z",
         "is_student": True,
     }

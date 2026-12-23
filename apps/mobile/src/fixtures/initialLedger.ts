@@ -90,7 +90,8 @@ export function generateMonthSummaries(
   year: number,
   month: number,
   transactions: Transaction[] = INITIAL_TRANSACTIONS,
-  dailyBudgetLimit: number = DAILY_BUDGET_LIMIT
+  /** One limit for every day, or a function when some days have their own. */
+  dailyBudgetLimit: number | ((date: string) => number) = DAILY_BUDGET_LIMIT
 ): Record<string, DailyExpenseSummary> {
   const result: Record<string, DailyExpenseSummary> = {};
   const daysInMonth = new Date(year, month, 0).getDate();
@@ -98,7 +99,11 @@ export function generateMonthSummaries(
   for (let day = 1; day <= daysInMonth; day++) {
     const dateKey = formatIsoDate(year, month, day);
     const txsForDay = transactions.filter((tx) => tx.date === dateKey);
-    result[dateKey] = buildDailyExpenseSummary(dateKey, txsForDay, dailyBudgetLimit);
+    result[dateKey] = buildDailyExpenseSummary(
+      dateKey,
+      txsForDay,
+      typeof dailyBudgetLimit === 'function' ? dailyBudgetLimit(dateKey) : dailyBudgetLimit
+    );
   }
 
   return result;

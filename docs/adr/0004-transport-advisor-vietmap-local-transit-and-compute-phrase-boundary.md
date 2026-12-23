@@ -1,6 +1,6 @@
 # Transport Advisor: VietMap v4, Local HCMC Transit Graph, and Compute-to-Phrase Boundary
 
-Status: accepted
+Status: accepted; the curated bus routes are replaced by [ADR-0008](0008-openstreetmap-bus-network.md)
 
 CARENTA builds its HCMC Transport Recommendation engine inside the single FastAPI service (`services/carenta-api`) by pairing **VietMap Maps API v4** (`autocomplete/v4`, `place/v4`, `route/v4` with `vehicle=motorcycle` and `annotations=congestion,congestion_distance,toll`) behind a swappable `RoutingProvider` protocol seam (with `MockProvider` for tests and offline demos), a **local Python HCMC transit graph** over a curated, versioned JSON dataset of 30–40 high-traffic student bus routes plus all 14 Metro Line 1 stations (0- and 1-transfer routing with operating-hours filtering), and a **deterministic Haversine walking estimator** (×1.3 street-detour factor at 4.5 km/h), rather than using Google Maps Platform (billing-restricted in Vietnam), adding a second routing API for walking (absent from VietMap `route/v4`), or scraping stale 2021 HCMGIS layers for all ~130 city routes.
 

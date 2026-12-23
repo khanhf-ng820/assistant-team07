@@ -24,7 +24,7 @@ from app.transport.schemas import (
     TransportRecommendResponse,
 )
 from app.transport.transit import find_transit_options
-from app.transport.walking import estimate_walking_option
+from app.transport.walking import WALKING_MAX_METERS, estimate_walking_option
 
 PRICING_DISCLAIMER = (
     "Giá ước tính tham khảo theo biểu giá công khai; chưa bao gồm mã giảm giá cá nhân "
@@ -34,6 +34,11 @@ PRICING_DISCLAIMER = (
 
 def _format_vnd(amount: int) -> str:
     return f"{amount:,}".replace(",", ".") + " đ"
+
+
+def _needs_long_walk(opt: TransportOption) -> bool:
+    """True for a transit option with more walking than CARENTA suggests for a trip on foot."""
+    return sum(leg.distance_meters for leg in opt.legs if leg.mode == "walk") >= WALKING_MAX_METERS
 
 
 def _apply_budget_and_badges(
@@ -64,6 +69,8 @@ def _apply_budget_and_badges(
         opt.savings_vs_fastest_vnd = max(0, fastest_max_fare - opt.fare.max_vnd)
 
     within_budget = [opt for opt in options if opt.budget_fit == "within_budget"]
+    # A bus with a far stop stays in the list, but is recommended only when nothing else fits.
+    within_budget = [opt for opt in within_budget if not _needs_long_walk(opt)] or within_budget
     recommended_id: str | None = None
     if is_urgent:
         pool = within_budget or options

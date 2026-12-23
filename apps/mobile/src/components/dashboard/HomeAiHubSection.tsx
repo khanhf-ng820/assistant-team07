@@ -11,11 +11,14 @@ import { progressPercent, todayInVietnam } from '../../savings/goal';
 import { radius, spacing, typography, type ThemePalette } from '../../theme';
 import { CATEGORIES, formatShortDate, formatVND, isIncomeTransaction } from '../../types/transaction';
 import { AppIcon, CATEGORY_ICONS, type AppIconName } from '../AppIcon';
+import { SolutionPanel } from '../solutions/SolutionPanel';
 import { HabitSuggestionList } from '../planner/HabitSuggestionList';
 import { PlanPostingNotice } from '../planner/PlanPostingNotice';
 import { PressableScale } from '../PressableScale';
 
 export interface HomeAiHubSectionProps {
+  /** Opens the assistant with a request for a plan. */
+  onAskPlanPress?: () => void;
   onAskAiPress?: () => void;
   onScanReceiptPress?: () => void;
   onVoicePress?: () => void;
@@ -30,6 +33,7 @@ export interface HomeAiHubSectionProps {
 
 export function HomeAiHubSection({
   onAskAiPress,
+  onAskPlanPress,
   onScanReceiptPress,
   onVoicePress,
   onManualPress,
@@ -249,7 +253,8 @@ export function HomeAiHubSection({
             <HabitSuggestionList planner={planner} onMessage={ledger?.showSuccessToast ?? (() => {})} />
           </View>
         ) : null}
-        <View style={styles.panelCard}>
+        {planner ? <SolutionPanel limit={2} onAskPlan={onAskPlanPress} /> : null}
+        {planner ? null : <View style={styles.panelCard}>
           <View style={styles.tipRow}>
             <View style={styles.tipIconBox}>
               <AppIcon name="target" color={palette.primary} size={25} />
@@ -265,7 +270,7 @@ export function HomeAiHubSection({
               <Text style={styles.tipProgress}>{progress}% mục tiêu</Text>
             </View>
           ) : null}
-        </View>
+        </View>}
       </View>
 
       <View style={styles.section}>

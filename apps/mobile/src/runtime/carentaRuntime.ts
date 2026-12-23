@@ -15,6 +15,8 @@ import {
   type PendingCaptureReviewRequest,
   type PendingCaptureReviewResponse,
   type GoalAllocationRequest,
+  type GoalWithdrawalRequest,
+  type SavingsMovementResponse,
   type GoalCreate,
   type GoalResponse,
   type GoalUpdate,
@@ -52,6 +54,7 @@ import {
   parsePendingCaptureReviewResponse,
   parseGoal,
   parseGoalList,
+  parseSavingsMovements,
   parseHabitSuggestion,
   parseHealthResponse,
   parseItemizedStatsResponse,
@@ -176,6 +179,12 @@ export interface CarentaApiClient {
     today?: string,
     options?: RequestOptions
   ) => Promise<GoalResponse>;
+  withdrawFromGoal: (
+    payload: GoalWithdrawalRequest,
+    today?: string,
+    options?: RequestOptions
+  ) => Promise<GoalResponse>;
+  listSavingsMovements: (options?: RequestOptions) => Promise<SavingsMovementResponse[]>;
   getAssistantSnapshot: (
     options?: FallbackReadOptions
   ) => Promise<ReadResult<AssistantSnapshotResponse>>;
@@ -1169,6 +1178,17 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       invalidateLedgerCache();
       return res;
     },
+    withdrawFromGoal: async (payload, today, reqOptions) => {
+      const res = await requestJson(`/api/v1/goal/withdraw${buildQuery({ today })}`, parseGoal, {
+        method: 'POST',
+        body: payload,
+        signal: reqOptions?.signal,
+      });
+      invalidateLedgerCache();
+      return res;
+    },
+    listSavingsMovements: (reqOptions) =>
+      requestJson('/api/v1/goal/movements', parseSavingsMovements, { signal: reqOptions?.signal }),
     getAssistantSnapshot: (readOptions) =>
       readWithFallback(
         'assistant:snapshot',

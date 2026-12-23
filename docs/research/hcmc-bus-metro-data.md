@@ -38,7 +38,7 @@
 | **MultiGo (official app, replaces Go!Bus)** | `https://multigo.golabs.vn/` / `https://gobus.vn/` | Mobile app (iOS/Android) with GPS tracking & `MultiPass` | Live / current | Proprietary backend; no public developer API |
 
 ### 1.2 Viable Alternatives When Official Portals Are Incomplete
-- **OpenStreetMap (Overpass API):** Most reliable open, community-maintained source for HCMC bus stops (`highway=bus_stop`, `public_transport=platform`) and route relations (`route=bus`). Requires filtering/validation for completeness.
+- **OpenStreetMap (Overpass API):** Chosen for the bus network in [ADR-0008](../adr/0008-openstreetmap-bus-network.md). Most reliable open, community-maintained source for HCMC bus stops (`highway=bus_stop`, `public_transport=platform`) and route relations (`route=bus`). Requires filtering/validation for completeness.
 - **Unofficial `ebms.vn` Endpoints (Community-Discovered):** Historical Android/open-source projects such as [PhatTranSon/SaiGonBusMap](https://github.com/PhatTranSon/SaiGonBusMap) and [npnam693/EasyBus](https://github.com/npnam693/EasyBus) document unauthenticated HTTP endpoints on `apicms.ebms.vn`:
   - `http://apicms.ebms.vn/businfo/getstopsinbounds/{sw_lng}/{sw_lat}/{ne_lng}/{ne_lat}`
   - `http://apicms.ebms.vn/businfo/getroutesthroughstop/{stop_id}`

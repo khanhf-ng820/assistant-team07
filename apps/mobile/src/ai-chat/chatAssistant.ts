@@ -46,10 +46,12 @@ export const QUICK_CHAT_PROMPTS: readonly string[] = [
 
 /** Examples of things the assistant does, not only answers. Shown before the questions. */
 export const ACTION_CHAT_PROMPTS: readonly string[] = [
-  'Tìm xe giá rẻ',
+  'Lập kế hoạch giúp mình',
+  'Thêm 50k vào heo',
+  'Hôm nay chỉ tiêu 100k',
   '3 tuần tới mỗi ngày đi xe bus 6k',
   'Sáng thứ 3 hay ăn cơm sườn 35k',
-  'Mỗi ngày chỉ được chi 150k',
+  'Tìm xe giá rẻ',
 ];
 
 export function formatShortVnd(amountVnd: number): string {
@@ -67,7 +69,7 @@ export function buildWelcomeMessage(userName = 'bạn'): AiChatMessage {
   return {
     id: 'ai-msg-welcome',
     sender: 'assistant',
-    text: `Chào ${userName}! Bạn có thể nhờ mình mở tính năng, đặt lịch chi, đổi mục tiêu, ghi nhớ thói quen hoặc hỏi về chi tiêu.`,
+    text: `Chào ${userName}! Mình là trợ lý AI của bạn. Mình lập kế hoạch, ghi thu chi, thêm hoặc rút tiết kiệm, chỉnh hạn mức, lịch chi và thói quen ngay tại đây. Thay đổi về tiền luôn chờ bạn xác nhận.`,
     timestampLabel: 'Vừa xong',
   };
 }

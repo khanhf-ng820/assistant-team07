@@ -28,6 +28,7 @@ export default function MenuScreen() {
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} testID="menu-screen-scroll">
         <HomeAiHubSection
           onAskAiPress={() => router.push('/ai-chat')}
+          onAskPlanPress={() => router.push({ pathname: '/ai-chat', params: { say: 'Lập kế hoạch giúp mình' } })}
           onScanReceiptPress={() => router.push('/capture/ocr')}
           onVoicePress={() => (voice ? voice.openVoiceCapture() : router.push('/capture/voice'))}
           onManualPress={() => router.push('/capture/manual')}

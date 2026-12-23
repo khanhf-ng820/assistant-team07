@@ -45,16 +45,18 @@ from app.errors import ApiHttpError, register_error_handlers
 from app.receipt_ocr import ReceiptExtractor, build_receipt_router
 from app.habits import HabitSuggestionResponse
 from app.reports_gemini import (
+    CoachFinances,
     GeminiReportCoach,
     ReportCoachProtocol,
     SpendingReportService,
 )
 from app.orchestrator import AssistantOrchestrator, InsightProviderProtocol
-from app.validation import MAX_AMOUNT_VND, FinancialInputError
+from app.validation import MAX_AMOUNT_VND, FinancialInputError, format_vnd
 from app.repository import (
     ActiveGoalExistsError,
     DeletedIdempotencyKeyError,
     IdempotencyConflictError,
+    InsufficientSavingsError,
     InMemoryRepository,
     repository as default_repository,
 )
@@ -66,10 +68,13 @@ from app.scheduler import (
 )
 from app.schemas import (
     BudgetSummaryResponse,
+    GoalAllocationRequest,
     GoalCreate,
     GoalResponse,
     GoalUpdate,
+    GoalWithdrawalRequest,
     ReportPeriod,
+    SavingsMovementResponse,
     SpendingReportResponse,
     TransactionCreate,
     TransactionListResponse,
@@ -122,12 +127,6 @@ class BudgetConfigRequest(BaseModel):
     opening_balance: Optional[int] = Field(default=None, ge=0, le=MAX_AMOUNT_VND, strict=True)
     unpaid_commitments: Optional[int] = Field(default=None, ge=0, le=MAX_AMOUNT_VND, strict=True)
     savings_reserved: Optional[int] = Field(default=None, ge=0, le=MAX_AMOUNT_VND, strict=True)
-
-
-class GoalAllocationRequest(BaseModel):
-    amount: int = Field(
-        gt=0, le=MAX_AMOUNT_VND, strict=True, description="Amount in integer VND to allocate into savings"
-    )
 
 
 def _verify_scheduler_secret(
@@ -312,7 +311,13 @@ def create_router(
         identity: AuthIdentity = Depends(get_current_identity),
     ) -> SpendingReportResponse:
         items, revision = repo.list_transactions_with_revision(identity.user_id)
+        # Solutions have to fit the budget and goal, so the coach sees both next to the statistics.
+        finances = CoachFinances(
+            budget=repo.get_budget_summary(identity.user_id, today=today),
+            goal=repo.get_active_goal(identity.user_id, today=today),
+        )
         return await active_report_service.build_report(
+            finances=finances,
             user_id=identity.user_id,
             transactions=items,
             ledger_revision=revision,
@@ -393,11 +398,45 @@ def create_router(
         today: Optional[dt.date] = Query(None, description="Calculation reference date"),
         identity: AuthIdentity = Depends(get_current_identity),
     ) -> GoalResponse:
-        goal = repo.allocate_to_active_goal(identity.user_id, payload.amount, today=today)
+        try:
+            goal = repo.allocate_to_active_goal(
+                identity.user_id, payload.amount, today=today, idempotency_key=payload.idempotency_key
+            )
+        except IdempotencyConflictError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
         if not goal:
             raise HTTPException(status_code=404, detail="No active goal to allocate savings to")
         active_orchestrator.on_ledger_mutated(identity.user_id)
         return goal
+
+    @router.post("/goal/withdraw", response_model=GoalResponse)
+    def withdraw_savings(
+        payload: GoalWithdrawalRequest,
+        today: Optional[dt.date] = Query(None, description="Calculation reference date"),
+        identity: AuthIdentity = Depends(get_current_identity),
+    ) -> GoalResponse:
+        try:
+            goal = repo.withdraw_from_active_goal(
+                identity.user_id, payload.amount, payload.reason, payload.idempotency_key, today=today
+            )
+        except InsufficientSavingsError as exc:
+            raise ApiHttpError(
+                409,
+                "SAVINGS_INSUFFICIENT",
+                f"Trong heo chỉ còn {format_vnd(exc.available)}, không đủ để rút số tiền này.",
+            ) from exc
+        except IdempotencyConflictError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        if not goal:
+            raise HTTPException(status_code=404, detail="No active goal to withdraw savings from")
+        active_orchestrator.on_ledger_mutated(identity.user_id)
+        return goal
+
+    @router.get("/goal/movements", response_model=list[SavingsMovementResponse])
+    def list_savings_movements(
+        identity: AuthIdentity = Depends(get_current_identity),
+    ) -> list[SavingsMovementResponse]:
+        return repo.list_savings_movements(identity.user_id)
 
     # --- Assistant Orchestration ---
 

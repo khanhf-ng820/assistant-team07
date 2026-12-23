@@ -13,6 +13,7 @@ import { PermissionPromptModal } from '../src/components/capture/PermissionPromp
 import { ManualEntryModal } from '../src/components/manual-entry/ManualEntryModal';
 import { BudgetRecoveryModal } from '../src/components/notifications/BudgetRecoveryModal';
 import { NotificationSettingsModal } from '../src/components/notifications/NotificationSettingsModal';
+import { AssistantBubble } from '../src/components/assistant/AssistantBubble';
 import { VoiceCaptureModal } from '../src/components/voice/VoiceCaptureModal';
 import { CaptureProvider } from '../src/context/CaptureContext';
 import { SignInGate } from '../src/components/SignInGate';
@@ -100,6 +101,7 @@ function AccountApp() {
       initialSnapshot={session.initialLedger}
       onSnapshotChange={session.saveLedger}
       dailySpendTargetVnd={session.dailySpendTargetVnd}
+      dayLimits={session.dayLimits}
     >
       {session.needsSetup ? (
         <WelcomeSetupScreen profile={session.profile} onComplete={session.completeSetup} />
@@ -129,7 +131,13 @@ function SignedInApp() {
         <VoiceCaptureProvider>
           <CaptureHandoff>
             <TransportProvider>
-              <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.background } }} />
+              <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.background } }}>
+                <Stack.Screen
+                  name="ai-chat"
+                  options={{ presentation: 'transparentModal', animation: 'slide_from_bottom', contentStyle: { backgroundColor: 'transparent' } }}
+                />
+              </Stack>
+              <AssistantBubble />
               <RootOverlays />
               <PermissionPromptModal />
               <BudgetRecoveryModal />

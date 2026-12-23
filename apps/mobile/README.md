@@ -21,7 +21,9 @@ budget application or a pixel-perfect implementation of its exported designs.
 - First entry and sign-out (with a server: the next sign-in) open a profile and goal page. Every field is pre-filled for testing, so **Vào ứng dụng** (or Enter) is enough. Without a server it can add four weeks of sample spending.
 - **Gợi ý từ AI** on Menu comes from an on-device analysis that runs hourly while the app is open and whenever it returns to the foreground. It is an algorithm, not an LLM. Each card can be confirmed, edited, or declined.
 - **Thói quen** (`/habits`) and **Chi tiêu tương lai** (`/plans`) are reachable from Thống kê. A future day in the calendar also schedules an entry. Due days are written to the ledger the next time the app is open.
-- The chatbox opens features at once and proposes changes to the goal, daily limit, plans, and habits on cards to confirm. Clear commands work without a server; free conversation needs the API and a Gemini key.
+- The assistant opens features at once and carries out changes to savings, limits, plans, habits, and entries from cards to confirm; several steps can be confirmed together. Clear commands and plans work without a server; free conversation and speech need one.
+- The assistant bubble can be dragged and is hidden or shown in Hồ sơ → Cài đặt. Tap it to chat, hold it to speak.
+- Taking money out of savings needs a reason, which is kept in the history on the savings tab.
 - While the server budget is read-only, suggestions and chat cards that write money are disabled, and due plans wait until it is back.
 - The piggy's water follows the phone's tilt and stays still with Reduce Motion.
 - Light and dark theme. In **Expo Go** the Android navigation bar can stay white in the dark theme after a cold start, and native alerts keep Expo Go's own theme. An installed Android build (Galaxy S25+) shows the bar in the right color.

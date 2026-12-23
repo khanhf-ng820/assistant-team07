@@ -1,15 +1,18 @@
 import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Header } from '../src/components/Header';
 import type { ReportPeriod, SpendingReportResponse } from '../src/api/contracts';
 import { useOptionalAuth } from '../src/auth/AuthContext';
 import { AiCoachingCard } from '../src/components/reports/AiCoachingCard';
 import { SpendingChartsCard } from '../src/components/reports/SpendingChartsCard';
+import { SolutionPanel } from '../src/components/solutions/SolutionPanel';
 import { useLedger } from '../src/context/LedgerContext';
+import { useAppActions } from '../src/planner/useAppActions';
 import { buildLocalSpendingReport } from '../src/reports/spendingReport';
 import { todayInVietnam } from '../src/savings/goal';
+import { typography } from '../src/theme';
 import { type ComponentColors, useThemedStyles } from '../src/context/ThemeContext';
 
 export default function ReportsScreen() {
@@ -17,6 +20,7 @@ export default function ReportsScreen() {
   const router = useRouter();
   const auth = useOptionalAuth();
   const { historyTransactions: transactions } = useLedger();
+  const appActions = useAppActions();
   const [period, setPeriod] = useState<ReportPeriod>('week');
   const [serverEntry, setServerEntry] = useState<{
     key: string;
@@ -78,7 +82,15 @@ export default function ReportsScreen() {
         testID="reports-screen-scroll"
       >
         <SpendingChartsCard period={period} onChangePeriod={setPeriod} report={activeReport} />
+        {/* Until Gemini answers, or without it, the solutions come from the phone's own calculation. */}
+        {appActions && activeReport.engine !== 'gemini_report_coach' ? (
+          <View style={styles.solutions}>
+            <Text accessibilityRole="header" style={styles.heading}>Giải pháp cho bạn</Text>
+            <SolutionPanel askGemini={false} />
+          </View>
+        ) : null}
         <AiCoachingCard
+          appActions={appActions}
           nudges={activeReport.coaching_nudges}
           engine={activeReport.engine}
           loading={loadingAi}
@@ -91,4 +103,6 @@ export default function ReportsScreen() {
 const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background },
   scrollContent: { padding: 16, gap: 16, paddingBottom: 36 },
+  solutions: { gap: 10 },
+  heading: { ...typography.bodyBold, color: colors.text },
 });

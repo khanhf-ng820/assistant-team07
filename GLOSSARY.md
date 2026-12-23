@@ -65,12 +65,24 @@ A budget-aware comparison of travel options (public transit, ride-hail estimates
 _Avoid_: Ride quote, Live fare, Map route
 
 **Fare Estimate**:
-A deterministic integer-VND travel cost—exact for public transit (bus or Metro Line 1) or a `[min, max]` range for ride-hail tiers—computed from versioned public tariffs and never invented by an LLM.
+A deterministic integer-VND travel cost—exact for Metro Line 1 and subsidized buses, marked as an estimate for commercial buses and buses whose fare is unknown, or a `[min, max]` range for ride-hail tiers—computed from versioned public tariffs and never invented by an LLM.
 _Avoid_: Real-time price, AI price, Surge quote
 
 **Transit Leg**:
 One contiguous segment of a public-transport itinerary (walking to a stop, riding one bus route or Metro Line 1 segment, or transferring between stops) derived from CARENTA's local HCMC transit network.
 _Avoid_: Map step, Polyline
+
+**Savings Movement**:
+A deposit into or a withdrawal from the student's virtual savings, kept in a history; a withdrawal always has the student's reason.
+_Avoid_: Bank transfer, Expense
+
+**Day Limit**:
+A spending limit the student sets for one day only; the other days of the month share what is left.
+_Avoid_: Daily budget, Daily target
+
+**Solution**:
+One problem in the student's numbers, the steps to solve it, and at most a few changes the app can make after confirmation.
+_Avoid_: Tip, Statistic
 
 **Forwarding Alias**:
 An opaque, Student-Identity-owned inbound email address used to forward e-commerce order confirmations into CARENTA without granting mailbox access.

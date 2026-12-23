@@ -1,8 +1,9 @@
 import { addDays } from '../savings/goal';
 import type { CategoryId, TransactionKind } from '../types/transaction';
 import { habitKey } from './engine';
+import { type MoneyAction, readMoneyCommand } from './moneyCommands';
 import { type AppRoute, type NavigateAction, openScreen } from './routes';
-import { ALL_WEEKDAYS, type Habit, type HabitDraft, type PlanDraft } from './types';
+import { ALL_WEEKDAYS, type Habit, type HabitDraft, type PlanDraft, type PlannedEntry } from './types';
 import {
   type AmountMatch,
   extractTitle,
@@ -18,9 +19,15 @@ import {
 /** Words that ask for a goal change rather than name it, typed with or without accents ("Hàn Quốc" is not "hạn"). */
 const GOAL_WORDS = /(?<![\p{L}\d])(?:mục tiêu|muc tieu|tiết kiệm|tiet kiem|để dành|de danh|tăng|tang|giảm|giam|đổi|doi|sửa|sua|thành|thanh(?! to[aá]n)|số tiền|so tien|hạn|han|trước|truoc)(?![\p{L}\d])/giu;
 
-/** Something the assistant can do in the app. Everything except `navigate` needs a tap to apply. */
+/** Something the assistant can do in the app. Everything except the instant ones in `ACTION_META` needs a tap to apply. */
 export type AppAction =
   | NavigateAction
+  | MoneyAction
+  | { readonly type: 'set_theme'; readonly mode: 'light' | 'dark' }
+  | { readonly type: 'set_bubble'; readonly visible: boolean }
+  | { readonly type: 'update_plan'; readonly planId: string; readonly draft: PlanDraft }
+  | { readonly type: 'remove_plan'; readonly planId: string; readonly title: string }
+  | { readonly type: 'remove_entry'; readonly entry: RecordedEntry }
   | { readonly type: 'set_goal'; readonly title?: string; readonly targetVnd?: number; readonly deadline?: string }
   | { readonly type: 'set_daily_limit'; readonly amountVnd: number | null }
   | { readonly type: 'add_plan'; readonly draft: PlanDraft }
@@ -36,6 +43,14 @@ export type AppAction =
       readonly date: string;
     };
 
+/** One entry of the ledger that the student can ask to delete. */
+export interface RecordedEntry {
+  readonly id: string;
+  readonly title: string;
+  readonly amountVnd: number;
+  readonly date: string;
+}
+
 export type CommandResult =
   | { readonly type: 'action'; readonly action: AppAction }
   /** The request is clear but one detail is missing; `text` is completed by the next message. */
@@ -44,6 +59,9 @@ export type CommandResult =
 export interface CommandContext {
   readonly today: string;
   readonly habits: readonly Habit[];
+  readonly plans?: readonly PlannedEntry[];
+  /** Newest first. */
+  readonly entries?: readonly RecordedEntry[];
 }
 
 /** A command is a sentence. Longer text, such as a pasted note, is for the assistant to read, not to act on. */
@@ -85,10 +103,34 @@ function readDestination(original: string, folded: string): string | undefined {
   return text || undefined;
 }
 
-function findMentionedHabit(folded: string, habits: readonly Habit[]): Habit | null {
+/** The item whose whole name is in the sentence; the longest name wins. */
+function findMentioned<T extends { readonly title: string }>(folded: string, items: readonly T[]): T | null {
   const text = ` ${folded.replace(/[^a-z0-9]+/g, ' ')} `;
-  const matches = habits.filter((habit) => text.includes(` ${habitKey(habit.title)} `));
+  const matches = items.filter((item) => habitKey(item.title) && text.includes(` ${habitKey(item.title)} `));
   return matches.sort((a, b) => b.title.length - a.title.length)[0] ?? null;
+}
+
+/** "Ẩn bong bóng", "bật chế độ tối": settings of the app itself. */
+function readSetting(folded: string): AppAction | null {
+  if (has(folded, 'bong bong|nut (?:tro ly|noi)|tro ly noi')) {
+    if (has(folded, 'an|tat|giau|bo|dong')) return { type: 'set_bubble', visible: false };
+    if (has(folded, 'hien|bat|mo|hien lai')) return { type: 'set_bubble', visible: true };
+  }
+  if (has(folded, 'che do|giao dien|nen|man hinh|theme')) {
+    if (has(folded, 'toi|dark')) return { type: 'set_theme', mode: 'dark' };
+    if (has(folded, 'sang|light')) return { type: 'set_theme', mode: 'light' };
+  }
+  return null;
+}
+
+const REMOVE = 'xoa|huy|bo|go';
+const CHANGE = 'sua|doi|cap nhat|tang|giam|thanh|chinh|keo dai|rut ngan|gia han';
+
+/** "Xóa khoản vừa ghi", "xóa khoản phở hôm nay": a mistake in the ledger. */
+function findEntryToRemove(folded: string, context: CommandContext, date: string | null): RecordedEntry | null {
+  const entries = (context.entries ?? []).filter((entry) => date === null || entry.date === date);
+  if (has(folded, 'vua (?:ghi|nhap|them|roi|xong)|moi (?:ghi|nhap|them)|cuoi cung|gan nhat|moi nhat')) return entries[0] ?? null;
+  return findMentioned(folded, entries);
 }
 
 interface Details {
@@ -137,9 +179,40 @@ export function interpretCommand(input: string, context: CommandContext): Comman
   const { amount, weekdays, range, title } = details;
   const isQuestion = original.includes('?') || has(folded, QUESTION);
 
-  // Habits the student names: forget or change.
-  const mentioned = findMentionedHabit(folded, context.habits);
   const mentionsHabits = has(folded, 'thoi quen');
+  if (!isQuestion && !amount) {
+    const setting = readSetting(folded);
+    if (setting) return act(setting);
+  }
+
+  // Entries already in the ledger and planned entries, when the student says which of the two.
+  if (!isQuestion && !mentionsHabits && has(folded, REMOVE) && has(folded, 'khoan|giao dich|ghi nham') && !has(folded, 'lich|sap toi|tuong lai')) {
+    const entry = findEntryToRemove(folded, context, range && !range.isRange && range.startDate <= context.today ? range.startDate : null);
+    if (entry) return act({ type: 'remove_entry', entry });
+  }
+  const mentioned = findMentioned(folded, context.habits);
+  const mentionedPlan =
+    !mentionsHabits && (!mentioned || has(folded, 'lich|ke hoach|sap toi|tuong lai'))
+      ? findMentioned(folded, (context.plans ?? []).filter((plan) => plan.endDate >= context.today))
+      : null;
+  if (mentionedPlan && !isQuestion && !(amount && weekdays.recurring && !has(folded, CHANGE))) {
+    if (has(folded, REMOVE) && !amount) return act({ type: 'remove_plan', planId: mentionedPlan.id, title: mentionedPlan.title });
+    if (has(folded, CHANGE) && (amount || range || weekdays.weekdays.length > 0)) {
+      const { title: planTitle, kind, categoryId, amountVnd, startDate, endDate } = mentionedPlan;
+      return act({
+        type: 'update_plan',
+        planId: mentionedPlan.id,
+        draft: {
+          title: planTitle, kind, categoryId, startDate,
+          amountVnd: amount?.value ?? amountVnd,
+          endDate: range && range.endDate >= context.today ? range.endDate : endDate,
+          weekdays: weekdays.weekdays.length > 0 ? weekdays.weekdays : mentionedPlan.weekdays,
+        },
+      });
+    }
+  }
+
+  // Habits the student names: forget or change.
   const stops =
     has(folded, 'xoa|quen di|ngung|dung nhac') ||
     /(?<![a-z])khong (?:con )?.*(?<![a-z])nua(?![a-z])/.test(folded) ||
@@ -161,6 +234,15 @@ export function interpretCommand(input: string, context: CommandContext): Comman
         partOfDay: details.partOfDay?.value ?? mentioned.partOfDay,
       },
     });
+  }
+
+  // Savings and the limit of one day.
+  if (!isQuestion && !mentionsHabits) {
+    const money = readMoneyCommand({
+      original, folded, today: context.today, amount, range, recurring: weekdays.recurring,
+    });
+    if (money?.type === 'ask') return { ...money, text: original };
+    if (money) return act(money);
   }
 
   // Daily spending target.
@@ -253,4 +335,37 @@ export function interpretCommand(input: string, context: CommandContext): Comman
     return { type: 'ask', question: 'Bạn hay làm việc này vào ngày nào và hết bao nhiêu? Ví dụ: ăn cơm sườn sáng thứ 3, 35k.', text: original };
   }
   return null;
+}
+
+export type RequestResult =
+  | { readonly type: 'actions'; readonly actions: readonly AppAction[] }
+  | Extract<CommandResult, { type: 'ask' }>
+  /** "Lập kế hoạch giúp mình": the assistant works out the steps from the student's own numbers. */
+  | { readonly type: 'plan' };
+
+const MAX_STEPS = 6;
+const STEP_BREAK = /\s*[;\n]+\s*|,?\s+(?:rồi|sau đó|đồng thời|xong|roi|sau do|dong thoi)\s+|,\s+|\s+(?:và|va)\s+/iu;
+const PLAN_REQUEST =
+  '(?:lap|len|tao|xay dung|soan|dua ra|goi y) (?:cho (?:minh|toi|em|tui) )?(?:mot |1 )?(?:ke hoach|giai phap|lo trinh)|tu len ke hoach|(?:giup|chi) (?:minh|toi|em) (?:tiet kiem|dat muc tieu|giam chi)|lam sao (?:de )?(?:tiet kiem|dat muc tieu|giam chi)|goi y tiet kiem|nen lam gi';
+
+/**
+ * Reads a whole request, which may hold several steps: "thêm 50k vào heo rồi hôm nay chỉ tiêu 100k".
+ * It is split only when every part is a complete command, so "bánh mì và sữa 30k" stays one purchase.
+ */
+export function interpretRequest(input: string, context: CommandContext): RequestResult | null {
+  const text = input.normalize('NFC').trim();
+  if (text.length > MAX_COMMAND_LENGTH) return null;
+  const folded = foldVietnamese(text);
+  if (!findAmount(folded) && has(folded, PLAN_REQUEST)) return { type: 'plan' };
+
+  const parts = text.split(STEP_BREAK).filter((part) => part.trim());
+  if (parts.length > 1 && parts.length <= MAX_STEPS) {
+    const actions = parts.flatMap((part) => {
+      const result = interpretCommand(part, context);
+      return result?.type === 'action' && result.action.type !== 'navigate' ? [result.action] : [];
+    });
+    if (actions.length === parts.length) return { type: 'actions', actions };
+  }
+  const single = interpretCommand(text, context);
+  return single?.type === 'action' ? { type: 'actions', actions: [single.action] } : single;
 }

@@ -413,6 +413,87 @@ describe('setup page with a server budget', () => {
   });
 });
 
+describe('the assistant with a server', () => {
+  const goal: GoalResponse = {
+    id: 'g1', title: 'Mua laptop', target_amount: 2_000_000, deadline: '2027-01-21', allocated_amount: 500_000, remaining_target: 1_500_000,
+    saving_days: 30, suggested_daily_saving: 50_000, status: 'on_track', is_completed: false, created_at: `${TODAY}T00:00:00.000Z`,
+  };
+  const openChat = async (overrides: object) => {
+    save({ habits: [habit()], plans: [plan({ endDate: '2026-12-30', postedDates: [TODAY] })] });
+    const client = makeClient({
+      getActiveGoal: jest.fn(async () => ({ data: goal, fromCache: false as const, ledgerRevision: 1 })),
+      getBudgetSummary: jest.fn(async () => ({
+        data: summary({ savings_allocated: 500_000, protected: 500_000, safe_to_spend: 2_500_000 }), fromCache: false as const, ledgerRevision: 1,
+      })),
+      listSavingsMovements: jest.fn(async () => []),
+      closeChat: jest.fn(async () => {}),
+      ...overrides,
+    } as unknown as Partial<CarentaApiClient>);
+    await render(app(makeRuntime(client).runtime, <PlannerProvider><AiChatboxScreen /></PlannerProvider>));
+    await waitFor(() => expect(client.getActiveGoal).toHaveBeenCalled());
+  };
+  const say = async (text: string) => {
+    await fireEvent.changeText(await screen.findByTestId('ai-chat-input'), text);
+    await fireEvent.press(screen.getByTestId('ai-chat-send-button'));
+  };
+
+  it('repeats a withdrawal with the same key after a lost answer, so the money leaves once', async () => {
+    const withdrawFromGoal = jest.fn(async (_payload: { idempotency_key: string }) => ({ ...goal, allocated_amount: 300_000 }));
+    withdrawFromGoal.mockRejectedValueOnce(offline());
+    await openChat({ withdrawFromGoal });
+    await say('rút 200k tiết kiệm để đóng học phí');
+    await fireEvent.press(await screen.findByTestId('action-confirm'));
+    expect(await screen.findByText('Mất mạng.')).toBeVisible();
+    await fireEvent.press(screen.getByTestId('action-confirm'));
+    expect(await screen.findByText('Đã rút, lý do được lưu trong lịch sử')).toBeVisible();
+    expect(withdrawFromGoal).toHaveBeenCalledTimes(2);
+    const [first, second] = withdrawFromGoal.mock.calls.map(([payload]) => payload);
+    expect(first).toEqual({ amount: 200_000, reason: 'Đóng học phí', idempotency_key: expect.any(String) });
+    expect(second).toEqual(first);
+  });
+
+  it('sends habits and plans with the question, for the server to hand out after consent', async () => {
+    const sendChatMessage = jest.fn(async () => ({
+      conversation_id: 'c1', granted_scopes: [], status: 'answer' as const, text: 'Đây nhé.', consent: null, category_breakdown: [], actions: [],
+    }));
+    await openChat({ sendChatMessage });
+    await say('Mình có nên bớt khoản nào không?');
+    await screen.findByText('Đây nhé.');
+    expect(sendChatMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        device: {
+          habits: [{ title: 'Gửi xe', amount: 2_000, weekdays: [...ALL], part_of_day: 'morning' }],
+          plans: [{ title: 'Đi xe bus', kind: 'expense', amount: 6_000, start_date: TODAY, end_date: '2026-12-30', weekdays: [...ALL] }],
+          daily_limit: 300_000, today_limit: 300_000,
+        },
+      }),
+      expect.anything()
+    );
+  });
+
+  it('does not ask to save again after a deposit the server already knows', async () => {
+    const listSavingsMovements = jest.fn(async () => [
+      { id: 'm1', kind: 'deposit', amount: 60_000, reason: null, balance_after: 500_000, goal_title: 'Mua laptop', date: TODAY, created_at: `${TODAY}T02:00:00.000Z` },
+    ]);
+    await openChat({ listSavingsMovements, sendChatMessage: jest.fn(async () => { throw offline(); }) });
+    await waitFor(() => expect(listSavingsMovements).toHaveBeenCalled());
+    await say('Lập kế hoạch giúp mình');
+    expect(await screen.findByText(/Nhịp chi tiêu 10 ngày tới/)).toBeVisible();
+    expect(screen.queryByText(/Hôm nay cất/)).toBeNull();
+  });
+
+  it('still makes a plan when Gemini does not answer', async () => {
+    const sendChatMessage = jest.fn(async () => {
+      throw offline();
+    });
+    await openChat({ sendChatMessage });
+    await say('Lập kế hoạch giúp mình');
+    expect(await screen.findByText(/Hôm nay cất 50\.000 ₫ vào heo/)).toBeVisible();
+    expect(sendChatMessage).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Mất mạng.')).toBeNull();
+  });
+});
+
 describe('actions proposed by Gemini', () => {
   const chat = async (actions: ChatAction[]) => {
     save({ habits: [habit()] });
@@ -445,7 +526,7 @@ describe('actions proposed by Gemini', () => {
         <PlannerProvider><VoiceCaptureProvider><VoiceState /><AiChatboxScreen onBack={jest.fn()} /></VoiceCaptureProvider></PlannerProvider>
       ))
     );
-    expect(await screen.findByTestId('ai-chat-header')).toHaveTextContent(/Trợ lý tài chính AI.*Gemini/);
+    expect(await screen.findByTestId('ai-chat-header')).toHaveTextContent(/Trợ lý AI.*Gemini/);
     await fireEvent.changeText(screen.getByTestId('ai-chat-input'), 'mở ghi âm');
     await fireEvent.press(screen.getByTestId('ai-chat-send-button'));
     await waitFor(() => expect(screen.getByTestId('voice-open')).toHaveTextContent('true'));

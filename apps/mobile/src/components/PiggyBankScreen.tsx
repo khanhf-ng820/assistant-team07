@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { computeAllocatablePool, useLedger } from '../context/LedgerContext';
@@ -10,7 +10,12 @@ import { formatShortDate } from '../types/transaction';
 import { AppIcon, type AppIconName } from './AppIcon';
 import type { GoalSaveResult } from './GoalEditorModal';
 import { PiggyIllustration, PiggyMascot } from './PiggyIllustration';
+import { SavingsHistory } from './savings/SavingsHistory';
+import { SavingsPlanCard } from './savings/SavingsPlanCard';
+import { useMovementKey } from './savings/useMovementKey';
+import { WithdrawSavingsModal } from './savings/WithdrawSavingsModal';
 import { VndAmountInput } from './VndAmountInput';
+import { buildSavingsPlan } from '../savings/plan';
 
 type Props = { today?: string; onOpenFinancialSetup?: () => void; isFocused?: boolean };
 
@@ -36,8 +41,19 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
     isHydratingBudget,
     refreshBudgetAndGoal,
     allocateToActiveGoal,
+    withdrawFromActiveGoal,
+    savingsMovements,
+    refreshSavingsMovements,
+    savingsHistoryError,
   } = useLedger();
   const [allocating, setAllocating] = useState(false);
+  /** Amount the form starts with, when the student taps "Cất phần của hôm nay". */
+  const [suggestedVnd, setSuggestedVnd] = useState<number | null>(null);
+  const [withdrawing, setWithdrawing] = useState(false);
+  // Another screen or the assistant may have moved money since the last visit.
+  useEffect(() => {
+    if (isFocused) void refreshSavingsMovements();
+  }, [isFocused, refreshSavingsMovements]);
   const { palette } = useThemeMode();
   const styles = useMemo(() => makeStyles(palette), [palette]);
 
@@ -51,11 +67,21 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
     unpaidCommitments,
     savingsAllocated
   );
+  const plan = activeGoal
+    ? buildSavingsPlan({
+        targetVnd: activeGoal.target_amount, savedVnd, deadline: activeGoal.deadline, today: effectiveToday,
+        movements: savingsMovements ?? [],
+      })
+    : null;
+  const startSaving = (amountVnd: number | null) => {
+    setSuggestedVnd(amountVnd === null ? null : Math.min(amountVnd, Math.max(0, allocatablePoolVnd)) || null);
+    setAllocating(true);
+  };
   // Never present fixture/initial values as financial data before a real or cached budget loads.
   const shown = (value: number): number | null => (isBudgetAvailable ? value : null);
 
-  async function handleAllocate(amountVnd: number): Promise<GoalSaveResult> {
-    const result = await allocateToActiveGoal(amountVnd, effectiveToday);
+  async function handleAllocate(amountVnd: number, key: string): Promise<GoalSaveResult> {
+    const result = await allocateToActiveGoal(amountVnd, effectiveToday, key);
     if (result.ok) {
       setAllocating(false);
       return { ok: true };
@@ -92,6 +118,7 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
               disabled={isHydratingBudget}
               onPress={() => {
                 void refreshBudgetAndGoal();
+                void refreshSavingsMovements();
               }}
               style={[styles.retryButton, isHydratingBudget && styles.disabled]}
             >
@@ -146,10 +173,21 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
                 accessibilityLabel="Đút heo"
                 accessibilityState={{ disabled: isBudgetReadOnly }}
                 disabled={isBudgetReadOnly}
-                onPress={() => setAllocating(true)}
+                onPress={() => startSaving(null)}
                 style={[styles.primaryAction, isBudgetReadOnly && styles.disabled]}
               >
                 <Text style={styles.primaryActionText}>+ Đút heo</Text>
+              </Pressable>
+              <Pressable
+                testID="withdraw-savings-button"
+                accessibilityRole="button"
+                accessibilityLabel="Rút tiền tiết kiệm"
+                accessibilityState={{ disabled: isBudgetReadOnly || savedVnd <= 0 }}
+                disabled={isBudgetReadOnly || savedVnd <= 0}
+                onPress={() => setWithdrawing(true)}
+                style={[styles.secondaryAction, (isBudgetReadOnly || savedVnd <= 0) && styles.disabled]}
+              >
+                <Text style={styles.secondaryActionText}>Rút tiền</Text>
               </Pressable>
             </View>
           </View>
@@ -173,6 +211,17 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
           </View>
         )}
 
+        {activeGoal && plan ? (
+          <SavingsPlanCard
+            plan={plan}
+            deadline={activeGoal.deadline}
+            isTodayKnown={savingsMovements !== null && savingsHistoryError === null}
+            dailyLimitVnd={shown(dailyBudgetLimit)}
+            disabled={isBudgetReadOnly}
+            onSave={startSaving}
+          />
+        ) : null}
+
         <Text accessibilityRole="header" style={styles.heading}>Chỉ số tài chính hôm nay</Text>
         <View style={styles.metrics}>
           <Metric label="Tiền còn lại (Safe-to-Spend)" shortLabel="Tiền còn lại" value={shown(safeToSpend)} icon="wallet" tone={palette.primary} />
@@ -188,6 +237,18 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
           <View style={styles.divider} />
           <BreakdownRow label="Tổng quỹ được bảo vệ" value={shown(protectedFunds)} emphasize />
         </View>
+
+        {activeGoal ? (
+          <>
+            <Text accessibilityRole="header" style={styles.heading}>Lịch sử nạp và rút</Text>
+            <SavingsHistory
+              movements={savingsMovements}
+              error={savingsHistoryError}
+              // While the whole budget is offline, the banner above retries both.
+              onRetry={isBudgetReadOnly ? undefined : () => void refreshSavingsMovements()}
+            />
+          </>
+        ) : null}
       </ScrollView>
 
       {allocating && activeGoal ? (
@@ -196,8 +257,24 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
           allocatablePoolVnd={allocatablePoolVnd}
           safeToSpendVnd={safeToSpend}
           savingsReservedVnd={savingsReserved}
+          initialVnd={suggestedVnd}
           onCancel={() => setAllocating(false)}
           onConfirm={handleAllocate}
+        />
+      ) : null}
+      {withdrawing && activeGoal ? (
+        <WithdrawSavingsModal
+          goalTitle={activeGoal.title}
+          targetVnd={activeGoal.target_amount}
+          savedVnd={savedVnd}
+          deadline={activeGoal.deadline}
+          today={effectiveToday}
+          onCancel={() => setWithdrawing(false)}
+          onConfirm={async (amountVnd, reason, key) => {
+            const result = await withdrawFromActiveGoal(amountVnd, reason, effectiveToday, key);
+            if (result.ok) setWithdrawing(false);
+            return result;
+          }}
         />
       ) : null}
     </SafeAreaView>
@@ -209,6 +286,7 @@ function AllocateSavingsModal({
   allocatablePoolVnd,
   safeToSpendVnd,
   savingsReservedVnd,
+  initialVnd,
   onCancel,
   onConfirm,
 }: {
@@ -216,12 +294,19 @@ function AllocateSavingsModal({
   allocatablePoolVnd: number;
   safeToSpendVnd: number;
   savingsReservedVnd: number;
+  initialVnd: number | null;
   onCancel: () => void;
-  onConfirm: (amountVnd: number) => Promise<GoalSaveResult>;
+  onConfirm: (amountVnd: number, key: string) => Promise<GoalSaveResult>;
 }) {
   const { palette } = useThemeMode();
   const styles = useMemo(() => makeStyles(palette), [palette]);
-  const [amountText, setAmountText] = useState('');
+  const [amountText, setAmountText] = useState(initialVnd ? formatVndDigits(initialVnd) : '');
+  const { key, renew } = useMovementKey();
+  const changeAmount = (text: string) => {
+    setAmountText(text);
+    renew();
+    if (submitError) setSubmitError(null);
+  };
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -241,7 +326,7 @@ function AllocateSavingsModal({
     setIsSubmitting(true);
     setSubmitError(null);
     try {
-      const result = await onConfirm(parsedAmount);
+      const result = await onConfirm(parsedAmount, key);
       if (!result.ok) {
         setSubmitError(result.error ?? 'Không thể đút heo lúc này.');
       }
@@ -285,10 +370,7 @@ function AllocateSavingsModal({
             placeholder="Nhập số tiền VND"
             placeholderTextColor={palette.muted}
             value={amountText}
-            onChangeText={(next) => {
-              setAmountText(next);
-              if (submitError) setSubmitError(null);
-            }}
+            onChangeText={changeAmount}
             editable={!isSubmitting && !poolEmpty}
             style={styles.input}
           />
@@ -300,10 +382,7 @@ function AllocateSavingsModal({
                 accessibilityRole="button"
                 accessibilityLabel={`Chọn ${formatVnd(preset)}`}
                 disabled={isSubmitting || poolEmpty}
-                onPress={() => {
-                  setAmountText(formatVndDigits(preset));
-                  if (submitError) setSubmitError(null);
-                }}
+                onPress={() => changeAmount(formatVndDigits(preset))}
                 style={[styles.presetChip, (isSubmitting || poolEmpty) && styles.disabled]}
               >
                 <Text style={styles.presetText}>{formatVnd(preset)}</Text>
