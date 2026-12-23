@@ -1,9 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { isApiError } from '../api/errors';
 import { useLedger } from '../context/LedgerContext';
 import { MAX_VND, todayInVietnam } from '../savings/goal';
 import { useOptionalSession } from '../session/SessionContext';
+import { createSerialQueue } from '../storage/serialQueue';
 import type { CategoryId } from '../types/transaction';
 import {
   ANALYSIS_INTERVAL_MS,
@@ -23,11 +23,10 @@ import {
   type PlannedEntry,
   type PlannedOccurrence,
   type PlannerData,
+  type WriteResult,
 } from './types';
-import { syncHabitReminders } from './reminders';
+import { cancelPlannerReminders, reminderOwner, syncHabitReminders } from './reminders';
 import { useRecordEntry } from './useRecordEntry';
-
-export type PlannerResult = { readonly ok: true } | { readonly ok: false; readonly error: string };
 
 export interface SuggestionEdit {
   readonly title: string;
@@ -43,24 +42,36 @@ export interface PlannerContextValue {
   readonly plans: readonly PlannedEntry[];
   readonly suggestions: readonly HabitSuggestionItem[];
   readonly lastAnalyzedAt: string | null;
+  /** Why a planned entry that is due has not reached the ledger yet. */
   readonly postingError: string | null;
-  readonly analyzeNow: () => Promise<PlannerResult>;
-  readonly confirmSuggestion: (item: HabitSuggestionItem, edit?: SuggestionEdit) => Promise<PlannerResult>;
-  readonly dismissSuggestion: (item: HabitSuggestionItem) => Promise<PlannerResult>;
-  readonly addHabit: (draft: HabitDraft, source: 'user' | 'chat') => Promise<PlannerResult>;
-  readonly updateHabit: (id: string, draft: HabitDraft) => Promise<PlannerResult>;
-  readonly setHabitActive: (id: string, active: boolean) => Promise<PlannerResult>;
-  readonly removeHabit: (id: string) => Promise<PlannerResult>;
-  readonly addPlan: (draft: PlanDraft, source: PlannedEntry['source']) => Promise<PlannerResult>;
-  readonly removePlan: (id: string) => Promise<PlannerResult>;
-  readonly skipOccurrence: (planId: string, date: string) => Promise<PlannerResult>;
+  /** Due entries that wait for the student to confirm an unusually large amount. */
+  readonly largePlans: readonly PlannedEntry[];
+  readonly confirmLargePlan: (id: string) => Promise<WriteResult>;
+  readonly analyzeNow: () => Promise<WriteResult>;
+  readonly confirmSuggestion: (
+    item: HabitSuggestionItem,
+    edit?: SuggestionEdit,
+    options?: { readonly confirmLargeAmount?: boolean }
+  ) => Promise<WriteResult>;
+  readonly dismissSuggestion: (item: HabitSuggestionItem) => Promise<WriteResult>;
+  readonly addHabit: (draft: HabitDraft, source: 'user' | 'chat') => Promise<WriteResult>;
+  readonly updateHabit: (id: string, draft: HabitDraft) => Promise<WriteResult>;
+  readonly setHabitActive: (id: string, active: boolean) => Promise<WriteResult>;
+  readonly removeHabit: (id: string) => Promise<WriteResult>;
+  readonly addPlan: (draft: PlanDraft, source: PlannedEntry['source']) => Promise<WriteResult>;
+  readonly removePlan: (id: string) => Promise<WriteResult>;
+  readonly skipOccurrence: (planId: string, date: string) => Promise<WriteResult>;
   readonly occurrences: (from: string, to: string) => PlannedOccurrence[];
 }
 
 const PlannerContext = createContext<PlannerContextValue | null>(null);
 const SAVE_ERROR = 'Chưa lưu được trên máy. Vui lòng thử lại.';
+type Refusal = Extract<WriteResult, { ok: false }>;
+const refuse = (error: string): Refusal => ({ ok: false, error });
 const MAX_RESOLVED = 200;
 const TITLE_MAX = 60;
+/** Before any plan can start; every earlier due day is included. */
+const FIRST_DAY = '2000-01-01';
 
 function newId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -84,35 +95,43 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   const [data, setData] = useState<PlannerData>(session?.initialPlanner ?? EMPTY_PLANNER_DATA);
   const [today, setToday] = useState(() => todayInVietnam());
   const [postingError, setPostingError] = useState<string | null>(null);
+  const [largePlanIds, setLargePlanIds] = useState<readonly string[]>([]);
   const dataRef = useRef(data);
-  const queueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const [enqueue] = useState(createSerialQueue);
   const savePlanner = session?.savePlanner;
-  const { historyTransactions, isHydratingBudget } = ledger;
+  const { historyTransactions, isHydratingBudget, isBudgetReadOnly } = ledger;
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   const historyRef = useRef(historyTransactions);
   useEffect(() => {
     historyRef.current = historyTransactions;
   }, [historyTransactions]);
 
-  /** One change at a time: each reads the latest data, saves it, and only then shows it. */
+  /**
+   * One change at a time: each reads the latest data, checks it, saves it, and only then shows it.
+   * A change that breaks a rule returns a refusal instead of data.
+   */
   const mutate = useCallback(
-    (change: (current: PlannerData) => PlannerData): Promise<PlannerResult> => {
-      const run = async (): Promise<PlannerResult> => {
+    (change: (current: PlannerData) => PlannerData | Refusal): Promise<WriteResult> =>
+      enqueue(async () => {
         const next = change(dataRef.current);
+        if ('ok' in next) return next;
         if (next === dataRef.current) return { ok: true };
         try {
           await savePlanner?.(next);
         } catch {
-          return { ok: false, error: SAVE_ERROR };
+          return refuse(SAVE_ERROR);
         }
         dataRef.current = next;
         setData(next);
         return { ok: true };
-      };
-      const result = queueRef.current.then(run, run);
-      queueRef.current = result;
-      return result;
-    },
-    [savePlanner]
+      }),
+    [enqueue, savePlanner]
   );
 
   const analyzeNow = useCallback(
@@ -141,61 +160,88 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     };
   }, [analyzeNow, canAnalyze]);
 
-  const owner = session?.scope;
+  const owner = session ? reminderOwner(session.scope) : undefined;
   useEffect(() => {
     if (!owner) return;
     syncHabitReminders(owner, data.habits, today).catch(() => {
       // Reminders are a convenience; the cards on Menu still show the same habits.
     });
   }, [data.habits, owner, today]);
+  // Signing out closes the planner; its reminders name habits, so they must not outlive the account.
+  useEffect(
+    () => () => {
+      void cancelPlannerReminders().catch(() => {});
+    },
+    []
+  );
 
   // Writes planned entries whose day has come, including days on which the app was not opened.
   const postingRef = useRef(false);
   const { showSuccessToast } = ledger;
-  const isReady = !isHydratingBudget;
+  // In API mode the budget is read-only until the server's data arrived, and while it is offline.
+  const canPost = !isHydratingBudget && !isBudgetReadOnly;
   useEffect(() => {
-    if (!isReady || postingRef.current) return;
-    const due = occurrencesBetween(data.plans, '2000-01-01', today);
-    if (due.length === 0) return;
+    if (!canPost || postingRef.current) return;
+    if (occurrencesBetween(data.plans, FIRST_DAY, today).length === 0) return;
     postingRef.current = true;
     const post = async () => {
+      const large = new Set<string>();
       let posted = 0;
+      let failure: string | null = null;
+      // Re-read every time, so days added or skipped meanwhile are respected.
+      const nextDue = () =>
+        occurrencesBetween(dataRef.current.plans, FIRST_DAY, today).find(
+          ({ plan }) => !large.has(plan.id) || plan.largeAmountConfirmed
+        );
       try {
-        for (const { plan, date } of due) {
-          await recordEntry({
+        // Signing out closes the planner; whatever is left is written at the next sign-in.
+        for (let due = nextDue(); due && isMountedRef.current; due = nextDue()) {
+          const { plan, date } = due;
+          const result = await recordEntry({
             key: `plan-${plan.id}-${date}`, kind: plan.kind, amountVnd: plan.amountVnd,
-            categoryId: plan.categoryId, note: plan.title, date, time: '08:00',
+            categoryId: plan.categoryId, note: plan.title, date, time: '08:00', confirmLargeAmount: plan.largeAmountConfirmed,
           });
+          if (!result.ok && result.needsLargeConfirmation) {
+            large.add(plan.id);
+            continue;
+          }
+          // An entry the student already deleted from the ledger counts as handled.
+          if (!result.ok && result.code !== 'IDEMPOTENCY_KEY_DELETED') {
+            failure = result.error;
+            break;
+          }
           const saved = await mutate((current) => ({
             ...current,
             plans: current.plans.map((item) =>
               item.id === plan.id ? { ...item, postedDates: [...item.postedDates, date] } : item
             ),
           }));
-          if (!saved.ok) throw new Error(saved.error);
-          posted += 1;
+          if (!saved.ok) {
+            failure = saved.error;
+            break;
+          }
+          if (result.ok) posted += 1;
         }
-        setPostingError(null);
-      } catch (error) {
-        setPostingError(
-          isApiError(error) ? error.userMessage : 'Chưa ghi được khoản đã đặt lịch. Ứng dụng sẽ thử lại khi bạn mở lại.'
-        );
       } finally {
         postingRef.current = false;
-        if (posted > 0) showSuccessToast(`Đã ghi ${posted} khoản theo lịch chi`);
       }
+      // The ledger, toast and planner of a closed session belong to someone else now.
+      if (!isMountedRef.current) return;
+      setLargePlanIds([...large]);
+      setPostingError(failure && `Chưa ghi được khoản đã đặt lịch. ${failure}`);
+      if (posted > 0) showSuccessToast(`Đã ghi ${posted} khoản theo lịch chi`);
     };
     void post();
-  }, [data.plans, isReady, mutate, recordEntry, showSuccessToast, today]);
+  }, [canPost, data.plans, mutate, recordEntry, showSuccessToast, today]);
 
   const addPlan = useCallback<PlannerContextValue['addPlan']>(
     async (draft, source) => {
       const title = draft.title.trim().slice(0, TITLE_MAX);
-      if (!title) return { ok: false, error: 'Nhập tên khoản chi.' };
-      if (!validAmount(draft.amountVnd)) return { ok: false, error: 'Nhập số tiền lớn hơn 0.' };
+      if (!title) return refuse('Nhập tên khoản chi.');
+      if (!validAmount(draft.amountVnd)) return refuse('Nhập số tiền lớn hơn 0.');
       const occurrences = countOccurrences(draft);
-      if (occurrences === 0) return { ok: false, error: 'Khoảng thời gian này không có ngày nào được chọn.' };
-      if (occurrences > 366) return { ok: false, error: 'Chỉ đặt lịch tối đa một năm.' };
+      if (occurrences === 0) return refuse('Khoảng thời gian này không có ngày nào được chọn.');
+      if (occurrences > 366) return refuse('Chỉ đặt lịch tối đa một năm.');
       return mutate((current) => ({
         ...current,
         plans: [
@@ -210,7 +256,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   const addHabit = useCallback<PlannerContextValue['addHabit']>(
     async (draft, source) => {
       const error = validateHabit(draft);
-      if (error) return { ok: false, error };
+      if (error) return refuse(error);
       const title = draft.title.trim().slice(0, TITLE_MAX);
       const key = habitKey(title);
       const updatedAt = new Date().toISOString();
@@ -232,20 +278,23 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   const updateHabit = useCallback<PlannerContextValue['updateHabit']>(
     async (id, draft) => {
       const error = validateHabit(draft);
-      if (error) return { ok: false, error };
+      if (error) return refuse(error);
       const title = draft.title.trim().slice(0, TITLE_MAX);
-      if (dataRef.current.habits.some((habit) => habit.id !== id && habitKey(habit.title) === habitKey(title))) {
-        return { ok: false, error: `Đã có thói quen “${title}”.` };
-      }
-      return mutate((current) => ({
-        ...current,
-        habits: current.habits.map((habit) =>
-          habit.id === id
-            ? // Edited habits belong to the student: hourly analysis no longer rewrites them.
-              { ...habit, ...draft, title, source: 'user', status: 'active', updatedAt: new Date().toISOString() }
-            : habit
-        ),
-      }));
+      return mutate((current) => {
+        if (!current.habits.some((habit) => habit.id === id)) return refuse('Thói quen này không còn nữa.');
+        if (current.habits.some((habit) => habit.id !== id && habitKey(habit.title) === habitKey(title))) {
+          return refuse(`Đã có thói quen “${title}”.`);
+        }
+        return {
+          ...current,
+          habits: current.habits.map((habit) =>
+            habit.id === id
+              ? // Edited habits belong to the student: hourly analysis no longer rewrites them.
+                { ...habit, ...draft, title, source: 'user', status: 'active', updatedAt: new Date().toISOString() }
+              : habit
+          ),
+        };
+      });
     },
     [mutate]
   );
@@ -260,12 +309,12 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   );
 
   const confirmSuggestion = useCallback<PlannerContextValue['confirmSuggestion']>(
-    async (item, edit) => {
+    async (item, edit, options) => {
       const amountVnd = edit?.amountVnd ?? item.suggestedVnd;
       const title = (edit?.title ?? item.habit.title).trim().slice(0, TITLE_MAX);
       const categoryId = edit?.categoryId ?? item.habit.categoryId;
-      if (!title) return { ok: false, error: 'Nhập tên khoản chi.' };
-      if (!validAmount(amountVnd)) return { ok: false, error: 'Nhập số tiền lớn hơn 0.' };
+      if (!title) return refuse('Nhập tên khoản chi.');
+      if (!validAmount(amountVnd)) return refuse('Nhập số tiền lớn hơn 0.');
       const remember = (current: PlannerData): PlannerData =>
         edit?.remember
           ? {
@@ -289,12 +338,11 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
           plans: [...current.plans.filter(({ id }) => id !== plan.id), plan],
         }));
       }
-      try {
-        await recordEntry({ key: `habit-${item.id}`, kind: 'expense', amountVnd, categoryId, note: title, date: item.date });
-      } catch (error) {
-        return { ok: false, error: isApiError(error) ? error.userMessage : 'Chưa lưu được khoản chi. Vui lòng thử lại.' };
-      }
-      return resolve(item, remember);
+      const recorded = await recordEntry({
+        key: `habit-${item.id}`, kind: 'expense', amountVnd, categoryId, note: title, date: item.date,
+        confirmLargeAmount: options?.confirmLargeAmount,
+      });
+      return recorded.ok ? resolve(item, remember) : recorded;
     },
     [recordEntry, resolve]
   );
@@ -320,6 +368,12 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       suggestions,
       lastAnalyzedAt: data.lastAnalyzedAt,
       postingError,
+      largePlans: data.plans.filter((plan) => largePlanIds.includes(plan.id) && !plan.largeAmountConfirmed),
+      confirmLargePlan: (id) =>
+        mutate((current) => ({
+          ...current,
+          plans: current.plans.map((plan) => (plan.id === id ? { ...plan, largeAmountConfirmed: true } : plan)),
+        })),
       analyzeNow,
       confirmSuggestion,
       dismissSuggestion: (item) => resolve(item),
@@ -357,7 +411,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       occurrences: (from, to) => occurrencesBetween(data.plans, from, to),
     }),
     [
-      addHabit, addPlan, analyzeNow, confirmSuggestion, data, mutate, postingError, resolve, suggestions, today, updateHabit,
+      addHabit, addPlan, analyzeNow, confirmSuggestion, data, largePlanIds, mutate, postingError, resolve, suggestions, today,
+      updateHabit,
     ]
   );
 

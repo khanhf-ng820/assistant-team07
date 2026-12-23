@@ -65,6 +65,7 @@ export function NotificationInboxScreen({
       const goal = ledger.activeGoal;
       return buildLiveInboxItems({
         today: planner.today,
+        isBudgetAvailable: ledger.isBudgetAvailable,
         availableBalance: ledger.availableBalance,
         dailyLimitVnd: ledger.dailyBudgetLimit,
         transactions: ledger.transactions,

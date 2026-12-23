@@ -92,7 +92,8 @@ class GeminiChatModel:
             f"Khi người dùng muốn mở tính năng, đổi mục tiêu hay hạn mức, đặt lịch chi, ghi thu chi hoặc "
             f"kể về thói quen, hãy gọi {ACTION_TOOL_NAME} thay vì chỉ hướng dẫn bằng lời. "
             "Nếu thiếu số tiền hoặc ngày, hỏi lại một câu ngắn trước khi đề xuất. "
-            "Đề xuất chỉ có hiệu lực sau khi người dùng bấm xác nhận, nên không được nói là đã thực hiện."
+            "Tính năng được mở ngay. Mọi đề xuất khác chỉ có hiệu lực sau khi người dùng bấm xác nhận, "
+            "nên không được nói là đã thực hiện."
         )
         declarations = [
             types.FunctionDeclaration(**tool.declaration(name))
@@ -349,7 +350,7 @@ class FinancialChatService:
     def _parse_call(raw: types.FunctionCall) -> _Call:
         if raw.name == ACTION_TOOL_NAME:
             try:
-                return _Call(raw, None, None, ChatAction.model_validate(raw.args or {}))
+                return _Call(raw, None, None, ChatAction.propose(raw.args or {}, get_current_date()))
             except ValidationError:
                 return _Call(raw, None, None)
         tool = CHAT_TOOLS.get(raw.name or "")
@@ -371,7 +372,11 @@ class FinancialChatService:
                 else:
                     if call.action not in session.actions:
                         session.actions.append(call.action)
-                    result = {"status": "waiting_for_user_confirmation"}
+                    result = {
+                        "status": "opening_in_app"
+                        if call.action.type == "navigate"
+                        else "waiting_for_user_confirmation"
+                    }
             elif call.tool is None or call.args is None:
                 result = {"error": "invalid_function_or_arguments"}
             elif call.tool.scope not in session.grants | session.once:

@@ -46,13 +46,15 @@ export interface ChatCategorySummary {
 }
 
 export type ChatActionType =
-  | 'navigate' | 'set_goal' | 'set_daily_limit' | 'add_plan' | 'add_habit' | 'remove_habit' | 'record';
+  | 'navigate' | 'set_goal' | 'set_daily_limit' | 'add_plan' | 'add_habit' | 'update_habit' | 'remove_habit' | 'record';
 
 /** Something Gemini proposes; the student confirms it in the app before anything changes. */
 export interface ChatAction {
   type: ChatActionType;
   title?: string | null;
   amount?: number | null;
+  /** set_daily_limit only: go back to the calculated allowance. */
+  clear_limit?: boolean | null;
   kind?: TransactionKind | null;
   category?: CategoryId | null;
   start_date?: string | null;
@@ -84,7 +86,7 @@ function parseChatScope(value: unknown): ChatScope {
 }
 
 const CHAT_ACTION_TYPES: ReadonlySet<string> = new Set<ChatActionType>([
-  'navigate', 'set_goal', 'set_daily_limit', 'add_plan', 'add_habit', 'remove_habit', 'record',
+  'navigate', 'set_goal', 'set_daily_limit', 'add_plan', 'add_habit', 'update_habit', 'remove_habit', 'record',
 ]);
 
 function parseChatAction(value: unknown): ChatAction {
@@ -102,6 +104,9 @@ function parseChatAction(value: unknown): ChatAction {
   if (row.category !== null && row.category !== undefined && !VALID_VOICE_CATEGORIES.has(String(row.category))) {
     unexpected('Invalid chat action category');
   }
+  if (row.clear_limit !== null && row.clear_limit !== undefined && typeof row.clear_limit !== 'boolean') {
+    unexpected('Invalid chat action clear_limit');
+  }
   const weekdays = row.weekdays ?? null;
   if (weekdays !== null && !(Array.isArray(weekdays) && weekdays.every((day) => Number.isInteger(day) && day >= 0 && day <= 6))) {
     unexpected('Invalid chat action weekdays');
@@ -110,6 +115,7 @@ function parseChatAction(value: unknown): ChatAction {
     type: type as ChatActionType,
     title: asNullableString(row, 'title', label) ?? null,
     amount: (row.amount ?? null) as number | null,
+    clear_limit: (row.clear_limit ?? null) as boolean | null,
     kind: (row.kind ?? null) as TransactionKind | null,
     category: (row.category ?? null) as CategoryId | null,
     start_date: asNullableString(row, 'start_date', label) ?? null,

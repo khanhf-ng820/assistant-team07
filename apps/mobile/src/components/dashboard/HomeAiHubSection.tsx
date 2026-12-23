@@ -12,6 +12,7 @@ import { radius, spacing, typography, type ThemePalette } from '../../theme';
 import { CATEGORIES, formatShortDate, formatVND, isIncomeTransaction } from '../../types/transaction';
 import { AppIcon, CATEGORY_ICONS, type AppIconName } from '../AppIcon';
 import { HabitSuggestionList } from '../planner/HabitSuggestionList';
+import { PlanPostingNotice } from '../planner/PlanPostingNotice';
 import { PressableScale } from '../PressableScale';
 
 export interface HomeAiHubSectionProps {
@@ -239,6 +240,7 @@ export function HomeAiHubSection({
             <AppIcon name="chevronRight" color={palette.muted} size={13} />
           </PressableScale>
         </View>
+        {planner ? <PlanPostingNotice planner={planner} /> : null}
         {planner && planner.suggestions.length > 0 ? (
           <View style={styles.suggestions} testID="hub-habit-suggestions">
             <HabitSuggestionList planner={planner} onMessage={ledger?.showSuccessToast ?? (() => {})} />

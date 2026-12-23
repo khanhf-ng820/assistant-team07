@@ -2,21 +2,11 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { isApiError } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 import type { LocalLedgerSnapshot } from '../context/LedgerContext';
-import { EMPTY_PLANNER_DATA, type PlannerData } from '../planner/types';
+import type { PlannerData } from '../planner/types';
 import type { StudentProfileData } from '../profile/studentProfile';
 import { deviceJsonStore, type JsonStore } from '../storage/jsonStore';
-
-interface SessionDocument {
-  readonly version: 1;
-  readonly profile: StudentProfileData | null;
-  /** Only used without Supabase, where this device is the account. */
-  readonly signedIn: boolean;
-  readonly dailySpendTargetVnd: number | null;
-}
-
-const EMPTY_SESSION: SessionDocument = {
-  version: 1, profile: null, signedIn: false, dailySpendTargetVnd: null,
-};
+import { createSerialQueue } from '../storage/serialQueue';
+import { readLedgerDocument, readPlannerDocument, readSessionDocument, type SessionDocument } from './documents';
 
 export interface SessionContextValue {
   readonly scope: string;
@@ -51,13 +41,6 @@ interface LoadedDocuments {
 const READ_ERROR = 'Không đọc được dữ liệu đã lưu trên máy. Dữ liệu cũ vẫn được giữ nguyên.';
 const WRITE_ERROR = 'Chưa lưu được thay đổi mới nhất trên máy. Vui lòng thử lại.';
 
-/** Unknown versions are an error, not an empty account: treating them as empty would overwrite them. */
-function readVersioned<T>(value: unknown, fallback: T): T {
-  if (value === null || value === undefined) return fallback;
-  if (typeof value === 'object' && (value as { version?: unknown }).version === 1) return value as T;
-  throw new Error('Unsupported stored document');
-}
-
 export function SessionProvider({
   children,
   fallback,
@@ -75,7 +58,9 @@ export function SessionProvider({
   const [attempt, setAttempt] = useState(0);
   const [failedSaves, setFailedSaves] = useState<Readonly<Record<string, number>>>({});
   const failureCount = useRef(0);
-  const sessionRef = useRef<SessionDocument>(EMPTY_SESSION);
+  /** Latest saved session with its owner, so a late change never reaches another account. */
+  const sessionRef = useRef<{ readonly scope: string; readonly session: SessionDocument } | null>(null);
+  const [enqueue] = useState(createSerialQueue);
 
   useEffect(() => {
     let cancelled = false;
@@ -89,12 +74,13 @@ export function SessionProvider({
         if (cancelled) return;
         const next: LoadedDocuments = {
           scope,
-          session: readVersioned(session, EMPTY_SESSION),
-          ledger: readVersioned<LocalLedgerSnapshot | null>(ledger, null),
-          planner: readVersioned(planner, EMPTY_PLANNER_DATA),
+          session: readSessionDocument(session),
+          ledger: readLedgerDocument(ledger),
+          planner: readPlannerDocument(planner),
         };
-        sessionRef.current = next.session;
+        sessionRef.current = { scope, session: next.session };
         setLoaded(next);
+        setFailedSaves({});
         setFailed(false);
       } catch {
         if (!cancelled) setFailed(true);
@@ -108,19 +94,25 @@ export function SessionProvider({
 
   const current = loaded?.scope === scope ? loaded : null;
 
-  // Commit to storage first, so what the student sees is what a restart will show.
+  // One change at a time, so two quick changes never overwrite each other. Each is committed to
+  // storage first, so what the student sees is what a restart will show.
   const updateSession = useCallback(
-    async (patch: Partial<SessionDocument>) => {
-      const next = { ...sessionRef.current, ...patch };
-      try {
-        await store.write(`session-${scope}`, next);
-      } catch (error) {
-        throw isApiError(error) ? new Error(WRITE_ERROR, { cause: error }) : error;
-      }
-      sessionRef.current = next;
-      setLoaded((previous) => (previous?.scope === scope ? { ...previous, session: next } : previous));
+    async (patch: Partial<SessionDocument>, options: { readonly publish?: boolean } = {}): Promise<void> => {
+      await enqueue(async () => {
+        const latest = sessionRef.current;
+        if (latest?.scope !== scope) throw new Error(WRITE_ERROR);
+        const next = { ...latest.session, ...patch };
+        try {
+          await store.write(`session-${scope}`, next);
+        } catch (error) {
+          throw isApiError(error) ? new Error(WRITE_ERROR, { cause: error }) : error;
+        }
+        if (sessionRef.current?.scope === scope) sessionRef.current = { scope, session: next };
+        if (options.publish === false) return;
+        setLoaded((previous) => (previous?.scope === scope ? { ...previous, session: next } : previous));
+      });
     },
-    [scope, store]
+    [enqueue, scope, store]
   );
 
   const save = useCallback(
@@ -161,13 +153,28 @@ export function SessionProvider({
   // Saving one document does not clear the warning about another that is still unsaved.
   const lastFailure = Math.max(0, ...Object.values(failedSaves));
   const { signOut: signOutOfServer } = auth;
+  const signOut = useCallback(async () => {
+    if (isDeviceAccount) return updateSession({ signedIn: false });
+    // Remembered before leaving, so the next sign-in opens the setup page. A full disk must not
+    // keep the student signed in, and the page must not flash before the sign-in screen.
+    await updateSession({ signedIn: false }, { publish: false }).catch(() => {});
+    try {
+      await signOutOfServer();
+    } catch (error) {
+      if (isApiError(error) && error.code === 'STORAGE_CLEAR_FAILED') {
+        // Still signed in, so this was not a sign-out.
+        await updateSession({ signedIn: true }).catch(() => {});
+      }
+      throw error;
+    }
+  }, [isDeviceAccount, signOutOfServer, updateSession]);
   const value = useMemo<SessionContextValue | null>(() => {
     if (!current) return null;
     const { session } = current;
     return {
       scope,
       profile: session.profile,
-      needsSetup: session.profile === null || (isDeviceAccount && !session.signedIn),
+      needsSetup: session.profile === null || !session.signedIn,
       dailySpendTargetVnd: session.dailySpendTargetVnd,
       initialLedger: current.ledger,
       initialPlanner: current.planner,
@@ -175,11 +182,11 @@ export function SessionProvider({
       completeSetup: (profile) => updateSession({ profile, signedIn: true }),
       saveProfile: (profile) => updateSession({ profile }),
       setDailySpendTarget: (dailySpendTargetVnd) => updateSession({ dailySpendTargetVnd }),
-      signOut: () => (isDeviceAccount ? updateSession({ signedIn: false }) : signOutOfServer()),
+      signOut: () => signOut(),
       saveLedger,
       savePlanner,
     };
-  }, [current, isDeviceAccount, lastFailure, saveLedger, savePlanner, scope, signOutOfServer, updateSession]);
+  }, [current, lastFailure, saveLedger, savePlanner, scope, signOut, updateSession]);
 
   if (!value) {
     return fallback(

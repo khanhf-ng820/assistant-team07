@@ -1,16 +1,17 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { StyleSheet, Switch, Text, View } from 'react-native';
 import { useComponentColors, useThemeMode } from '../../context/ThemeContext';
 import { formatVndDigits } from '../../format';
 import { countOccurrences } from '../../planner/engine';
-import { type PlannerResult, usePlanner } from '../../planner/PlannerContext';
+import { usePlanner } from '../../planner/PlannerContext';
 import {
   ALL_WEEKDAYS, type Habit, type HabitDraft, type HabitSuggestionItem, type PartOfDay, type PlanDraft, type PlannedEntry,
+  type WriteResult,
 } from '../../planner/types';
 import { inferCategory, PART_OF_DAY_LABELS } from '../../planner/vietnamese';
 import { addDays, parseVnd } from '../../savings/goal';
 import { radius, spacing, typography } from '../../theme';
-import { type CategoryId, formatVND, type TransactionKind } from '../../types/transaction';
+import { type CategoryId, formatShortDate, formatVND, type TransactionKind } from '../../types/transaction';
 import { AppIcon } from '../AppIcon';
 import { GoalDeadlinePickerModal } from '../onboarding/GoalDeadlinePickerModal';
 import { PressableScale } from '../PressableScale';
@@ -19,11 +20,15 @@ import { AmountField, CategoryField, ChoiceRow, Field, FormSheet, TitleField, We
 function useSubmit(onDone: () => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const submit = async (action: () => Promise<PlannerResult>) => {
-    if (busy) return;
+  // State updates one render late, so a double tap needs its own guard.
+  const isSubmitting = useRef(false);
+  const submit = async (action: () => Promise<WriteResult>) => {
+    if (isSubmitting.current) return;
+    isSubmitting.current = true;
     setBusy(true);
     setError(null);
     const result = await action();
+    isSubmitting.current = false;
     setBusy(false);
     if (result.ok) onDone();
     else setError(result.error);
@@ -130,7 +135,7 @@ export function PlanEditorSheet({ startDate, initial, source = 'user', onClose, 
           onPress={() => setPicking(which)}
           style={[styles.date, { borderColor: palette.border, backgroundColor: palette.background }]}
         >
-          <Text style={[styles.dateText, { color: palette.text }]}>{value.split('-').reverse().join('/')}</Text>
+          <Text style={[styles.dateText, { color: palette.text }]}>{formatShortDate(value)}</Text>
           <AppIcon name="calendar" size={18} color={palette.primary} />
         </PressableScale>
       </Field>
@@ -186,20 +191,29 @@ export function SuggestionEditorSheet({ item, onClose, onSaved }: {
   const [amount, setAmount] = useState(digits(item.suggestedVnd));
   const [categoryId, setCategoryId] = useState<CategoryId>(item.habit.categoryId);
   const [remember, setRemember] = useState(false);
+  /** The amount the student was warned about; changing it asks again. */
+  const [largeAmount, setLargeAmount] = useState<number | null>(null);
   const { busy, error, setError, submit } = useSubmit(() => {
     onSaved(item.when === 'today' ? `Đã ghi “${title.trim()}”` : `Đã đặt lịch “${title.trim()}” cho ngày mai`);
     onClose();
   });
+  const amountVnd = amount ? parseVnd(amount) : null;
+  const isConfirmingLarge = amountVnd !== null && amountVnd === largeAmount;
   const save = () => {
-    const amountVnd = parseVnd(amount);
     if (amountVnd === null) return setError('Nhập số tiền lớn hơn 0.');
-    void submit(() => planner.confirmSuggestion(item, { title, amountVnd, categoryId, remember }));
+    void submit(async () => {
+      const result = await planner.confirmSuggestion(
+        item, { title, amountVnd, categoryId, remember }, { confirmLargeAmount: isConfirmingLarge }
+      );
+      if (!result.ok && result.needsLargeConfirmation) setLargeAmount(amountVnd);
+      return result;
+    });
   };
   return (
     <FormSheet
       visible testID="suggestion-editor" title="Sửa gợi ý"
       subtitle={item.when === 'today' ? 'Khoản này sẽ được ghi vào hôm nay.' : 'Khoản này sẽ được ghi vào ngày mai.'}
-      submitLabel="Xác nhận" busy={busy} error={error} onClose={onClose} onSubmit={save}
+      submitLabel={isConfirmingLarge ? 'Xác nhận khoản lớn' : 'Xác nhận'} busy={busy} error={error} onClose={onClose} onSubmit={save}
     >
       <TitleField testID="suggestion-title" value={title} onChange={setTitle} placeholder="Tên khoản chi" />
       <AmountField testID="suggestion-amount" label="Số tiền" value={amount} onChange={setAmount} />

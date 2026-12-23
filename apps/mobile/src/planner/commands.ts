@@ -1,6 +1,7 @@
 import { addDays } from '../savings/goal';
 import type { CategoryId, TransactionKind } from '../types/transaction';
 import { habitKey } from './engine';
+import { type AppRoute, type NavigateAction, openScreen } from './routes';
 import { ALL_WEEKDAYS, type Habit, type HabitDraft, type PlanDraft } from './types';
 import {
   type AmountMatch,
@@ -14,17 +15,12 @@ import {
   type Span,
 } from './vietnamese';
 
-export type AppRoute =
-  | '/transport' | '/reports' | '/transactions' | '/calendar-detail' | '/habits' | '/plans'
-  | '/savings' | '/profile' | '/auto-capture' | '/notifications' | '/capture/ocr'
-  | '/capture/voice' | '/stats';
-
 /** Words that ask for a goal change rather than name it, typed with or without accents ("Hàn Quốc" is not "hạn"). */
 const GOAL_WORDS = /(?<![\p{L}\d])(?:mục tiêu|muc tieu|tiết kiệm|tiet kiem|để dành|de danh|tăng|tang|giảm|giam|đổi|doi|sửa|sua|thành|thanh(?! to[aá]n)|số tiền|so tien|hạn|han|trước|truoc)(?![\p{L}\d])/giu;
 
 /** Something the assistant can do in the app. Everything except `navigate` needs a tap to apply. */
 export type AppAction =
-  | { readonly type: 'navigate'; readonly route: AppRoute; readonly label: string; readonly destination?: string }
+  | NavigateAction
   | { readonly type: 'set_goal'; readonly title?: string; readonly targetVnd?: number; readonly deadline?: string }
   | { readonly type: 'set_daily_limit'; readonly amountVnd: number | null }
   | { readonly type: 'add_plan'; readonly draft: PlanDraft }
@@ -54,21 +50,21 @@ const has = (folded: string, words: string) => new RegExp(`(?<![a-z])(?:${words}
 
 const QUESTION = 'bao nhieu|co nen|duoc khong|co the|tai sao|vi sao|the nao|lam sao|nhu nao|la gi|con lai|phan tich|so sanh|goi y|co dat khong|co on khong';
 const OPEN = 'mo|vao|xem|chuyen sang|chuyen den|dua (?:minh|toi|em) (?:den|toi|qua)|di den|di toi|qua';
-const INCOME = 'luong|thu nhap|hoc bong|nhan duoc|nhan tien|duoc cho|(?:bo|me|ba|ma|ong|chi|anh) (?:me )?(?:cho|gui)|tien thuong|duoc thuong|ban duoc|hoan tien|them tien|cong them|nap them|nap tien|tien vao|thu vao|thu duoc|tra no cho minh|li xi';
+const INCOME = 'luong|thu nhap|hoc bong|nhan duoc|nhan tien|duoc cho|(?:bo|me|ba|ma|ong|chi|anh) (?:me )?(?:cho|gui)|tien thuong|duoc thuong|ban duoc|hoan tien|them tien|cong them|nap them|nap tien|tien vao|thu vao|thu duoc|tra no cho minh|li xi(?! cho)';
 
-const SCREENS: readonly { readonly words: string; readonly route: AppRoute; readonly label: string }[] = [
-  { words: 'thoi quen', route: '/habits', label: 'Thói quen' },
-  { words: 'chi tieu tuong lai|chi tuong lai|lich chi|khoan sap toi|ke hoach chi', route: '/plans', label: 'Chi tiêu tương lai' },
-  { words: 'bao cao', route: '/reports', label: 'Báo cáo' },
-  { words: 'lich su(?: giao dich)?|giao dich', route: '/transactions', label: 'Lịch sử giao dịch' },
-  { words: 'shopee|tu dong ghi', route: '/auto-capture', label: 'Tự động ghi đơn Shopee' },
-  { words: 'heo dat|muc tieu|ong heo', route: '/savings', label: 'Tiết kiệm' },
-  { words: 'hoa don|quet bill|quet hoa don', route: '/capture/ocr', label: 'Quét hóa đơn' },
-  { words: 'giong noi|ghi am', route: '/capture/voice', label: 'Nhập bằng giọng nói' },
-  { words: 'thong bao', route: '/notifications', label: 'Thông báo' },
-  { words: 'ho so|tai khoan|dang xuat', route: '/profile', label: 'Hồ sơ' },
-  { words: 'thong ke', route: '/stats', label: 'Thống kê' },
-  { words: 'lich', route: '/calendar-detail', label: 'Lịch chi tiêu' },
+const SCREENS: readonly { readonly words: string; readonly route: AppRoute }[] = [
+  { words: 'thoi quen', route: '/habits' },
+  { words: 'chi tieu tuong lai|chi tuong lai|lich chi|khoan sap toi|ke hoach chi', route: '/plans' },
+  { words: 'bao cao', route: '/reports' },
+  { words: 'lich su(?: giao dich)?|giao dich', route: '/transactions' },
+  { words: 'shopee|tu dong ghi', route: '/auto-capture' },
+  { words: 'heo dat|muc tieu|ong heo', route: '/savings' },
+  { words: 'hoa don|quet bill|quet hoa don', route: '/capture/ocr' },
+  { words: 'giong noi|ghi am', route: '/capture/voice' },
+  { words: 'thong bao', route: '/notifications' },
+  { words: 'ho so|tai khoan|dang xuat', route: '/profile' },
+  { words: 'thong ke', route: '/stats' },
+  { words: 'lich', route: '/calendar-detail' },
 ];
 
 const USUALLY = '(?:hay|thuong|thuong xuyen|luon) (?:an|uong|di|mua|gui|tra|choi|do|xem|goi|dat|nap|ton|mat|chi)';
@@ -148,7 +144,7 @@ export function interpretCommand(input: string, context: CommandContext): Comman
     (mentionsHabits && has(folded, 'bo'));
   if (stops && !isQuestion) {
     if (mentioned) return act({ type: 'remove_habit', habitId: mentioned.id, title: mentioned.title });
-    if (mentionsHabits) return act({ type: 'navigate', route: '/habits', label: 'Thói quen' });
+    if (mentionsHabits) return act(openScreen('/habits'));
   }
   if (mentioned && !isQuestion && has(folded, 'sua|doi|cap nhat|tang|giam|thanh|chinh') && (amount || weekdays.weekdays.length > 0)) {
     return act({
@@ -202,16 +198,11 @@ export function interpretCommand(input: string, context: CommandContext): Comman
 
   // Opening a feature.
   if (!amount && has(folded, TRANSPORT)) {
-    return act({
-      type: 'navigate',
-      route: '/transport',
-      label: 'Tìm đường tiết kiệm',
-      destination: readDestination(original, folded),
-    });
+    return act(openScreen('/transport', readDestination(original, folded)));
   }
   if (!amount && (has(folded, OPEN) || folded.split(/\s+/).length <= 3) && !has(folded, 'bao nhieu|goi y|tai sao')) {
     const screen = SCREENS.find(({ words }) => has(folded, words));
-    if (screen) return act({ type: 'navigate', route: screen.route, label: screen.label });
+    if (screen) return act(openScreen(screen.route));
   }
   if (isQuestion) return null;
 

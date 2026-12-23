@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { type ComponentColors, useThemeMode, useThemedStyles } from '../../context/ThemeContext';
-import { useOptionalLedger } from '../../context/LedgerContext';
-import { describeAction } from '../../planner/appActions';
+import { BUDGET_READ_ONLY_MESSAGE, useOptionalLedger } from '../../context/LedgerContext';
+import { describeAction, writesBudget } from '../../planner/appActions';
 import type { AppAction } from '../../planner/commands';
 import type { AppActions, RunOptions } from '../../planner/useAppActions';
 import { radius, typography } from '../../theme';
@@ -31,7 +31,10 @@ export function ActionCard({ action, actionId, actions, source, onDone, onCancel
   const [error, setError] = useState<string | null>(null);
   const [confirmLarge, setConfirmLarge] = useState(false);
   const [editing, setEditing] = useState(false);
+  // State updates one render late, so a double tap needs its own guard.
+  const isRunning = useRef(false);
   const isNavigation = action.type === 'navigate';
+  const isReadOnly = writesBudget(action) && Boolean(ledger?.isBudgetReadOnly);
   const canConfirm = !(action.type === 'set_goal' && summary.rows.length === 0);
   const canEdit = action.type === 'add_plan' || action.type === 'add_habit' || action.type === 'update_habit' || (action.type === 'record' && Boolean(ledger));
 
@@ -41,11 +44,13 @@ export function ActionCard({ action, actionId, actions, source, onDone, onCancel
     onDone?.();
   };
   const confirm = async () => {
-    if (status === 'busy') return;
+    if (isRunning.current) return;
     if (isNavigation) return actions.open(action);
+    isRunning.current = true;
     setStatus('busy');
     setError(null);
     const result = await actions.run(action, { key: actionId, source, confirmLargeAmount: confirmLarge });
+    isRunning.current = false;
     if (result.ok) return finish();
     setStatus('open');
     setError(result.error);
@@ -79,6 +84,9 @@ export function ActionCard({ action, actionId, actions, source, onDone, onCancel
         </View>
       ))}
       {summary.warning && status !== 'done' ? <Text style={styles.warning}>{summary.warning}</Text> : null}
+      {isReadOnly && status === 'open' && !ledger?.isHydratingBudget ? (
+        <Text style={styles.warning} testID="action-read-only">{BUDGET_READ_ONLY_MESSAGE}</Text>
+      ) : null}
       {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
       {status === 'done' ? (
         <View style={styles.status} accessibilityLiveRegion="polite">
@@ -95,14 +103,20 @@ export function ActionCard({ action, actionId, actions, source, onDone, onCancel
             </PressableScale>
           )}
           {canEdit ? (
-            <PressableScale accessibilityRole="button" disabled={status === 'busy'} onPress={edit} style={styles.button} testID="action-edit">
+            <PressableScale
+              accessibilityRole="button" accessibilityState={{ disabled: status === 'busy' || isReadOnly }}
+              disabled={status === 'busy' || isReadOnly} onPress={edit}
+              style={[styles.button, isReadOnly && styles.disabled]} testID="action-edit"
+            >
               <Text style={styles.buttonText}>Sửa</Text>
             </PressableScale>
           ) : null}
           {canConfirm ? (
             <PressableScale
-              accessibilityRole="button" disabled={status === 'busy'} onPress={() => void confirm()}
-              style={[styles.button, action.type === 'remove_habit' ? styles.danger : styles.primary]} testID="action-confirm"
+              accessibilityRole="button" accessibilityState={{ disabled: status === 'busy' || isReadOnly }}
+              disabled={status === 'busy' || isReadOnly} onPress={() => void confirm()}
+              style={[styles.button, action.type === 'remove_habit' ? styles.danger : styles.primary, isReadOnly && styles.disabled]}
+              testID="action-confirm"
             >
               <Text style={[styles.buttonText, styles.primaryText]}>
                 {status === 'busy' ? 'Đang lưu…' : confirmLarge ? 'Xác nhận khoản lớn' : summary.confirmLabel}
@@ -150,4 +164,5 @@ const makeStyles = (colors: ComponentColors) =>
     primary: { backgroundColor: colors.primaryButton, borderColor: colors.primaryButton, flex: 1.5 },
     danger: { backgroundColor: colors.danger, borderColor: colors.danger, flex: 1.5 },
     primaryText: { color: colors.background },
+    disabled: { opacity: 0.45 },
   });

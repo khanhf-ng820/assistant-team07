@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { KeyboardAvoidingView, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useOptionalAuth } from '../../auth/AuthContext';
@@ -10,7 +10,7 @@ import { addMonthsClamped, validateOnboardingGoal } from '../../onboarding/finan
 import { DEFAULT_STUDENT_PROFILE, validateStudentProfile, type StudentProfileData } from '../../profile/studentProfile';
 import { parseVnd, todayInVietnam } from '../../savings/goal';
 import { radius, spacing, typography } from '../../theme';
-import { formatVietnameseDate } from '../../types/transaction';
+import { formatShortDate, formatVietnameseDate } from '../../types/transaction';
 import { AppIcon } from '../AppIcon';
 import { Button } from '../Button';
 import { GoalDeadlinePickerModal } from '../onboarding/GoalDeadlinePickerModal';
@@ -38,7 +38,9 @@ export function WelcomeSetupScreen({ profile, onComplete, today = todayInVietnam
   const colors = useComponentColors();
   const { palette } = useThemeMode();
   const auth = useOptionalAuth();
-  const { activeGoal, onboardingProfile, applyOnboardingProfile, saveActiveGoal } = useLedger();
+  const {
+    activeGoal, onboardingProfile, applyOnboardingProfile, saveActiveGoal, budgetSummary, isBudgetReadOnly, isHydratingBudget,
+  } = useLedger();
   const isReturning = profile !== null;
   const isApiMode = auth?.isApiConfigured ?? false;
   const start = profile ?? DEFAULT_STUDENT_PROFILE;
@@ -49,33 +51,32 @@ export function WelcomeSetupScreen({ profile, onComplete, today = todayInVietnam
   const [school, setSchool] = useState(start.schoolSubtitle);
   const [income, setIncome] = useState(formatVndDigits(start.monthlyIncomeVnd));
   const [fixedCosts, setFixedCosts] = useState(formatVndDigits(DEMO_FIXED_COSTS_VND));
-  const [goalTitle, setGoalTitle] = useState(activeGoal?.title ?? DEMO_GOAL.title);
-  const [goalTarget, setGoalTarget] = useState(formatVndDigits(activeGoal?.target_amount ?? DEMO_GOAL.targetVnd));
+  // A server goal can arrive after the form is shown: untouched fields follow it, typed ones stay.
+  const [typedTitle, setTypedTitle] = useState<string | null>(null);
+  const [typedTarget, setTypedTarget] = useState<string | null>(null);
+  const [pickedDeadline, setPickedDeadline] = useState<string | null>(null);
+  const goalTitle = typedTitle ?? activeGoal?.title ?? DEMO_GOAL.title;
+  const goalTarget = typedTarget ?? formatVndDigits(activeGoal?.target_amount ?? DEMO_GOAL.targetVnd);
+  const deadline = pickedDeadline ?? activeGoal?.deadline ?? addMonthsClamped(today, DEMO_GOAL.months);
+  const isGoalEdited = typedTitle !== null || typedTarget !== null || pickedDeadline !== null;
   const [goalSaved, setGoalSaved] = useState(formatVndDigits(DEMO_GOAL.savedVnd));
-  const [deadline, setDeadline] = useState(activeGoal?.deadline ?? addMonthsClamped(today, DEMO_GOAL.months));
   const [useSample, setUseSample] = useState(true);
   const [isPickingDate, setIsPickingDate] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [canSkipGoal, setCanSkipGoal] = useState(false);
-  const [isGoalEdited, setIsGoalEdited] = useState(false);
-  const hasBudget = onboardingProfile !== null || activeGoal !== null;
+  // A server budget can exist without a goal; setting it up again would replace the student's balance.
+  const hasServerBudget =
+    isApiMode && budgetSummary !== null &&
+    [budgetSummary.cash, budgetSummary.unpaid_commitments, budgetSummary.savings_reserved, budgetSummary.total_income, budgetSummary.total_expense]
+      .some((amount) => amount !== 0);
+  const hasBudget = onboardingProfile !== null || activeGoal !== null || hasServerBudget;
+  const isSubmitting = useRef(false);
 
-  // A server goal can arrive after the form is shown; never replace what is being typed.
-  useEffect(() => {
-    if (!activeGoal || isGoalEdited) return;
-    setGoalTitle(activeGoal.title);
-    setGoalTarget(formatVndDigits(activeGoal.target_amount));
-    setDeadline(activeGoal.deadline);
-  }, [activeGoal, isGoalEdited]);
-
-  const editGoal = (setter: (value: string) => void) => (value: string) => {
-    setIsGoalEdited(true);
-    setter(value);
-  };
-
-  const submit = async (skipGoal = false) => {
-    if (isSaving) return;
+  const submit = async (skipGoalAsked = false) => {
+    if (isSubmitting.current || isHydratingBudget) return;
+    // Offline, a returning student can still enter; their goal on the server stays as it is.
+    const skipGoal = skipGoalAsked || (isReturning && isBudgetReadOnly && !isGoalEdited);
     const checked = validateStudentProfile({
       fullName, birthDate, occupation, schoolSubtitle: school, monthlyIncomeText: income,
       primaryIncomeSource: start.primaryIncomeSource,
@@ -85,8 +86,13 @@ export function WelcomeSetupScreen({ profile, onComplete, today = todayInVietnam
       title: goalTitle, targetText: goalTarget, savedText: hasBudget ? '0' : goalSaved, deadline, today,
     });
     if (!goal.ok && !skipGoal) return setError(goal.error);
+    if (isBudgetReadOnly && !skipGoal) {
+      setCanSkipGoal(true);
+      return setError('Chưa đọc được ngân sách từ máy chủ nên chưa lưu được mục tiêu. Bạn có thể vào ứng dụng rồi đặt sau.');
+    }
     const fixedVnd = fixedCosts.replace(/\D/g, '') ? parseVnd(fixedCosts) ?? 0 : 0;
 
+    isSubmitting.current = true;
     setIsSaving(true);
     setError(null);
     try {
@@ -122,6 +128,7 @@ export function WelcomeSetupScreen({ profile, onComplete, today = todayInVietnam
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : 'Chưa lưu được hồ sơ. Vui lòng thử lại.');
     } finally {
+      isSubmitting.current = false;
       setIsSaving(false);
     }
   };
@@ -185,8 +192,8 @@ export function WelcomeSetupScreen({ profile, onComplete, today = todayInVietnam
               <AppIcon name="target" color={palette.primary} size={20} />
               <Text style={styles.cardTitle}>Mục tiêu tiết kiệm</Text>
             </View>
-            {text('Tên mục tiêu', goalTitle, editGoal(setGoalTitle), 'setup-goal-title')}
-            {money('Số tiền cần có', goalTarget, editGoal(setGoalTarget), 'setup-goal-target')}
+            {text('Tên mục tiêu', goalTitle, setTypedTitle, 'setup-goal-title')}
+            {money('Số tiền cần có', goalTarget, setTypedTarget, 'setup-goal-target')}
             {!hasBudget ? money('Đã để dành được', goalSaved, setGoalSaved, 'setup-goal-saved') : null}
             <View style={styles.field}>
               <Text style={styles.label}>Hạn hoàn thành</Text>
@@ -197,7 +204,7 @@ export function WelcomeSetupScreen({ profile, onComplete, today = todayInVietnam
                 onPress={() => setIsPickingDate(true)}
                 style={styles.dateButton}
               >
-                <Text style={styles.dateText}>{deadline.split('-').reverse().join('/')}</Text>
+                <Text style={styles.dateText}>{formatShortDate(deadline)}</Text>
                 <AppIcon name="calendar" color={palette.primary} size={20} />
               </PressableScale>
             </View>
@@ -225,9 +232,9 @@ export function WelcomeSetupScreen({ profile, onComplete, today = todayInVietnam
           {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
           <Button
             testID="setup-submit"
-            title={isReturning ? 'Đăng nhập' : 'Vào ứng dụng'}
+            title={isReturning && !isApiMode ? 'Đăng nhập' : 'Vào ứng dụng'}
             size="lg"
-            loading={isSaving}
+            loading={isSaving || isHydratingBudget}
             onPress={() => void submit()}
             style={styles.fullWidth}
           />
@@ -241,7 +248,7 @@ export function WelcomeSetupScreen({ profile, onComplete, today = todayInVietnam
         selectedDate={deadline}
         today={today}
         onConfirm={(date) => {
-          editGoal(setDeadline)(date);
+          setPickedDeadline(date);
           setIsPickingDate(false);
         }}
         onCancel={() => setIsPickingDate(false)}

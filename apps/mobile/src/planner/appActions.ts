@@ -1,8 +1,9 @@
 import type { ChatAction } from '../api/contracts';
 import { addDays, parseLocalDate } from '../savings/goal';
-import { formatVND } from '../types/transaction';
-import type { AppAction, AppRoute } from './commands';
+import { formatShortDate, formatVND } from '../types/transaction';
+import type { AppAction } from './commands';
 import { countOccurrences, habitKey } from './engine';
+import { type AppRoute, openScreen, ROUTE_LABELS } from './routes';
 import { ALL_WEEKDAYS, type Habit, type HabitDraft, type PartOfDay, type Weekday } from './types';
 import { formatWeekdays, inferCategory, PART_OF_DAY_LABELS, sortWeekdays } from './vietnamese';
 
@@ -16,9 +17,10 @@ export interface ActionContext {
   readonly today: string;
   readonly habits: readonly Habit[];
   readonly goal: GoalValues | null;
-  readonly dailyLimitVnd: number;
+  /** Both are null while the server's budget has not been read. */
+  readonly dailyLimitVnd: number | null;
   /** What the budget allows per day before the student's own target. */
-  readonly calculatedDailyVnd: number;
+  readonly calculatedDailyVnd: number | null;
 }
 
 export interface ActionSummary {
@@ -29,23 +31,10 @@ export interface ActionSummary {
   readonly warning?: string;
 }
 
-const ROUTE_LABELS: Record<AppRoute, string> = {
-  '/transport': 'Tìm đường tiết kiệm',
-  '/reports': 'Báo cáo',
-  '/transactions': 'Lịch sử giao dịch',
-  '/calendar-detail': 'Lịch chi tiêu',
-  '/habits': 'Thói quen',
-  '/plans': 'Chi tiêu tương lai',
-  '/savings': 'Tiết kiệm',
-  '/profile': 'Hồ sơ',
-  '/auto-capture': 'Tự động ghi đơn Shopee',
-  '/notifications': 'Thông báo',
-  '/capture/ocr': 'Quét hóa đơn',
-  '/capture/voice': 'Nhập bằng giọng nói',
-  '/stats': 'Thống kê',
-};
-
-export const formatDay = (date: string) => date.split('-').reverse().join('/');
+/** Actions that change the budget or ledger, which are refused while the server's budget is unavailable. */
+export function writesBudget(action: AppAction): boolean {
+  return action.type === 'record' || action.type === 'set_goal' || action.type === 'set_daily_limit';
+}
 
 /** A goal change names only what the student mentioned; the rest comes from the current goal. */
 export function resolveGoal(
@@ -89,7 +78,7 @@ export function describeAction(action: AppAction, context: ActionContext): Actio
           ? [
               { label: 'Mục tiêu', value: change(before?.title, goal.title) },
               { label: 'Số tiền', value: change(before ? formatVND(before.targetVnd) : undefined, formatVND(goal.targetVnd)) },
-              { label: 'Hạn', value: change(before ? formatDay(before.deadline) : undefined, formatDay(goal.deadline)) },
+              { label: 'Hạn', value: change(before ? formatShortDate(before.deadline) : undefined, formatShortDate(goal.deadline)) },
             ]
           : [],
         confirmLabel: 'Xác nhận',
@@ -97,18 +86,21 @@ export function describeAction(action: AppAction, context: ActionContext): Actio
         ...(goal ? {} : { warning: 'Mục tiêu này chưa có số tiền. Bạn cho mình biết cần để dành bao nhiêu nhé.' }),
       };
     }
-    case 'set_daily_limit':
+    case 'set_daily_limit': {
+      const { dailyLimitVnd, calculatedDailyVnd } = context;
+      const next = action.amountVnd ?? calculatedDailyVnd;
       return {
         heading: action.amountVnd === null ? 'Bỏ mức chi tự đặt' : 'Đổi mức chi mỗi ngày',
         rows: [
-          { label: 'Mỗi ngày', value: change(formatVND(context.dailyLimitVnd), formatVND(action.amountVnd ?? context.calculatedDailyVnd)) },
+          { label: 'Mỗi ngày', value: change(dailyLimitVnd === null ? undefined : formatVND(dailyLimitVnd), next === null ? 'Theo ngân sách' : formatVND(next)) },
         ],
         confirmLabel: 'Xác nhận',
         doneLabel: 'Đã đổi mức chi',
-        ...(action.amountVnd !== null && action.amountVnd > context.calculatedDailyVnd
-          ? { warning: `Mức này cao hơn ${formatVND(context.calculatedDailyVnd)} mà ngân sách của bạn cho phép mỗi ngày.` }
+        ...(action.amountVnd !== null && calculatedDailyVnd !== null && action.amountVnd > calculatedDailyVnd
+          ? { warning: `Mức này cao hơn ${formatVND(calculatedDailyVnd)} mà ngân sách của bạn cho phép mỗi ngày.` }
           : {}),
       };
+    }
     case 'add_plan': {
       const { draft } = action;
       const count = countOccurrences(draft);
@@ -117,8 +109,8 @@ export function describeAction(action: AppAction, context: ActionContext): Actio
         rows: [
           { label: 'Mỗi lần', value: `${draft.kind === 'income' ? '+' : ''}${formatVND(draft.amountVnd)}` },
           draft.startDate === draft.endDate
-            ? { label: 'Ngày', value: formatDay(draft.startDate) }
-            : { label: 'Lịch', value: `${formatWeekdays(draft.weekdays)}, ${formatDay(draft.startDate)} đến ${formatDay(draft.endDate)}` },
+            ? { label: 'Ngày', value: formatShortDate(draft.startDate) }
+            : { label: 'Lịch', value: `${formatWeekdays(draft.weekdays)}, ${formatShortDate(draft.startDate)} đến ${formatShortDate(draft.endDate)}` },
           ...(count > 1 ? [{ label: 'Tổng cộng', value: `${formatVND(count * draft.amountVnd)} (${count} lần)` }] : []),
         ],
         confirmLabel: 'Đặt lịch',
@@ -145,7 +137,7 @@ export function describeAction(action: AppAction, context: ActionContext): Actio
         heading: action.title,
         rows: [
           { label: action.kind === 'income' ? 'Tiền vào' : 'Tiền ra', value: formatVND(action.amountVnd) },
-          { label: 'Ngày', value: action.date === context.today ? 'Hôm nay' : formatDay(action.date) },
+          { label: 'Ngày', value: action.date === context.today ? 'Hôm nay' : formatShortDate(action.date) },
         ],
         confirmLabel: action.kind === 'income' ? 'Ghi khoản thu' : 'Ghi khoản chi',
         doneLabel: 'Đã ghi vào sổ',
@@ -183,8 +175,7 @@ export function fromChatAction(raw: ChatAction, context: Pick<ActionContext, 'to
     case 'navigate': {
       if (!raw.route || !Object.hasOwn(ROUTE_LABELS, raw.route)) return null;
       const route = raw.route as AppRoute;
-      const destination = route === '/transport' ? raw.destination?.trim() : undefined;
-      return { type: 'navigate', route, label: ROUTE_LABELS[route], ...(destination ? { destination } : {}) };
+      return openScreen(route, route === '/transport' ? raw.destination?.trim() : undefined);
     }
     case 'set_goal': {
       const deadline = isDate(raw.deadline) && raw.deadline > context.today ? raw.deadline : undefined;
@@ -194,6 +185,7 @@ export function fromChatAction(raw: ChatAction, context: Pick<ActionContext, 'to
       };
     }
     case 'set_daily_limit':
+      if (raw.clear_limit) return amount ? null : { type: 'set_daily_limit', amountVnd: null };
       return amount ? { type: 'set_daily_limit', amountVnd: amount } : null;
     case 'add_plan': {
       if (!title || !amount || !isDate(raw.start_date) || !isDate(raw.end_date) || raw.end_date < context.today) return null;
@@ -212,6 +204,20 @@ export function fromChatAction(raw: ChatAction, context: Pick<ActionContext, 'to
         partOfDay: PARTS.find((part) => part === raw.part_of_day) ?? null,
       };
       return { type: 'add_habit', draft };
+    }
+    case 'update_habit': {
+      const habit = context.habits.find((item) => habitKey(item.title) === habitKey(title));
+      const partOfDay = PARTS.find((part) => part === raw.part_of_day);
+      if (!habit || !(amount || raw.weekdays?.length || partOfDay || raw.category)) return null;
+      // Only what the student mentioned changes.
+      const draft: HabitDraft = {
+        title: habit.title,
+        categoryId: raw.category ?? habit.categoryId,
+        amountVnd: amount ?? habit.amountVnd,
+        weekdays: raw.weekdays?.length ? weekdays : habit.weekdays,
+        partOfDay: partOfDay ?? habit.partOfDay,
+      };
+      return { type: 'update_habit', habitId: habit.id, draft };
     }
     case 'remove_habit': {
       const habit = context.habits.find((item) => habitKey(item.title) === habitKey(title));

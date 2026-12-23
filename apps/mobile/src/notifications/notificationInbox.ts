@@ -98,6 +98,8 @@ export function buildNotificationInboxItems(params: {
 /** Inbox built only from what the ledger, goal and planner really contain. */
 export function buildLiveInboxItems(params: {
   today: string;
+  /** False while a server budget has not been read; money from the ledger is left out until then. */
+  isBudgetAvailable: boolean;
   availableBalance: number;
   dailyLimitVnd: number;
   transactions: readonly Transaction[];
@@ -115,7 +117,7 @@ export function buildLiveInboxItems(params: {
   const add = (item: Omit<NotificationInboxItem, 'timestampLabel' | 'group'>, group: NotificationGroup = 'today') =>
     items.push({ ...item, group, timestampLabel: '' });
 
-  if (params.dailyLimitVnd > 0 && spentToday > params.dailyLimitVnd) {
+  if (params.isBudgetAvailable && params.dailyLimitVnd > 0 && spentToday > params.dailyLimitVnd) {
     add({
       id: `live-over-${params.today}`, category: 'alert', title: 'Vượt hạn mức hôm nay', isUnread: true, targetRoute: '/reports',
       body: `Bạn đã chi ${formatVND(spentToday)}, vượt hạn mức ngày ${formatVND(spentToday - params.dailyLimitVnd)}.`,
@@ -128,16 +130,19 @@ export function buildLiveInboxItems(params: {
       body: `${dueToday.map((item) => item.habit.title).join(', ')}. Mở Menu để xác nhận, sửa hoặc bỏ qua.`,
     });
   }
-  add({
-    id: `live-summary-${params.today}`, category: 'ai', title: 'Tổng kết hôm nay', isUnread: false, targetRoute: '/reports',
-    body: `Bạn đã chi ${formatVND(spentToday)} hôm nay. Số dư còn lại trong tháng là ${formatVND(params.availableBalance)}.`,
-  });
+  if (params.isBudgetAvailable) {
+    add({
+      id: `live-summary-${params.today}`, category: 'ai', title: 'Tổng kết hôm nay', isUnread: false, targetRoute: '/reports',
+      body: `Bạn đã chi ${formatVND(spentToday)} hôm nay. Số dư còn lại trong tháng là ${formatVND(params.availableBalance)}.`,
+    });
+  }
   if (params.upcoming.length > 0) {
     add({
       id: `live-plans-${params.today}`, category: 'reminder', title: 'Đã lên lịch cho ngày mai', isUnread: false, targetRoute: '/plans',
       body: params.upcoming.map(({ plan }) => `${plan.title} ${plan.kind === 'income' ? '+' : '−'}${formatVND(plan.amountVnd)}`).join(', '),
     });
   }
+  if (!params.isBudgetAvailable) return items;
   if (params.goal && params.goal.targetVnd > 0) {
     const { title, savedVnd, targetVnd } = params.goal;
     add({

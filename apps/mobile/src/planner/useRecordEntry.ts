@@ -1,7 +1,9 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
+import { isApiError } from '../api/errors';
 import { useOptionalAuth } from '../auth/AuthContext';
-import { useOptionalLedger } from '../context/LedgerContext';
+import { BUDGET_READ_ONLY_MESSAGE, useOptionalLedger } from '../context/LedgerContext';
 import type { CategoryId, TransactionKind } from '../types/transaction';
+import type { WriteResult } from './types';
 
 export interface EntryInput {
   /** Repeating a write with the same key never records the money twice. */
@@ -22,34 +24,53 @@ function currentTime(): string {
   }).format(new Date());
 }
 
-/** Writes one confirmed entry: through FastAPI when configured (ADR-0001), else to the device ledger. */
-export function useRecordEntry() {
+export function toWriteFailure(error: unknown, fallback: string): Extract<WriteResult, { ok: false }> {
+  if (!isApiError(error)) return { ok: false, error: fallback };
+  return {
+    ok: false,
+    error: error.userMessage,
+    code: error.code,
+    ...(error.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED' ? { needsLargeConfirmation: true } : {}),
+  };
+}
+
+/**
+ * Writes one confirmed entry: through FastAPI when configured (ADR-0001), else to the device ledger.
+ * Every planner, chat and voice-action write goes through here, so the read-only and large-amount
+ * rules are the same for all of them.
+ */
+export function useRecordEntry(): (entry: EntryInput) => Promise<WriteResult> {
   const auth = useOptionalAuth();
   const ledger = useOptionalLedger();
-  const addTransaction = ledger?.addTransaction;
-  const addConfirmedExpense = ledger?.addConfirmedExpense;
-  const refreshBudgetAndGoal = ledger?.refreshBudgetAndGoal;
-  const apiClient = auth?.isApiConfigured ? auth.apiClient : null;
+  // Read at call time: a queue of entries must notice when the budget becomes read-only half-way.
+  const latest = useRef({ auth, ledger });
+  useEffect(() => {
+    latest.current = { auth, ledger };
+  }, [auth, ledger]);
 
-  return useCallback(
-    async (entry: EntryInput): Promise<void> => {
-      if (!addTransaction || !addConfirmedExpense) throw new Error('Sổ chi tiêu chưa sẵn sàng.');
-      const categoryId = entry.kind === 'income' ? 'other' : entry.categoryId;
-      const time = entry.time ?? currentTime();
-      if (!apiClient) {
-        addTransaction({
-          id: entry.key, kind: entry.kind, amount: entry.amountVnd, categoryId, note: entry.note, date: entry.date, time,
-        });
-        return;
-      }
-      const saved = await apiClient.createTransaction({
+  return useCallback(async (entry) => {
+    const { auth: currentAuth, ledger: currentLedger } = latest.current;
+    if (!currentLedger) return { ok: false, error: 'Sổ chi tiêu chưa sẵn sàng.' };
+    if (currentLedger.isBudgetReadOnly) return { ok: false, error: BUDGET_READ_ONLY_MESSAGE };
+    const categoryId = entry.kind === 'income' ? 'other' : entry.categoryId;
+    const time = entry.time ?? currentTime();
+    if (!currentAuth?.isApiConfigured) {
+      currentLedger.addTransaction({
+        id: entry.key, kind: entry.kind, amount: entry.amountVnd, categoryId, note: entry.note, date: entry.date, time,
+      });
+      return { ok: true };
+    }
+    try {
+      const saved = await currentAuth.apiClient.createTransaction({
         kind: entry.kind, amount: entry.amountVnd, category: categoryId, note: entry.note, date: entry.date,
         idempotency_key: entry.key,
         ...(entry.confirmLargeAmount ? { confirm_large_amount: true } : {}),
       });
-      addConfirmedExpense(saved, { time });
-      if (entry.kind === 'income') await refreshBudgetAndGoal?.();
-    },
-    [addConfirmedExpense, addTransaction, apiClient, refreshBudgetAndGoal]
-  );
+      currentLedger.addConfirmedExpense(saved, { time });
+    } catch (error) {
+      return toWriteFailure(error, 'Chưa lưu được khoản này. Vui lòng thử lại.');
+    }
+    if (entry.kind === 'income') await latest.current.ledger?.refreshBudgetAndGoal();
+    return { ok: true };
+  }, []);
 }

@@ -34,6 +34,24 @@ describe('fromChatAction', () => {
   });
 });
 
+describe('fromChatAction changes to what already exists', () => {
+  it('changes only the details of a habit that Gemini mentioned', () => {
+    expect(parse({ type: 'update_habit', title: 'gửi xe', weekdays: [4, 2] })).toEqual({
+      type: 'update_habit', habitId: 'h1',
+      draft: { title: 'Gửi xe', categoryId: 'transport', amountVnd: 2_000, weekdays: [2, 4], partOfDay: 'morning' },
+    });
+    expect(parse({ type: 'update_habit', title: 'gửi xe' })).toBeNull();
+    expect(parse({ type: 'update_habit', title: 'Trà sữa', amount: 30_000 })).toBeNull();
+  });
+
+  it('sets or removes the daily limit, and never guesses between the two', () => {
+    expect(parse({ type: 'set_daily_limit', amount: 150_000 })).toEqual({ type: 'set_daily_limit', amountVnd: 150_000 });
+    expect(parse({ type: 'set_daily_limit', clear_limit: true })).toEqual({ type: 'set_daily_limit', amountVnd: null });
+    expect(parse({ type: 'set_daily_limit' })).toBeNull();
+    expect(parse({ type: 'set_daily_limit', amount: 150_000, clear_limit: true })).toBeNull();
+  });
+});
+
 describe('goal and limit changes', () => {
   const goal = { title: 'Mua laptop', targetVnd: 15_000_000, deadline: '2027-10-23' };
 

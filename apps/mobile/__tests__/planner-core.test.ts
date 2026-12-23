@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { interpretCommand } from '../src/planner/commands';
 import {
   analyzeHabits,
@@ -249,5 +251,15 @@ describe('daily total and range start', () => {
     ['từ hôm nay mỗi ngày ăn sáng 20k trong 2 tuần', '2026-12-22', '2027-01-04'],
   ])('starts "%s" on the named day', (text, startDate, endDate) => {
     expect(run(text)).toMatchObject({ action: { type: 'add_plan', draft: { title: 'Ăn sáng', startDate, endDate } } });
+  });
+});
+
+describe('money in or out', () => {
+  // The server reads the same cases (tests/test_chat_actions.py), so the two parsers cannot drift apart.
+  const cases = JSON.parse(
+    readFileSync(join(__dirname, '../../../services/carenta-api/tests/fixtures/money_direction.json'), 'utf8')
+  ) as Record<'income' | 'expense', string[]>;
+  test.each(Object.entries(cases).flatMap(([kind, texts]) => texts.map((text) => [text, kind])))('"%s" is %s', (text, kind) => {
+    expect(interpretCommand(text, { today: TODAY, habits: [] })).toMatchObject({ action: { type: 'record', kind } });
   });
 });

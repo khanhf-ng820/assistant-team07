@@ -1,17 +1,12 @@
 import { useRouter } from 'expo-router';
 import { useCallback, useMemo } from 'react';
-import { isApiError } from '../api/errors';
-import { useOptionalLedger } from '../context/LedgerContext';
+import { BUDGET_READ_ONLY_MESSAGE, useOptionalLedger } from '../context/LedgerContext';
 import { useOptionalSession } from '../session/SessionContext';
-import { type ActionContext, resolveGoal } from './appActions';
+import { type ActionContext, resolveGoal, writesBudget } from './appActions';
 import type { AppAction } from './commands';
 import { type PlannerContextValue, useOptionalPlanner } from './PlannerContext';
-import type { PlannedEntry } from './types';
-import { useRecordEntry } from './useRecordEntry';
-
-export type ActionResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly error: string; readonly needsLargeConfirmation?: boolean };
+import type { PlannedEntry, WriteResult } from './types';
+import { toWriteFailure, useRecordEntry } from './useRecordEntry';
 
 export interface RunOptions {
   /** Stable per proposal, so tapping twice or retrying never records the money twice. */
@@ -23,7 +18,7 @@ export interface RunOptions {
 export interface AppActions {
   readonly context: ActionContext;
   readonly planner: PlannerContextValue;
-  readonly run: (action: AppAction, options: RunOptions) => Promise<ActionResult>;
+  readonly run: (action: AppAction, options: RunOptions) => Promise<WriteResult>;
   readonly open: (action: Extract<AppAction, { type: 'navigate' }>) => void;
 }
 
@@ -38,8 +33,8 @@ export function useAppActions(): AppActions | null {
   const goal = ledger?.activeGoal ?? null;
   const today = planner?.today;
   const habits = planner?.habits;
-  const dailyLimitVnd = ledger?.dailyBudgetLimit ?? 0;
-  const calculatedDailyVnd = ledger?.calculatedDailyBudget ?? 0;
+  const dailyLimitVnd = ledger?.isBudgetAvailable ? ledger.dailyBudgetLimit : null;
+  const calculatedDailyVnd = ledger?.isBudgetAvailable ? ledger.calculatedDailyBudget : null;
   const context = useMemo<ActionContext | null>(
     () =>
       today && habits
@@ -63,10 +58,12 @@ export function useAppActions(): AppActions | null {
   );
 
   const saveActiveGoal = ledger?.saveActiveGoal;
+  const isBudgetReadOnly = ledger?.isBudgetReadOnly ?? false;
   const setDailySpendTarget = session?.setDailySpendTarget;
   const run = useCallback<AppActions['run']>(
     async (action, { key, source, confirmLargeAmount }) => {
       if (!planner || !context) return { ok: false, error: 'Ứng dụng chưa sẵn sàng. Vui lòng thử lại.' };
+      if (writesBudget(action) && isBudgetReadOnly) return { ok: false, error: BUDGET_READ_ONLY_MESSAGE };
       try {
         switch (action.type) {
           case 'navigate':
@@ -92,21 +89,16 @@ export function useAppActions(): AppActions | null {
           case 'remove_habit':
             return await planner.removeHabit(action.habitId);
           case 'record':
-            await recordEntry({
+            return await recordEntry({
               key, kind: action.kind, amountVnd: action.amountVnd, categoryId: action.categoryId,
               note: action.title, date: action.date, confirmLargeAmount,
             });
-            return { ok: true };
         }
       } catch (error) {
-        return {
-          ok: false,
-          error: isApiError(error) ? error.userMessage : 'Chưa lưu được thay đổi. Vui lòng thử lại.',
-          needsLargeConfirmation: isApiError(error) && error.code === 'LARGE_AMOUNT_CONFIRMATION_REQUIRED',
-        };
+        return toWriteFailure(error, 'Chưa lưu được thay đổi. Vui lòng thử lại.');
       }
     },
-    [context, open, planner, recordEntry, saveActiveGoal, setDailySpendTarget]
+    [context, isBudgetReadOnly, open, planner, recordEntry, saveActiveGoal, setDailySpendTarget]
   );
 
   return useMemo(() => (planner && context ? { context, planner, run, open } : null), [context, open, planner, run]);

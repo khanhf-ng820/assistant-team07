@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { BUDGET_READ_ONLY_MESSAGE, useOptionalLedger } from '../../context/LedgerContext';
 import { type ComponentColors, useThemeMode, useThemedStyles } from '../../context/ThemeContext';
 import { type PlannerContextValue } from '../../planner/PlannerContext';
 import type { HabitSuggestionItem } from '../../planner/types';
@@ -28,63 +29,88 @@ export function HabitSuggestionList({ planner, limit = 3, onMessage }: {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  /** The suggestion and amount the student was warned about; anything else asks again. */
+  const [largeKey, setLargeKey] = useState<string | null>(null);
+  const isRunning = useRef(false);
+  const ledger = useOptionalLedger();
+  const isReadOnly = ledger?.isBudgetReadOnly ?? false;
+  const keyOf = (item: HabitSuggestionItem) => `${item.id}:${item.suggestedVnd}`;
   const { suggestions } = planner;
   const shown = showAll ? suggestions : suggestions.slice(0, limit);
 
   const run = async (item: HabitSuggestionItem, action: 'confirm' | 'dismiss') => {
-    if (busyId) return;
+    if (isRunning.current) return;
+    isRunning.current = true;
     setBusyId(item.id);
     setError(null);
-    const result = await (action === 'confirm' ? planner.confirmSuggestion(item) : planner.dismissSuggestion(item));
+    const result = await (action === 'confirm'
+      ? planner.confirmSuggestion(item, undefined, { confirmLargeAmount: largeKey === keyOf(item) })
+      : planner.dismissSuggestion(item));
+    isRunning.current = false;
     setBusyId(null);
-    if (!result.ok) setError(result.error);
-    else if (action === 'confirm') {
+    if (!result.ok) {
+      setError(result.error);
+      if (result.needsLargeConfirmation) setLargeKey(keyOf(item));
+    } else if (action === 'confirm') {
       onMessage(item.when === 'today' ? `Đã ghi “${item.habit.title}”` : `Đã đặt lịch “${item.habit.title}” cho ngày mai`);
     }
   };
 
   return (
     <>
-      {shown.map((item) => (
-        <View key={item.id} style={styles.item} testID={`suggestion-${item.id}`}>
-          <View style={styles.row}>
-            <View style={styles.iconBox}>
-              <AppIcon name={CATEGORY_ICONS[item.habit.categoryId]} color={palette.primary} size={22} />
-            </View>
-            <View style={styles.details}>
-              <View style={styles.titleRow}>
-                <Text style={styles.title} numberOfLines={1}>{item.habit.title}</Text>
-                <Text style={styles.amount}>{item.needsAmount ? '~' : ''}{formatVND(item.suggestedVnd)}</Text>
+      {isReadOnly && !ledger?.isHydratingBudget ? (
+        <Text style={styles.readOnly} testID="suggestions-read-only">{BUDGET_READ_ONLY_MESSAGE}</Text>
+      ) : null}
+      {shown.map((item) => {
+        // Tomorrow's suggestion becomes a plan on this phone; today's writes money to the ledger.
+        const isBlocked = isReadOnly && item.when === 'today';
+        const isDisabled = busyId !== null || isBlocked;
+        const isLarge = largeKey === keyOf(item);
+        return (
+          <View key={item.id} style={styles.item} testID={`suggestion-${item.id}`}>
+            <View style={styles.row}>
+              <View style={styles.iconBox}>
+                <AppIcon name={CATEGORY_ICONS[item.habit.categoryId]} color={palette.primary} size={22} />
               </View>
-              <Text style={styles.reason}>
-                <Text style={styles.when}>{item.when === 'today' ? 'Hôm nay' : 'Ngày mai'}</Text>
-                {'  '}{reasonFor(item)}
-              </Text>
+              <View style={styles.details}>
+                <View style={styles.titleRow}>
+                  <Text style={styles.title} numberOfLines={1}>{item.habit.title}</Text>
+                  <Text style={styles.amount}>{item.needsAmount ? '~' : ''}{formatVND(item.suggestedVnd)}</Text>
+                </View>
+                <Text style={styles.reason}>
+                  <Text style={styles.when}>{item.when === 'today' ? 'Hôm nay' : 'Ngày mai'}</Text>
+                  {'  '}{reasonFor(item)}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.actions}>
+              <PressableScale
+                accessibilityRole="button" accessibilityLabel={`Bỏ qua ${item.habit.title}`} disabled={busyId !== null}
+                onPress={() => void run(item, 'dismiss')} style={styles.action} testID={`suggestion-dismiss-${item.id}`}
+              >
+                <Text style={styles.actionText}>Bỏ qua</Text>
+              </PressableScale>
+              <PressableScale
+                accessibilityRole="button" accessibilityLabel={`Sửa ${item.habit.title}`} disabled={isDisabled}
+                accessibilityState={{ disabled: isDisabled }}
+                onPress={() => setEditing(item)} style={[styles.action, isBlocked && styles.disabled]} testID={`suggestion-edit-${item.id}`}
+              >
+                <Text style={styles.actionText}>Sửa</Text>
+              </PressableScale>
+              <PressableScale
+                accessibilityRole="button" accessibilityLabel={`Xác nhận ${isLarge ? 'khoản lớn ' : ''}${item.habit.title}`} disabled={isDisabled}
+                accessibilityState={{ disabled: isDisabled }}
+                onPress={() => (item.needsAmount ? setEditing(item) : void run(item, 'confirm'))}
+                style={[styles.action, styles.confirm, isBlocked && styles.disabled]} testID={`suggestion-confirm-${item.id}`}
+              >
+                <Text style={[styles.actionText, styles.confirmText]}>
+                  {isLarge ? 'Xác nhận khoản lớn' : item.when === 'today' ? 'Xác nhận' : 'Đặt lịch'}
+                </Text>
+              </PressableScale>
             </View>
           </View>
-          <View style={styles.actions}>
-            <PressableScale
-              accessibilityRole="button" accessibilityLabel={`Bỏ qua ${item.habit.title}`} disabled={busyId !== null}
-              onPress={() => void run(item, 'dismiss')} style={styles.action} testID={`suggestion-dismiss-${item.id}`}
-            >
-              <Text style={styles.actionText}>Bỏ qua</Text>
-            </PressableScale>
-            <PressableScale
-              accessibilityRole="button" accessibilityLabel={`Sửa ${item.habit.title}`} disabled={busyId !== null}
-              onPress={() => setEditing(item)} style={styles.action} testID={`suggestion-edit-${item.id}`}
-            >
-              <Text style={styles.actionText}>Sửa</Text>
-            </PressableScale>
-            <PressableScale
-              accessibilityRole="button" accessibilityLabel={`Xác nhận ${item.habit.title}`} disabled={busyId !== null}
-              onPress={() => (item.needsAmount ? setEditing(item) : void run(item, 'confirm'))}
-              style={[styles.action, styles.confirm]} testID={`suggestion-confirm-${item.id}`}
-            >
-              <Text style={[styles.actionText, styles.confirmText]}>{item.when === 'today' ? 'Xác nhận' : 'Đặt lịch'}</Text>
-            </PressableScale>
-          </View>
-        </View>
-      ))}
+        );
+      })}
       {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
       {suggestions.length > limit ? (
         <PressableScale accessibilityRole="button" onPress={() => setShowAll(!showAll)} style={styles.more} testID="suggestions-more">
@@ -116,7 +142,9 @@ const makeStyles = (colors: ComponentColors) =>
     },
     actionText: { ...typography.captionBold, color: colors.text },
     confirm: { backgroundColor: colors.primaryButton, borderColor: colors.primaryButton, flex: 1.3 },
-    confirmText: { color: colors.background },
+    confirmText: { color: colors.background, textAlign: 'center' },
+    disabled: { opacity: 0.45 },
+    readOnly: { ...typography.caption, color: colors.warningText, backgroundColor: colors.warningSoft, borderRadius: radius.md, padding: 10 },
     error: { ...typography.caption, color: colors.dangerText },
     more: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
     moreText: { ...typography.captionBold, color: colors.primary },

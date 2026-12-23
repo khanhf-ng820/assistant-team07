@@ -5,6 +5,7 @@ import {
 } from 'expo-notifications';
 import { readHabitReminders, setHabitReminders } from '../habits/reminders';
 import { addDays } from '../savings/goal';
+import { createSerialQueue } from '../storage/serialQueue';
 import type { Habit, PartOfDay } from './types';
 import { weekdayOf } from './vietnamese';
 
@@ -42,10 +43,24 @@ export function buildHabitReminders(habits: readonly Habit[], today: string, now
   return result;
 }
 
-let queue: Promise<unknown> = Promise.resolve();
+const serialize = createSerialQueue();
+
+/** The reminder setting is shared with the server's habit card on Thống kê, which uses this owner. */
+export function reminderOwner(scope: string): string {
+  return scope === 'local' ? 'local-dev' : scope;
+}
+
+/** Removes every planned reminder; they name the student's habits. */
+export function cancelPlannerReminders(): Promise<void> {
+  return serialize(async () => {
+    for (let offset = 0; offset < DAYS_AHEAD; offset += 1) {
+      for (const slot of SLOTS) await cancelScheduledNotificationAsync(`carenta-planner-${offset}-${slot}`);
+    }
+  });
+}
 
 export function syncHabitReminders(owner: string, habits: readonly Habit[], today: string): Promise<void> {
-  const run = async () => {
+  return serialize(async () => {
     const enabled = await readHabitReminders(owner);
     const reminders = enabled ? buildHabitReminders(habits, today, new Date()) : [];
     const wanted = new Set(reminders.map(({ id }) => id));
@@ -62,10 +77,7 @@ export function syncHabitReminders(owner: string, habits: readonly Habit[], toda
         trigger: { type: SchedulableTriggerInputTypes.DATE, date: at, channelId: CHANNEL, delivery: 'bestEffort' },
       });
     }
-  };
-  const result = queue.then(run, run);
-  queue = result.catch(() => {});
-  return result;
+  });
 }
 
 export { readHabitReminders, setHabitReminders };

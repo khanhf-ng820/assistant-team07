@@ -87,6 +87,10 @@ const MAX_BUDGET_SNAPSHOT_ATTEMPTS = 3;
 const STALE_BUDGET_SNAPSHOT_MESSAGE =
   'Dữ liệu ngân sách đang thay đổi. Nhấn Thử lại để cập nhật.';
 
+/** Shown wherever a budget write is refused because the server's budget could not be read. */
+export const BUDGET_READ_ONLY_MESSAGE =
+  'Đang ở chế độ chỉ đọc. Vui lòng nhấn Thử lại để đồng bộ ngân sách.';
+
 export function computeAllocatablePool(
   cash: number,
   unpaidCommitments: number,
@@ -107,6 +111,17 @@ function computeExpenseForDate(transactions: readonly Transaction[], date: strin
     (sum, tx) => (!isIncomeTransaction(tx) && tx.date === date ? sum + tx.amount : sum),
     0
   );
+}
+
+/** Today's allowance: what is free this period, counting today's spending back in, spread over the days left. */
+export function computeDailyAllowance(input: {
+  readonly cash: number;
+  readonly protectedFunds: number;
+  readonly spentToday: number;
+  readonly daysRemaining: number;
+}): number {
+  const discretionary = input.cash - input.protectedFunds + input.spentToday;
+  return Math.max(0, Math.floor(discretionary / input.daysRemaining));
 }
 
 function buildLocalGoalResponse(input: {
@@ -287,15 +302,15 @@ export interface LedgerProviderProps {
 }
 
 function restoredDailyBudget(snapshot: LocalLedgerSnapshot, today: string): number {
-  const cash =
-    snapshot.balanceBeforeRecordedExpenses + computeNetCashDelta(snapshot.transactions);
-  const discretionary =
-    cash -
-    snapshot.unpaidCommitments -
-    snapshot.savingsReserved -
-    (snapshot.activeGoal?.allocated_amount ?? 0) +
-    computeExpenseForDate(snapshot.transactions, today);
-  return Math.max(0, Math.floor(discretionary / daysRemainingInMonth(today)));
+  return computeDailyAllowance({
+    cash: snapshot.balanceBeforeRecordedExpenses + computeNetCashDelta(snapshot.transactions),
+    protectedFunds:
+      snapshot.unpaidCommitments +
+      snapshot.savingsReserved +
+      (snapshot.activeGoal?.allocated_amount ?? 0),
+    spentToday: computeExpenseForDate(snapshot.transactions, today),
+    daysRemaining: daysRemainingInMonth(today),
+  });
 }
 
 export function LedgerProvider({
@@ -981,8 +996,14 @@ export function LedgerProvider({
       const effectiveDays = serverBudgetAnchor
         ? Math.max(1, serverBudgetAnchor.summary.days_remaining)
         : daysRemainingInMonth(referenceTodayRef.current);
-      const startRaw = nextBalance - nextProtected + nextSpentToday;
-      setDailyBudgetLimit(startRaw > 0 ? Math.floor(startRaw / effectiveDays) : 0);
+      setDailyBudgetLimit(
+        computeDailyAllowance({
+          cash: nextBalance,
+          protectedFunds: nextProtected,
+          spentToday: nextSpentToday,
+          daysRemaining: effectiveDays,
+        })
+      );
     },
     [
       activeGoal?.allocated_amount,
@@ -1331,7 +1352,7 @@ export function LedgerProvider({
         if (isBudgetReadOnly) {
           return {
             ok: false,
-            error: 'Đang ở chế độ chỉ đọc. Vui lòng nhấn Thử lại để đồng bộ ngân sách.',
+            error: BUDGET_READ_ONLY_MESSAGE,
           };
         }
         const payload = {
@@ -1410,16 +1431,14 @@ export function LedgerProvider({
           localGoal.remaining_target,
           localGoal.suggested_daily_saving * daysRemainingInMonth(effectiveToday)
         );
-        const discretionary =
-          balanceBeforeRecordedExpenses +
-          computeNetCashDelta(allTransactionsRef.current) -
-          localUnpaidCommitments -
-          nextReserved -
-          localGoal.allocated_amount +
-          computeExpenseForDate(allTransactionsRef.current, effectiveToday);
         setLocalSavingsReserved(nextReserved);
         setDailyBudgetLimit(
-          Math.max(0, Math.floor(discretionary / daysRemainingInMonth(effectiveToday)))
+          computeDailyAllowance({
+            cash: balanceBeforeRecordedExpenses + computeNetCashDelta(allTransactionsRef.current),
+            protectedFunds: localUnpaidCommitments + nextReserved + localGoal.allocated_amount,
+            spentToday: computeExpenseForDate(allTransactionsRef.current, effectiveToday),
+            daysRemaining: daysRemainingInMonth(effectiveToday),
+          })
         );
       }
       setOnboardingProfile((prev) =>
@@ -1495,7 +1514,7 @@ export function LedgerProvider({
         if (isBudgetReadOnly) {
           return {
             ok: false,
-            error: 'Đang ở chế độ chỉ đọc. Vui lòng nhấn Thử lại để đồng bộ ngân sách.',
+            error: BUDGET_READ_ONLY_MESSAGE,
           };
         }
         try {
@@ -1518,9 +1537,6 @@ export function LedgerProvider({
                 serverBudgetAnchor.summary.unpaid_commitments +
                 updatedGoal.allocated_amount +
                 nextReserved;
-              const effectiveDays = Math.max(1, serverBudgetAnchor.summary.days_remaining);
-              const startRaw =
-                currentCash - nextProtected + serverBudgetAnchor.summary.spent_today;
               setServerBudgetAnchor({
                 ...serverBudgetAnchor,
                 summary: {
@@ -1531,7 +1547,14 @@ export function LedgerProvider({
                   safe_to_spend: Math.max(0, currentCash - nextProtected),
                 },
               });
-              setDailyBudgetLimit(startRaw > 0 ? Math.floor(startRaw / effectiveDays) : 0);
+              setDailyBudgetLimit(
+                computeDailyAllowance({
+                  cash: currentCash,
+                  protectedFunds: nextProtected,
+                  spentToday: serverBudgetAnchor.summary.spent_today,
+                  daysRemaining: Math.max(1, serverBudgetAnchor.summary.days_remaining),
+                })
+              );
             }
             setBudgetSyncError(
               isApiError(syncErr)
@@ -1568,11 +1591,12 @@ export function LedgerProvider({
         today: effectiveToday,
         createdAt: activeGoal.created_at,
       });
-      const nextProtected = localUnpaidCommitments + nextAllocated + nextReserved;
-      const todaySpent = computeExpenseForDate(allTransactionsRef.current, effectiveToday);
-      const startRaw = currentCash - nextProtected + todaySpent;
-      const nextDailyBudget =
-        startRaw > 0 ? Math.floor(startRaw / daysRemainingInMonth(effectiveToday)) : 0;
+      const nextDailyBudget = computeDailyAllowance({
+        cash: currentCash,
+        protectedFunds: localUnpaidCommitments + nextAllocated + nextReserved,
+        spentToday: computeExpenseForDate(allTransactionsRef.current, effectiveToday),
+        daysRemaining: daysRemainingInMonth(effectiveToday),
+      });
 
       profileWriteGenRef.current += 1;
       setActiveGoal(localGoal);

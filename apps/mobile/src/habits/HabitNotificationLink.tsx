@@ -2,7 +2,7 @@ import { clearLastNotificationResponse, useLastNotificationResponse } from 'expo
 import { useRootNavigationState, useRouter } from 'expo-router';
 import { useEffect, useRef } from 'react';
 import { useAuth } from '../auth/AuthContext';
-import { PLANNER_NOTIFICATION } from '../planner/reminders';
+import { cancelPlannerReminders, PLANNER_NOTIFICATION } from '../planner/reminders';
 import { cancelHabitReminder, HABIT_NOTIFICATION } from './reminders';
 
 export function HabitNotificationLink() {
@@ -22,6 +22,7 @@ function NotificationListener() {
     if (status === 'restoring') return;
     if (!owner || (previousOwner.current && previousOwner.current !== owner)) {
       void cancelHabitReminder().catch(() => {});
+      void cancelPlannerReminders().catch(() => {});
     }
     previousOwner.current = owner;
   }, [owner, status]);

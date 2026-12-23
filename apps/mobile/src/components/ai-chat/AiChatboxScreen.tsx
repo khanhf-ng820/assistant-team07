@@ -91,6 +91,14 @@ export function AiChatboxScreen({
     if (conversationId && client) void client.closeChat(conversationId).catch(() => {});
   }, [client]);
 
+  /** Opening a screen changes nothing, so it happens at once; every other action waits on its card. */
+  const openRequested = (actions: readonly AppAction[]) => {
+    const target = actions.find((action) => action.type === 'navigate');
+    if (!target || !appActions) return;
+    Keyboard.dismiss();
+    appActions.open(target);
+  };
+
   const applyResponse = (result: ChatTurnResponse) => {
     conversationRef.current = result.conversation_id;
     setGrants(result.granted_scopes);
@@ -121,6 +129,7 @@ export function AiChatboxScreen({
           shortAmount: formatShortVnd(item.amount),
         })),
       }]);
+      openRequested(actions);
     }
   };
 
@@ -162,10 +171,7 @@ export function AiChatboxScreen({
     }
     const { action } = result;
     say(introduceAction(action), { actions: [action] });
-    if (action.type === 'navigate') {
-      Keyboard.dismiss();
-      appActions.open(action);
-    }
+    openRequested([action]);
     return true;
   };
 

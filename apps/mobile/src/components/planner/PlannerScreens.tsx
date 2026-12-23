@@ -6,16 +6,17 @@ import { useLedger } from '../../context/LedgerContext';
 import { type ComponentColors, useComponentColors, useThemeMode, useThemedStyles } from '../../context/ThemeContext';
 import { countOccurrences } from '../../planner/engine';
 import { usePlanner } from '../../planner/PlannerContext';
-import { readHabitReminders, setHabitReminders, syncHabitReminders } from '../../planner/reminders';
+import { readHabitReminders, reminderOwner, setHabitReminders, syncHabitReminders } from '../../planner/reminders';
 import type { Habit, PlannedEntry } from '../../planner/types';
 import { formatWeekdays, PART_OF_DAY_LABELS } from '../../planner/vietnamese';
 import { addDays } from '../../savings/goal';
 import { useOptionalSession } from '../../session/SessionContext';
 import { radius, spacing, typography } from '../../theme';
-import { formatVND } from '../../types/transaction';
+import { formatShortDate, formatVND } from '../../types/transaction';
 import { AppIcon, type AppIconName, CATEGORY_ICONS } from '../AppIcon';
 import { Button } from '../Button';
 import { PressableScale } from '../PressableScale';
+import { PlanPostingNotice } from './PlanPostingNotice';
 import { HabitEditorSheet, PlanEditorSheet } from './PlannerSheets';
 
 function ScreenFrame({ title, onBack, onAdd, addLabel, children, testID }: {
@@ -61,11 +62,12 @@ export function HabitsScreen({ onBack }: { onBack: () => void }) {
   const { palette } = useThemeMode();
   const planner = usePlanner();
   const { showSuccessToast } = useLedger();
-  const owner = useOptionalSession()?.scope ?? 'local';
+  const owner = reminderOwner(useOptionalSession()?.scope ?? 'local');
   const [editing, setEditing] = useState<Habit | 'new' | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [reminders, setReminders] = useState<boolean | null>(null);
+  const [reminders, setReminders] = useState<boolean | 'unreadable' | null>(null);
+  const [readAttempt, setReadAttempt] = useState(0);
   const active = planner.habits.filter((habit) => habit.status === 'active');
   const paused = planner.habits.filter((habit) => habit.status === 'paused');
 
@@ -73,10 +75,10 @@ export function HabitsScreen({ onBack }: { onBack: () => void }) {
     let cancelled = false;
     readHabitReminders(owner).then(
       (enabled) => { if (!cancelled) setReminders(enabled); },
-      () => { if (!cancelled) setReminders(false); }
+      () => { if (!cancelled) setReminders('unreadable'); }
     );
     return () => { cancelled = true; };
-  }, [owner]);
+  }, [owner, readAttempt]);
 
   const analyze = async () => {
     setIsAnalyzing(true);
@@ -150,11 +152,20 @@ export function HabitsScreen({ onBack }: { onBack: () => void }) {
           <Button title="Phân tích ngay" size="sm" variant="secondary" loading={isAnalyzing} onPress={() => void analyze()} testID="habits-analyze" textStyle={styles.smallButtonText} />
         </View>
         <View style={styles.row}>
-          <Text style={[styles.meta, styles.flex]}>Nhắc trên điện thoại khi đến buổi</Text>
-          <Switch
-            testID="habits-reminders" accessibilityLabel="Nhắc thói quen trên điện thoại" value={reminders === true} disabled={reminders === null}
-            onValueChange={(next) => void toggleReminders(next)} trackColor={{ false: colors.borderStrong, true: palette.primary }} thumbColor="#FFFFFF"
-          />
+          <Text style={[styles.meta, styles.flex]}>
+            {reminders === 'unreadable' ? 'Không thể đọc cài đặt nhắc nhở.' : 'Nhắc trên điện thoại khi đến buổi'}
+          </Text>
+          {reminders === 'unreadable' ? (
+            <Button
+              title="Thử đọc lại" size="sm" variant="secondary" textStyle={styles.smallButtonText} testID="habits-reminders-retry"
+              onPress={() => { setReminders(null); setReadAttempt((count) => count + 1); }}
+            />
+          ) : (
+            <Switch
+              testID="habits-reminders" accessibilityLabel="Nhắc thói quen trên điện thoại" value={reminders === true} disabled={reminders === null}
+              onValueChange={(next) => void toggleReminders(next)} trackColor={{ false: colors.borderStrong, true: palette.primary }} thumbColor="#FFFFFF"
+            />
+          )}
         </View>
       </View>
       {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
@@ -179,7 +190,7 @@ export function HabitsScreen({ onBack }: { onBack: () => void }) {
   );
 }
 
-const shortDate = (date: string) => date.split('-').reverse().slice(0, 2).join('/');
+const shortDate = (date: string) => formatShortDate(date).slice(0, 5);
 
 export function PlansScreen({ onBack }: { onBack: () => void }) {
   const styles = useThemedStyles(makeStyles);
@@ -218,7 +229,7 @@ export function PlansScreen({ onBack }: { onBack: () => void }) {
           </View>
         </View>
       </View>
-      {planner.postingError ? <Text accessibilityLiveRegion="polite" style={styles.error}>{planner.postingError}</Text> : null}
+      <PlanPostingNotice planner={planner} />
       {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
       {current.length === 0 ? (
         <View style={styles.empty}>

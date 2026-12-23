@@ -1,5 +1,16 @@
 import type { CategoryId, TransactionKind } from '../types/transaction';
 
+/** Outcome of a change the student asked for. */
+export type WriteResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly code?: string;
+      /** The server wants the student to confirm this unusually large amount once more. */
+      readonly needsLargeConfirmation?: boolean;
+    };
+
 export type PartOfDay = 'morning' | 'noon' | 'afternoon' | 'evening';
 
 /** JavaScript weekday numbers: 0 = Chủ nhật ... 6 = Thứ bảy. */
@@ -39,6 +50,8 @@ export interface PlannedEntry {
   readonly skippedDates: readonly string[];
   /** Dates already written to the ledger; never posted twice. */
   readonly postedDates: readonly string[];
+  /** The student confirmed that this unusually large amount is right. */
+  readonly largeAmountConfirmed?: boolean;
 }
 
 export type PlanDraft = Pick<
