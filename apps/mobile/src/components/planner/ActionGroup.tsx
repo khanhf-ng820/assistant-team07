@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
-import { type AppAction, isInstant } from '../../planner/commands';
+import { ACTION_META } from '../../planner/actionMeta';
+import type { AppAction } from '../../planner/commands';
 import type { AppActions, RunOptions } from '../../planner/useAppActions';
 import { radius, typography } from '../../theme';
 import { PressableScale } from '../PressableScale';
@@ -18,7 +19,7 @@ export function ActionGroup({ actions, groupId, appActions, source, onApplied }:
   const [turn, setTurn] = useState<number | null>(null);
   const [closed, setClosed] = useState<ReadonlySet<number>>(new Set());
   // A changed theme or bubble is already visible, so only screens keep a card to open them again.
-  const shown = actions.filter((action) => action.type === 'navigate' || !isInstant(action));
+  const shown = actions.filter((action) => action.type === 'navigate' || !ACTION_META[action.type].isInstant);
   const openSteps = shown.filter((action, index) => action.type !== 'navigate' && !closed.has(index)).length;
   const close = (index: number) => setClosed((previous) => new Set(previous).add(index));
   if (shown.length === 0) return null;

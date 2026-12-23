@@ -31,6 +31,7 @@ import type { RequestOptions } from '../../runtime/carentaRuntime';
 import { todayInVietnam } from '../../savings/goal';
 import { radius, shadows, spacing, typography } from '../../theme';
 import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
+import { ACTION_META } from '../../planner/actionMeta';
 import type { AppAction } from '../../planner/commands';
 import { interpretCommand } from '../../planner/commands';
 import { ALL_WEEKDAYS } from '../../planner/types';
@@ -87,18 +88,6 @@ type PermissionOutcome =
   | { kind: 'granted' }
   | { kind: 'denied'; canAskAgain: boolean }
   | { kind: 'error'; message: string };
-
-/** Requests that are not one entry of today, so they get their own card instead of a draft. */
-const SPOKEN_ACTIONS: ReadonlySet<AppAction['type']> = new Set([
-  'add_plan', 'add_habit', 'save_money', 'withdraw_savings', 'set_day_limit', 'set_daily_limit',
-]);
-const SPOKEN_TITLES: Partial<Record<AppAction['type'], readonly [title: string, done: string]>> = {
-  add_plan: ['Đặt lịch thu chi', 'Đã đặt lịch thu chi'],
-  add_habit: ['Lưu thói quen', 'Đã lưu thói quen'],
-  save_money: ['Thêm tiền tiết kiệm', 'Đã cất vào heo'],
-  withdraw_savings: ['Rút tiền tiết kiệm', 'Đã rút tiền tiết kiệm'],
-};
-const spokenTitle = (action: AppAction) => SPOKEN_TITLES[action.type] ?? ['Đổi hạn mức', 'Đã đổi hạn mức'];
 
 const REVEAL_STEP_MS = 40;
 const REVEAL_HOLD_MS = 80;
@@ -327,7 +316,7 @@ function VoiceCaptureModalBody({
     interpretRef.current = (text) => {
       if (!text || !planToday || !planHabits) return null;
       const result = interpretCommand(text, { today: planToday, habits: planHabits });
-      return result?.type === 'action' && SPOKEN_ACTIONS.has(result.action.type) ? result.action : null;
+      return result?.type === 'action' && ACTION_META[result.action.type].spoken ? result.action : null;
     };
   }, [planHabits, planToday]);
   const isCommand = Boolean(voiceContext?.onTranscript);
@@ -1262,7 +1251,7 @@ function VoiceCaptureModalBody({
               {!isCapturedFallback && !onDraftReady && flowState === 'review' && activeDraft && spokenAction && appActions ? (
                 <View testID="voice-spoken-plan" style={styles.planSection}>
                   <Text accessibilityRole="header" style={styles.title}>
-                    {spokenTitle(spokenAction.action)[0]}
+                    {ACTION_META[spokenAction.action.type].spoken?.title}
                   </Text>
                   <View style={styles.revealBox}>
                     <Text style={styles.revealText}>{activeDraft.recognized_text}</Text>
@@ -1274,7 +1263,7 @@ function VoiceCaptureModalBody({
                     actions={appActions}
                     source="voice"
                     onDone={() => {
-                      ledger?.showSuccessToast(spokenTitle(spokenAction.action)[1]);
+                      ledger?.showSuccessToast(ACTION_META[spokenAction.action.type].spoken?.done ?? 'Đã lưu');
                       handleClose();
                     }}
                     onCancel={handleClose}

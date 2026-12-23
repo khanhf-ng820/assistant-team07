@@ -4,21 +4,15 @@ import { type ComponentColors, useThemeMode, useThemedStyles } from '../../conte
 import {
   BUDGET_READ_ONLY_MESSAGE, MAX_WITHDRAWAL_REASON_LENGTH, MIN_WITHDRAWAL_REASON_LENGTH, useOptionalLedger,
 } from '../../context/LedgerContext';
-import { describeAction, writesBudget } from '../../planner/appActions';
+import { ACTION_META } from '../../planner/actionMeta';
+import { describeAction } from '../../planner/appActions';
 import type { AppAction } from '../../planner/commands';
 import type { AppActions, RunOptions } from '../../planner/useAppActions';
 import { radius, typography } from '../../theme';
-import { AppIcon, type AppIconName } from '../AppIcon';
+import { AppIcon } from '../AppIcon';
 import { PressableScale } from '../PressableScale';
 import { HabitEditorSheet, PlanEditorSheet } from './PlannerSheets';
 
-const ICONS: Record<AppAction['type'], AppIconName> = {
-  navigate: 'route', set_goal: 'target', set_daily_limit: 'wallet', add_plan: 'calendar', add_habit: 'repeat',
-  update_habit: 'repeat', remove_habit: 'trash', record: 'receipt', save_money: 'piggy', withdraw_savings: 'piggy',
-  set_day_limit: 'clock', update_plan: 'calendar', remove_plan: 'trash', remove_entry: 'trash', set_theme: 'moon',
-  set_bubble: 'spark',
-};
-const REMOVALS: ReadonlySet<AppAction['type']> = new Set(['remove_habit', 'remove_plan', 'remove_entry']);
 /** Common reasons, so a withdrawal takes one tap more and not a typed sentence. */
 export const WITHDRAWAL_REASONS = ['Đóng học phí', 'Khám bệnh', 'Việc gia đình', 'Sửa xe, sửa máy'] as const;
 
@@ -50,7 +44,8 @@ export function ActionCard({
   // State updates one render late, so a double tap needs its own guard.
   const isRunning = useRef(false);
   const isNavigation = action.type === 'navigate';
-  const isReadOnly = writesBudget(action) && Boolean(ledger?.isBudgetReadOnly);
+  const meta = ACTION_META[action.type];
+  const isReadOnly = Boolean(meta.writesBudget && ledger?.isBudgetReadOnly);
   const canConfirm = !summary.blocked && !(action.type === 'set_goal' && summary.rows.length === 0);
   const isDisabled = status === 'busy' || isReadOnly || !hasReason;
   const canEdit = action.type === 'add_plan' || action.type === 'add_habit' || action.type === 'update_habit' || (action.type === 'record' && Boolean(ledger));
@@ -105,7 +100,7 @@ export function ActionCard({
     <View style={styles.card} testID={`action-card-${action.type}`}>
       <View style={styles.header}>
         <View style={styles.icon}>
-          <AppIcon name={ICONS[action.type]} size={20} color={palette.primary} />
+          <AppIcon name={meta.icon} size={20} color={palette.primary} />
         </View>
         <Text style={styles.heading}>{summary.heading}</Text>
       </View>
@@ -168,7 +163,7 @@ export function ActionCard({
             <PressableScale
               accessibilityRole="button" accessibilityState={{ disabled: isDisabled }}
               disabled={isDisabled} onPress={() => void confirm()}
-              style={[styles.button, REMOVALS.has(action.type) ? styles.danger : styles.primary, (isReadOnly || !hasReason) && styles.disabled]}
+              style={[styles.button, meta.isRemoval ? styles.danger : styles.primary, (isReadOnly || !hasReason) && styles.disabled]}
               testID="action-confirm"
             >
               <Text style={[styles.buttonText, styles.primaryText]}>

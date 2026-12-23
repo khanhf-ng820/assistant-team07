@@ -40,6 +40,8 @@ MONEY_DIRECTION = json.loads(
         {"type": "update_plan", "title": "Bus", "amount": 7000},
         {"type": "update_plan", "title": "Bus", "end_date": "2026-12-22"},
         {"type": "remove_plan", "title": "Bus"},
+        {"type": "remove_entry", "title": "Phở"},
+        {"type": "remove_entry", "amount": 45000, "start_date": "2026-12-22"},
     ],
 )
 def test_accepts_valid_proposals(args):
@@ -70,6 +72,9 @@ def test_accepts_valid_proposals(args):
         ({"type": "update_plan", "title": "Bus"}, "at least one change"),
         ({"type": "update_plan", "title": "Bus", "end_date": "2026-12-21"}, "past"),
         ({"type": "remove_plan"}, "requires title"),
+        ({"type": "remove_entry"}, "requires a title"),
+        ({"type": "remove_entry", "amount": 45000}, "requires a title"),
+        ({"type": "remove_entry", "title": "Phở", "start_date": "2026-12-23"}, "future"),
         ({"type": "set_daily_limit", "amount": 150000, "clear_limit": True}, "either an amount or clear_limit"),
     ],
 )

@@ -4,7 +4,8 @@ import { BUDGET_READ_ONLY_MESSAGE, computeAllocatablePool, useOptionalLedger } f
 import { useOptionalThemeMode } from '../context/ThemeContext';
 import { useOptionalVoiceCapture } from '../context/VoiceCaptureContext';
 import { useOptionalSession } from '../session/SessionContext';
-import { type ActionContext, type MoneyContext, resolveGoal, writesBudget } from './appActions';
+import { ACTION_META } from './actionMeta';
+import { type ActionContext, type MoneyContext, resolveGoal } from './appActions';
 import type { AppAction, RecordedEntry } from './commands';
 import { type PlannerContextValue, useOptionalPlanner } from './PlannerContext';
 import { buildSolutions, type Solution } from './solutions';
@@ -58,7 +59,8 @@ export function useAppActions(): AppActions | null {
   );
   const budget = ledger?.isBudgetAvailable ? ledger.budgetSummary : null;
   const savedVnd = goal?.allocated_amount ?? 0;
-  const movements = ledger?.savingsMovements;
+  // An outdated history could ask for a deposit that was already made.
+  const movements = ledger?.savingsHistoryError ? null : ledger?.savingsMovements;
   const money = useMemo<MoneyContext | null>(
     () =>
       budget && today
@@ -120,7 +122,7 @@ export function useAppActions(): AppActions | null {
   const run = useCallback<AppActions['run']>(
     async (action, { key, source, confirmLargeAmount, reason }) => {
       if (!planner || !context) return { ok: false, error: 'Ứng dụng chưa sẵn sàng. Vui lòng thử lại.' };
-      if (writesBudget(action) && isBudgetReadOnly) return { ok: false, error: BUDGET_READ_ONLY_MESSAGE };
+      if (ACTION_META[action.type].writesBudget && isBudgetReadOnly) return { ok: false, error: BUDGET_READ_ONLY_MESSAGE };
       try {
         switch (action.type) {
           case 'navigate':

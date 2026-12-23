@@ -28,6 +28,7 @@ jest.mock('../src/storage/jsonStore', () => ({
 }));
 
 const TODAY = '2026-12-22'; // Ten days left in the month, today included.
+const NOW = `${TODAY}T03:00:00.000Z`;
 const habit: Habit = {
   id: 'h1', title: 'Trà sữa', categoryId: 'food', amountVnd: 35_000, weekdays: [1, 3], partOfDay: null, source: 'user',
   status: 'active', updatedAt: '2026-12-01T00:00:00.000Z',
@@ -51,7 +52,7 @@ function signIn(options: { transactions?: Transaction[]; habits?: Habit[]; sessi
     },
     unpaidCommitments: 0, savingsReserved: 0, onboardingProfile: null,
   });
-  mockDocuments.set('planner-local', { ...EMPTY_PLANNER_DATA, lastAnalyzedAt: new Date().toISOString(), habits: options.habits ?? [habit] });
+  mockDocuments.set('planner-local', { ...EMPTY_PLANNER_DATA, lastAnalyzedAt: NOW, habits: options.habits ?? [habit] });
 }
 const ledger = () => mockDocuments.get('ledger-local') as LocalLedgerSnapshot;
 const session = () => mockDocuments.get('session-local') as SessionDocument;
@@ -80,9 +81,20 @@ async function say(text: string) {
 
 beforeEach(() => {
   mockDocuments.clear();
+  // Only the date is fixed; timers and promises run as usual.
+  jest.useFakeTimers({
+    now: new Date(NOW),
+    doNotFake: [
+      'cancelAnimationFrame', 'cancelIdleCallback', 'clearImmediate', 'clearInterval', 'clearTimeout', 'hrtime', 'nextTick',
+      'performance', 'queueMicrotask', 'requestAnimationFrame', 'requestIdleCallback', 'setImmediate', 'setInterval', 'setTimeout',
+    ],
+  });
   jest.spyOn(goalModule, 'todayInVietnam').mockReturnValue(TODAY);
 });
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
 
 describe('savings through the assistant', () => {
   it('takes money out only after the student gives a reason, and keeps it in the history', async () => {

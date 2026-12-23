@@ -229,6 +229,8 @@ interface LedgerDataContextType {
   /** Deposits and withdrawals, newest first; null until the server's history has been read. */
   savingsMovements: readonly SavingsMovementResponse[] | null;
   refreshSavingsMovements: () => Promise<void>;
+  /** Why the history could not be refreshed; the last one read stays visible. */
+  savingsHistoryError: string | null;
   onboardingProfile: OnboardingProfile | null;
   applyOnboardingProfile: (
     profile: OnboardingProfile,
@@ -396,6 +398,9 @@ export function LedgerProvider({
   const [savingsMovements, setSavingsMovements] = useState<readonly SavingsMovementResponse[] | null>(
     auth?.isApiConfigured ? null : (savedLedger?.savingsMovements ?? [])
   );
+  /** Set while the shown history may be out of date, because the last refresh failed. */
+  const [savingsHistoryError, setSavingsHistoryError] = useState<string | null>(null);
+  const savingsMovementsSeqRef = useRef(0);
   const referenceToday = defaultDate;
   const referenceTodayRef = useRef<string>(referenceToday);
   const allTransactionsRef = useRef<Transaction[]>(allTransactions);
@@ -534,6 +539,10 @@ export function LedgerProvider({
           setIsOfflineFallback(false);
           setBudgetSyncError(null);
           setIsHydratingBudget(false);
+          // The history holds the student's own reasons, so it must not outlive their session.
+          savingsMovementsSeqRef.current += 1;
+          setSavingsMovements(null);
+          setSavingsHistoryError(null);
         });
         return () => {
           resetCancelled = true;
@@ -1506,12 +1515,19 @@ export function LedgerProvider({
   const apiClient = auth?.apiClient;
   const refreshSavingsMovements = useCallback(async (): Promise<void> => {
     if (!auth?.isApiConfigured || !isApiSessionReady || !apiClient) return;
+    // Only the newest request counts: one sent before a deposit must not hide that deposit.
     const startEpoch = sessionEpochRef.current;
+    const reqSeq = ++savingsMovementsSeqRef.current;
+    const isCurrent = () =>
+      isMountedRef.current && startEpoch === sessionEpochRef.current && reqSeq === savingsMovementsSeqRef.current;
     try {
       const movements = await apiClient.listSavingsMovements();
-      if (isMountedRef.current && startEpoch === sessionEpochRef.current) setSavingsMovements(movements);
-    } catch {
-      // The history is extra information; the last one read stays visible.
+      if (!isCurrent()) return;
+      setSavingsMovements(movements);
+      setSavingsHistoryError(null);
+    } catch (err) {
+      if (!isCurrent()) return;
+      setSavingsHistoryError(isApiError(err) ? err.userMessage : 'Không thể kết nối máy chủ.');
     }
   }, [apiClient, auth?.isApiConfigured, isApiSessionReady]);
 
@@ -2296,6 +2312,7 @@ export function LedgerProvider({
       withdrawFromActiveGoal,
       savingsMovements,
       refreshSavingsMovements,
+      savingsHistoryError,
       onboardingProfile,
       applyOnboardingProfile,
     };
@@ -2334,6 +2351,7 @@ export function LedgerProvider({
     withdrawFromActiveGoal,
     savingsMovements,
     refreshSavingsMovements,
+    savingsHistoryError,
     onboardingProfile,
     applyOnboardingProfile,
   ]);

@@ -70,6 +70,38 @@ class _Trip:
         return self.minutes + sum(ride.line.fare_penalty_minutes for ride in self.rides)
 
 
+@dataclass(frozen=True)
+class _Reached:
+    """A stop on a line reached from the origin. Costs are minutes plus the fare penalty."""
+
+    cost: float
+    board: int
+
+
+@dataclass(frozen=True)
+class _Onward:
+    """The best ride from a stop to the destination, wait and last walk included in the cost."""
+
+    cost: float
+    ride: _Ride
+
+
+@dataclass(frozen=True)
+class _Best:
+    """The best stop found so far while moving along one line."""
+
+    cost: float
+    position: int
+
+
+@dataclass(frozen=True)
+class _Transfer:
+    cost: float
+    first: _Ride
+    second: _Ride
+    walk_m: int
+
+
 def _to_vn_datetime(value: dt.datetime) -> dt.datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=dt.timezone.utc).astimezone(_VN_TZ)
@@ -146,35 +178,35 @@ def _metro_fare(network: TransitNetwork, hops: int, *, has_metro_monthly_pass: b
 
 def _reach_from_origin(
     network: TransitNetwork, access: dict[str, int], active: set[int]
-) -> dict[int, dict[int, tuple[float, int]]]:
-    """For each line, map every stop position to (cost so far, best boarding position)."""
+) -> dict[int, dict[int, _Reached]]:
+    """For each line, map every stop position to its cost and the best place to board."""
     boards: dict[int, dict[int, int]] = defaultdict(dict)
     for stop_id, walk_m in access.items():
         for line_index, position in network.lines_by_stop.get(stop_id, ()):
             if line_index in active:
                 boards[line_index][position] = walk_m
 
-    reached: dict[int, dict[int, tuple[float, int]]] = {}
+    reached: dict[int, dict[int, _Reached]] = {}
     for line_index, positions in boards.items():
         line = network.lines[line_index]
         fixed_cost = line.wait_minutes + line.fare_penalty_minutes
-        best: tuple[float, int] | None = None
-        by_position: dict[int, tuple[float, int]] = {}
+        best: _Best | None = None
+        by_position: dict[int, _Reached] = {}
         for position in range(min(positions), len(line.stop_ids)):
             minutes_at = line.offsets_m[position] / 1000.0 / line.speed_kmh * 60.0
             if best is not None:
-                by_position[position] = (best[0] + minutes_at + fixed_cost, best[1])
+                by_position[position] = _Reached(best.cost + minutes_at + fixed_cost, best.position)
             if position in positions:
                 start = _walk_minutes(positions[position]) - minutes_at
-                if best is None or start < best[0]:
-                    best = (start, position)
+                if best is None or start < best.cost:
+                    best = _Best(start, position)
         reached[line_index] = by_position
     return reached
 
 
 def _reach_to_destination(
     network: TransitNetwork, egress: dict[str, int], active: set[int]
-) -> dict[str, tuple[float, _Ride]]:
+) -> dict[str, _Onward]:
     """Map each stop to the best ride that ends near the destination, wait and walk included."""
     alights: dict[int, dict[int, int]] = defaultdict(dict)
     for stop_id, walk_m in egress.items():
@@ -182,22 +214,22 @@ def _reach_to_destination(
             if line_index in active:
                 alights[line_index][position] = walk_m
 
-    by_stop: dict[str, tuple[float, _Ride]] = {}
+    by_stop: dict[str, _Onward] = {}
     for line_index, positions in alights.items():
         line = network.lines[line_index]
         fixed_cost = line.wait_minutes + line.fare_penalty_minutes
-        best: tuple[float, int] | None = None
+        best: _Best | None = None
         for position in range(max(positions), -1, -1):
             minutes_at = line.offsets_m[position] / 1000.0 / line.speed_kmh * 60.0
             if best is not None:
-                minutes = best[0] - minutes_at + fixed_cost
+                cost = best.cost - minutes_at + fixed_cost
                 stop_id = line.stop_ids[position]
-                if stop_id not in by_stop or minutes < by_stop[stop_id][0]:
-                    by_stop[stop_id] = (minutes, _Ride(line, position, best[1]))
+                if stop_id not in by_stop or cost < by_stop[stop_id].cost:
+                    by_stop[stop_id] = _Onward(cost, _Ride(line, position, best.position))
             if position in positions:
                 end = _walk_minutes(positions[position]) + minutes_at
-                if best is None or end < best[0]:
-                    best = (end, position)
+                if best is None or end < best.cost:
+                    best = _Best(end, position)
     return by_stop
 
 
@@ -214,36 +246,35 @@ def _find_trips(
     direct: dict[str, _Trip] = {}
     for line_index, by_position in outbound.items():
         line = network.lines[line_index]
-        for position, (_, board) in by_position.items():
+        for position, reached in by_position.items():
             walk_out = egress.get(line.stop_ids[position])
             if walk_out is None:
                 continue
-            ride = _Ride(line, board, position)
+            ride = _Ride(line, reached.board, position)
             trip = _Trip((ride,), (access[ride.board_stop], walk_out))
             if line.code not in direct or trip.cost < direct[line.code].cost:
                 direct[line.code] = trip
 
     inbound = _reach_to_destination(network, egress, active)
-    best: tuple[float, _Ride, _Ride, int] | None = None
+    best: _Transfer | None = None
     for line_index, by_position in outbound.items():
         line = network.lines[line_index]
-        for position, (cost_in, board) in by_position.items():
-            if best is not None and cost_in >= best[0]:
+        for position, reached in by_position.items():
+            if best is not None and reached.cost >= best.cost:
                 continue
             for stop_id, transfer_m in network.transfers_from(line.stop_ids[position]).items():
                 onward = inbound.get(stop_id)
-                if onward is None or onward[1].line.code == line.code:
+                if onward is None or onward.ride.line.code == line.code:
                     continue
-                total = cost_in + _walk_minutes(transfer_m) + onward[0]
-                if best is None or total < best[0]:
-                    best = (total, _Ride(line, board, position), onward[1], transfer_m)
+                total = reached.cost + _walk_minutes(transfer_m) + onward.cost
+                if best is None or total < best.cost:
+                    best = _Transfer(total, _Ride(line, reached.board, position), onward.ride, transfer_m)
 
     transfer = None
     if best is not None:
-        _, first, second, transfer_m = best
         transfer = _Trip(
-            (first, second),
-            (access[first.board_stop], transfer_m, egress[second.alight_stop]),
+            (best.first, best.second),
+            (access[best.first.board_stop], best.walk_m, egress[best.second.alight_stop]),
         )
     return sorted(direct.values(), key=lambda trip: trip.cost), transfer
 

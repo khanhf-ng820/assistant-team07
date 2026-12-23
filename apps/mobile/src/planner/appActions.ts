@@ -1,5 +1,6 @@
 import type { ChatAction } from '../api/contracts';
-import { addDays, parseLocalDate, recommendSavings } from '../savings/goal';
+import { addDays, parseLocalDate } from '../savings/goal';
+import { dailyNeedChange } from '../savings/plan';
 import { formatShortDate, formatVND } from '../types/transaction';
 import type { AppAction, RecordedEntry } from './commands';
 import { countOccurrences, habitKey } from './engine';
@@ -55,17 +56,6 @@ export interface ActionSummary {
   readonly blocked?: boolean;
 }
 
-/** Actions that change the budget or ledger, which are refused while the server's budget is unavailable. */
-export function writesBudget(action: AppAction): boolean {
-  switch (action.type) {
-    case 'record': case 'remove_entry': case 'set_goal': case 'set_daily_limit': case 'set_day_limit': case 'save_money':
-    case 'withdraw_savings':
-      return true;
-    default:
-      return false;
-  }
-}
-
 /** A goal change names only what the student mentioned; the rest comes from the current goal. */
 export function resolveGoal(
   action: Extract<AppAction, { type: 'set_goal' }>,
@@ -105,14 +95,11 @@ const dayLabel = (date: string, today: string) =>
   date === today ? 'Hôm nay' : date === addDays(today, 1) ? 'Ngày mai' : formatShortDate(date);
 
 /** "Để dành mỗi ngày" before and after savings change, so the student sees the price of a withdrawal. */
-function dailyNeedRow(context: ActionContext, nextSavedVnd: number): ActionSummary['rows'] {
-  const { goal, money, today } = context;
+function dailyNeedRow({ goal, money, today }: ActionContext, nextSavedVnd: number): ActionSummary['rows'] {
   if (!goal || !money) return [];
-  const need = (savedVnd: number) =>
-    recommendSavings({ targetVnd: goal.targetVnd, savedVnd, today, deadline: goal.deadline }).dailyVnd;
-  const [before, after] = [need(money.savedVnd), need(nextSavedVnd)];
-  if (after === null) return nextSavedVnd >= goal.targetVnd ? [{ label: 'Mục tiêu', value: 'Đạt đủ' }] : [];
-  return [{ label: 'Cần mỗi ngày', value: change(before === null ? undefined : formatVND(before), formatVND(after)) }];
+  const need = dailyNeedChange({ ...goal, today, savedVnd: money.savedVnd, nextSavedVnd });
+  if (need.afterVnd === null) return nextSavedVnd >= goal.targetVnd ? [{ label: 'Mục tiêu', value: 'Đạt đủ' }] : [];
+  return [{ label: 'Cần mỗi ngày', value: change(need.beforeVnd === null ? undefined : formatVND(need.beforeVnd), formatVND(need.afterVnd)) }];
 }
 
 function describeDayLimit(action: Extract<AppAction, { type: 'set_day_limit' }>, context: ActionContext): ActionSummary {
@@ -328,7 +315,7 @@ const isDate = (value: string | null | undefined): value is string => Boolean(va
 /** Checks a proposal from Gemini again on the device; anything incomplete is dropped, not guessed. */
 export function fromChatAction(
   raw: ChatAction,
-  context: Pick<ActionContext, 'today' | 'habits' | 'plans'>
+  context: Pick<ActionContext, 'today' | 'habits' | 'plans' | 'entries'>
 ): AppAction | null {
   const title = raw.title?.trim() ?? '';
   const amount = raw.amount ?? null;
@@ -359,6 +346,19 @@ export function fromChatAction(
     case 'withdraw_savings': {
       const reason = raw.reason?.trim();
       return amount ? { type: 'withdraw_savings', amountVnd: amount, ...(reason ? { reason } : {}) } : null;
+    }
+    case 'remove_entry': {
+      const key = habitKey(title);
+      const date = isDate(raw.start_date) ? raw.start_date : null;
+      // A name, or both the amount and the day; less than that could mean any entry.
+      if (!key && !(amount && date)) return null;
+      const entry = context.entries?.find(
+        (item) =>
+          (!key || ` ${habitKey(item.title)} `.includes(` ${key} `)) &&
+          (!amount || item.amountVnd === amount) &&
+          (!date || item.date === date)
+      );
+      return entry ? { type: 'remove_entry', entry } : null;
     }
     case 'update_plan':
     case 'remove_plan': {

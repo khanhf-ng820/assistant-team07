@@ -20,7 +20,8 @@ const OSM_COPYRIGHT_URL = 'https://www.openstreetmap.org/copyright';
 
 function formatFare(fare: FareEstimate): string {
   if (fare.min_vnd === fare.max_vnd) {
-    return formatVnd(fare.min_vnd);
+    // Without the mark, a full-route or guessed fare would look like the price to pay.
+    return `${fare.is_exact ? '' : '~'}${formatVnd(fare.min_vnd)}`;
   }
   return `${formatVnd(fare.min_vnd)} – ${formatVnd(fare.max_vnd)}`;
 }

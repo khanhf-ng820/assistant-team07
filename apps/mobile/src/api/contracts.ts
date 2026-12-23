@@ -73,7 +73,7 @@ export interface ChatCategorySummary {
 
 export type ChatActionType =
   | 'navigate' | 'set_goal' | 'set_daily_limit' | 'set_day_limit' | 'save_money' | 'withdraw_savings' | 'add_plan'
-  | 'update_plan' | 'remove_plan' | 'add_habit' | 'update_habit' | 'remove_habit' | 'record';
+  | 'update_plan' | 'remove_plan' | 'add_habit' | 'update_habit' | 'remove_habit' | 'record' | 'remove_entry';
 
 /** Something Gemini proposes; the student confirms it in the app before anything changes. */
 export interface ChatAction {
@@ -116,7 +116,7 @@ function parseChatScope(value: unknown): ChatScope {
 
 const CHAT_ACTION_TYPES: ReadonlySet<string> = new Set<ChatActionType>([
   'navigate', 'set_goal', 'set_daily_limit', 'set_day_limit', 'save_money', 'withdraw_savings', 'add_plan', 'update_plan',
-  'remove_plan', 'add_habit', 'update_habit', 'remove_habit', 'record',
+  'remove_plan', 'add_habit', 'update_habit', 'remove_habit', 'record', 'remove_entry',
 ]);
 
 function parseChatAction(value: unknown): ChatAction {

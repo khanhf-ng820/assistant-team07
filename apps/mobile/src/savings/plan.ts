@@ -16,6 +16,19 @@ export interface SavingsPlan {
   readonly expectedDate: string | null;
 }
 
+/** What to put aside each day before and after savings change; null when nothing is needed or the goal is overdue. */
+export function dailyNeedChange(input: {
+  readonly targetVnd: number;
+  readonly deadline: string;
+  readonly today: string;
+  readonly savedVnd: number;
+  readonly nextSavedVnd: number;
+}): { readonly beforeVnd: number | null; readonly afterVnd: number | null } {
+  const { targetVnd, deadline, today } = input;
+  const need = (savedVnd: number) => recommendSavings({ targetVnd, savedVnd, today, deadline }).dailyVnd;
+  return { beforeVnd: need(input.savedVnd), afterVnd: need(input.nextSavedVnd) };
+}
+
 const PACE_DAYS = 30;
 const MIN_PACE_DAYS = 7;
 const MAX_FORECAST_DAYS = 3_650;

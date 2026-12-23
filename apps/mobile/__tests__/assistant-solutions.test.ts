@@ -124,6 +124,22 @@ describe('fromChatAction for the new actions', () => {
     expect(parse({ type: 'set_day_limit' })).toBeNull();
   });
 
+  it('finds the wrong entry by what the student said, and never by a guess', () => {
+    const entries = [
+      { id: 't3', title: 'Phở bò', amountVnd: 45_000, date: TODAY },
+      { id: 't2', title: 'Cà phê', amountVnd: 25_000, date: TODAY },
+      { id: 't1', title: 'Phở bò', amountVnd: 40_000, date: '2026-12-21' },
+    ];
+    const find = (action: Omit<ChatAction, 'type'>) => fromChatAction({ type: 'remove_entry', ...action }, { today: TODAY, habits: [], entries });
+    expect(find({ title: 'phở' })).toEqual({ type: 'remove_entry', entry: entries[0] });
+    expect(find({ title: 'phở', start_date: '2026-12-21' })).toEqual({ type: 'remove_entry', entry: entries[2] });
+    expect(find({ amount: 25_000, start_date: TODAY })).toEqual({ type: 'remove_entry', entry: entries[1] });
+    expect(find({ title: 'phở', amount: 25_000 })).toBeNull();
+    expect(find({ title: 'bún' })).toBeNull();
+    expect(find({ amount: 45_000 })).toBeNull();
+    expect(find({ start_date: TODAY })).toBeNull();
+  });
+
   it('changes only a plan that exists', () => {
     expect(parse({ type: 'update_plan', title: 'xe bus', amount: 7_000 })).toMatchObject({ planId: 'p1', draft: { amountVnd: 7_000, endDate: '2027-01-10' } });
     expect(parse({ type: 'update_plan', title: 'xe bus' })).toBeNull();

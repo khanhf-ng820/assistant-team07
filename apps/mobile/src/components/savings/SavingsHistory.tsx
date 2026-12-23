@@ -11,7 +11,12 @@ import { PressableScale } from '../PressableScale';
 const SHOWN = 5;
 
 /** Every deposit and withdrawal. A withdrawal shows the reason the student gave. */
-export function SavingsHistory({ movements }: { movements: readonly SavingsMovementResponse[] | null }) {
+export function SavingsHistory({ movements, error = null, onRetry }: {
+  movements: readonly SavingsMovementResponse[] | null;
+  /** The last refresh failed; what is shown may be out of date. */
+  error?: string | null;
+  onRetry?: () => void;
+}) {
   const styles = useThemedStyles(makeStyles);
   const { palette } = useThemeMode();
   const [showAll, setShowAll] = useState(false);
@@ -19,8 +24,23 @@ export function SavingsHistory({ movements }: { movements: readonly SavingsMovem
 
   return (
     <View style={styles.card} testID="savings-history">
+      {error ? (
+        <View style={styles.errorRow} accessibilityLiveRegion="polite" testID="savings-history-error">
+          <Text style={styles.errorText}>
+            {movements === null ? 'Chưa tải được lịch sử tiết kiệm.' : 'Lịch sử có thể chưa mới nhất.'} {error}
+          </Text>
+          {onRetry ? (
+            <PressableScale
+              accessibilityRole="button" accessibilityLabel="Tải lại lịch sử tiết kiệm" onPress={onRetry} style={styles.retry}
+              testID="savings-history-retry"
+            >
+              <Text style={styles.moreText}>Thử lại</Text>
+            </PressableScale>
+          ) : null}
+        </View>
+      ) : null}
       {movements === null ? (
-        <Text style={styles.empty}>Chưa tải được lịch sử tiết kiệm.</Text>
+        error ? null : <Text style={styles.empty}>Đang tải lịch sử tiết kiệm…</Text>
       ) : movements.length === 0 ? (
         <Text style={styles.empty}>Chưa có lần nạp hoặc rút nào.</Text>
       ) : null}
@@ -54,6 +74,9 @@ const makeStyles = (colors: ComponentColors) =>
   StyleSheet.create({
     card: { backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.border, padding: 14, gap: 12 },
     empty: { ...typography.caption, color: colors.muted },
+    errorRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    errorText: { ...typography.caption, color: colors.warningText, flex: 1 },
+    retry: { minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
     row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     icon: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.primaryTint, alignItems: 'center', justifyContent: 'center' },
     iconOut: { backgroundColor: colors.warningSoft },

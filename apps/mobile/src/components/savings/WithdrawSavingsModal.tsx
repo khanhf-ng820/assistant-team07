@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { KeyboardAvoidingView, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { MAX_WITHDRAWAL_REASON_LENGTH, MIN_WITHDRAWAL_REASON_LENGTH, newMovementKey } from '../../context/LedgerContext';
+import { MAX_WITHDRAWAL_REASON_LENGTH, MIN_WITHDRAWAL_REASON_LENGTH } from '../../context/LedgerContext';
 import { type ComponentColors, useThemeMode, useThemedStyles } from '../../context/ThemeContext';
 import { formatVnd } from '../../format';
-import { parseVnd, recommendSavings } from '../../savings/goal';
+import { parseVnd } from '../../savings/goal';
+import { dailyNeedChange } from '../../savings/plan';
 import { radius, typography } from '../../theme';
 import { WITHDRAWAL_REASONS } from '../planner/ActionCard';
 import { PressableScale } from '../PressableScale';
 import { VndAmountInput } from '../VndAmountInput';
+import { useMovementKey } from './useMovementKey';
 
 /** Takes money out of savings. The reason is required, so the student can look back at it later. */
 export function WithdrawSavingsModal({ goalTitle, targetVnd, savedVnd, deadline, today, onCancel, onConfirm }: {
@@ -18,15 +20,14 @@ export function WithdrawSavingsModal({ goalTitle, targetVnd, savedVnd, deadline,
   const { palette } = useThemeMode();
   const [amountText, setAmountText] = useState('');
   const [reason, setReasonText] = useState('');
-  /** Stays the same for a retry, so a lost answer never takes the money out twice. */
-  const [key, setKey] = useState(newMovementKey);
+  const { key, renew } = useMovementKey();
   const changeAmount = (text: string) => {
     setAmountText(text);
-    setKey(newMovementKey());
+    renew();
   };
   const setReason = (text: string) => {
     setReasonText(text);
-    setKey(newMovementKey());
+    renew();
   };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -35,9 +36,10 @@ export function WithdrawSavingsModal({ goalTitle, targetVnd, savedVnd, deadline,
   const isTooMuch = amount !== null && amount > savedVnd;
   const hasReason = reason.trim().length >= MIN_WITHDRAWAL_REASON_LENGTH;
   const canConfirm = amount !== null && !isTooMuch && hasReason && !busy;
-  const need = (saved: number) => recommendSavings({ targetVnd, savedVnd: saved, today, deadline }).dailyVnd;
-  const before = need(savedVnd);
-  const after = amount !== null && !isTooMuch ? need(savedVnd - amount) : null;
+  const need =
+    amount !== null && !isTooMuch
+      ? dailyNeedChange({ targetVnd, deadline, today, savedVnd, nextSavedVnd: savedVnd - amount })
+      : null;
 
   const submit = async () => {
     if (!canConfirm || amount === null) return;
@@ -79,9 +81,10 @@ export function WithdrawSavingsModal({ goalTitle, targetVnd, savedVnd, deadline,
               placeholderTextColor={palette.muted} value={reason} onChangeText={setReason} editable={!busy} multiline
               submitBehavior="blurAndSubmit" maxLength={MAX_WITHDRAWAL_REASON_LENGTH} style={styles.input}
             />
-            {after !== null ? (
+            {need && need.afterVnd !== null ? (
               <Text style={styles.notice} testID="withdraw-effect">
-                Để vẫn kịp hạn, mỗi ngày cần để dành {before !== null && before !== after ? `${formatVnd(before)} → ` : ''}{formatVnd(after)}.
+                Để vẫn kịp hạn, mỗi ngày cần để dành {need.beforeVnd !== null && need.beforeVnd !== need.afterVnd ? `${formatVnd(need.beforeVnd)} → ` : ''}
+                {formatVnd(need.afterVnd)}.
               </Text>
             ) : null}
             {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}

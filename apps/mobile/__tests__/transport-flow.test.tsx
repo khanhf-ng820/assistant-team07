@@ -524,6 +524,20 @@ describe('Transport Recommendation flow (#128)', () => {
     expect(screen.queryByTestId('transport-legs-timeline-bus_01_metro_m1')).toBeNull();
   });
 
+  it('marks a single fare that is only an estimate', async () => {
+    const [option] = MOCK_RESPONSE.options;
+    const fare = (id: string, is_exact: boolean) => ({
+      ...option, id, title: id, fare: { min_vnd: 15000, max_vnd: 15000, is_exact, currency: 'VND' as const },
+    });
+    jest
+      .spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime')
+      .mockReturnValue(makeMockRuntime(jest.fn(async () => ({ ...MOCK_RESPONSE, options: [fare('exact', true), fare('estimate', false)] }))));
+    await renderRouter(routes, { initialUrl: '/transport' });
+    await fireEvent.press(screen.getByTestId('transport-submit-button'));
+    expect(await screen.findByTestId('transport-option-header-exact')).toHaveTextContent(/(?<!~)15\.000 ₫$/);
+    expect(screen.getByTestId('transport-option-header-estimate')).toHaveTextContent(/~15\.000 ₫$/);
+  });
+
   it('credits OpenStreetMap for the bus data and opens its copyright page', async () => {
     jest
       .spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime')

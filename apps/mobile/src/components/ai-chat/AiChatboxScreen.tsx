@@ -29,7 +29,8 @@ import { useOptionalLedger } from '../../context/LedgerContext';
 import { useThemeMode } from '../../context/ThemeContext';
 import { useOptionalVoiceCapture } from '../../context/VoiceCaptureContext';
 import { type ActionContext, fromChatAction, introduceAction } from '../../planner/appActions';
-import { type AppAction, interpretRequest, isInstant } from '../../planner/commands';
+import { ACTION_META } from '../../planner/actionMeta';
+import { type AppAction, interpretRequest } from '../../planner/commands';
 import { buildPlan, describePlan, planActions } from '../../planner/solutions';
 import { useAppActions } from '../../planner/useAppActions';
 import { type CarentaApiClient } from '../../runtime/carentaRuntime';
@@ -131,7 +132,7 @@ export function AiChatboxScreen({
   const runInstant = (actions: readonly AppAction[]) => {
     if (!appActions) return;
     for (const action of actions) {
-      if (action.type !== 'navigate' && isInstant(action)) {
+      if (action.type !== 'navigate' && ACTION_META[action.type].isInstant) {
         void appActions.run(action, { key: chatId, source: 'chat' }).then((result) => {
           if (!result.ok) setError(result.error);
         });

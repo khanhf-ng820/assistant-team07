@@ -19,7 +19,7 @@ import {
 /** Words that ask for a goal change rather than name it, typed with or without accents ("Hàn Quốc" is not "hạn"). */
 const GOAL_WORDS = /(?<![\p{L}\d])(?:mục tiêu|muc tieu|tiết kiệm|tiet kiem|để dành|de danh|tăng|tang|giảm|giam|đổi|doi|sửa|sua|thành|thanh(?! to[aá]n)|số tiền|so tien|hạn|han|trước|truoc)(?![\p{L}\d])/giu;
 
-/** Something the assistant can do in the app. Everything except `isInstant` actions needs a tap to apply. */
+/** Something the assistant can do in the app. Everything except the instant ones in `ACTION_META` needs a tap to apply. */
 export type AppAction =
   | NavigateAction
   | MoneyAction
@@ -49,11 +49,6 @@ export interface RecordedEntry {
   readonly title: string;
   readonly amountVnd: number;
   readonly date: string;
-}
-
-/** These change no money and are undone the same way they were done, so they happen at once. */
-export function isInstant(action: AppAction): action is Extract<AppAction, { type: 'navigate' | 'set_theme' | 'set_bubble' }> {
-  return action.type === 'navigate' || action.type === 'set_theme' || action.type === 'set_bubble';
 }
 
 export type CommandResult =
