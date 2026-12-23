@@ -1,4 +1,28 @@
-# CARENTA — AI Student Budget Planner
+<div align="center">
+
+<img src="apps/mobile/assets/icon.png" alt="CARENTA app icon" width="112">
+
+# CARENTA
+
+**AI Student Budget Planner**
+
+<a href="https://github.com/khanhf-ng820/assistant-team07/actions/workflows/carenta-ci.yml"><img alt="CARENTA CI" src="https://github.com/khanhf-ng820/assistant-team07/actions/workflows/carenta-ci.yml/badge.svg?branch=main"></a>
+
+<a href="https://expo.dev"><img alt="Expo SDK 58" src="https://img.shields.io/badge/Expo-SDK_58-000020?style=flat-square&amp;logo=expo&amp;logoColor=white"></a>
+<a href="https://reactnative.dev"><img alt="React Native 0.88" src="https://img.shields.io/badge/React_Native-0.88-20232A?style=flat-square&amp;logo=react&amp;logoColor=61DAFB"></a>
+<a href="https://www.typescriptlang.org"><img alt="TypeScript 6.0" src="https://img.shields.io/badge/TypeScript-6.0-3178C6?style=flat-square&amp;logo=typescript&amp;logoColor=white"></a>
+
+<a href="https://www.python.org"><img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&amp;logo=python&amp;logoColor=white"></a>
+<a href="https://fastapi.tiangolo.com"><img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?style=flat-square&amp;logo=fastapi&amp;logoColor=white"></a>
+<a href="https://supabase.com"><img alt="Supabase Auth and Postgres" src="https://img.shields.io/badge/Supabase-Auth_%2B_Postgres-3FCF8E?style=flat-square&amp;logo=supabase&amp;logoColor=white"></a>
+
+<a href="https://ai.google.dev"><img alt="Google Gemini API" src="https://img.shields.io/badge/Gemini_API-OCR_%2B_voice_%2B_chat-8E75B2?style=flat-square&amp;logo=googlegemini&amp;logoColor=white"></a>
+<a href="https://maps.vietmap.vn"><img alt="VietMap Maps API v4" src="https://img.shields.io/badge/VietMap-Maps_API_v4-0B6BCB?style=flat-square"></a>
+<a href="https://www.openstreetmap.org/copyright"><img alt="OpenStreetMap bus data, ODbL 1.0" src="https://img.shields.io/badge/OpenStreetMap-bus_data_(ODbL)-7EBC6F?style=flat-square&amp;logo=openstreetmap&amp;logoColor=white"></a>
+
+[Capabilities](#current-status--capabilities) · [Setup](#setup--environment-configuration) · [Run locally](#run-locally) · [Tests](#test-ci-checks--evaluation) · [Project structure](#project-structure) · [Troubleshooting](#troubleshooting)
+
+</div>
 
 CARENTA is an AI-assisted student budget planner built with an Expo / React Native mobile app (`apps/mobile/`) and an independent Python 3.12 / FastAPI backend (`services/carenta-api/`).
 
@@ -28,6 +52,15 @@ CARENTA is an AI-assisted student budget planner built with an Expo / React Nati
 | **Device & native builds** | Runs via **Expo Go (SDK 58)** on trusted Wi-Fi LAN. Physical-device verification (camera, mic, notifications, LAN, 5s stopwatch), standalone APK/IPA builds, and Android dev-build shortcut/App Actions testing remain pending. |
 
 For endpoint-by-endpoint API details, see [`services/carenta-api/README.md`](services/carenta-api/README.md). For mobile flows, deep links, and device checklists, see [`apps/mobile/README.md`](apps/mobile/README.md).
+
+## External APIs & Data
+
+| Source | Used for |
+|---|---|
+| [Google Gemini API](https://ai.google.dev) | Receipt OCR, Voice Capture, assistant chat, and optional report advice. |
+| [VietMap Maps API v4](https://maps.vietmap.vn) | Place search and motorcycle routes for transport recommendations; without `VIETMAP_API_KEY`, the API uses a mock provider. |
+| [OpenStreetMap](https://www.openstreetmap.org/copyright) | TP.HCM bus stops, routes, timetables, and fares, stored in the repository ([ADR-0008](docs/adr/0008-openstreetmap-bus-network.md)). © OpenStreetMap contributors, ODbL 1.0. |
+| [Supabase](https://supabase.com) | Sign-in, plus the PostgreSQL schema and RLS migrations. |
 
 ## Prerequisites
 
