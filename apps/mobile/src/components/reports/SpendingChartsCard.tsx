@@ -141,9 +141,7 @@ export function SpendingChartsCard({
           }))}
         >
           <Text style={styles.donutCenterLabel}>Tổng chi</Text>
-          <Text style={styles.donutCenterValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
-            {formatVnd(report.total_expense)}
-          </Text>
+          <Text style={styles.donutCenterValue} testID="donut-total">{formatVnd(report.total_expense)}</Text>
         </CategoryDonut>
 
         <View style={styles.table} testID="category-breakdown-table">
@@ -241,7 +239,7 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
   incomeBar: { backgroundColor: colors.successText },
   barLabel: { ...type.caption, color: colors.muted, fontSize: 11 },
   donutCenterLabel: { ...type.caption, color: colors.muted, fontSize: 11 },
-  donutCenterValue: { ...type.bodyBold, color: colors.text, fontSize: 13, fontWeight: '700' },
+  donutCenterValue: { ...type.bodyBold, color: colors.text, fontSize: 13, fontWeight: '700', textAlign: 'center' },
   table: { gap: 10, paddingTop: 4 },
   tableRow: {
     flexDirection: 'row',

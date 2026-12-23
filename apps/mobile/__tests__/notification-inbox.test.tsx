@@ -192,7 +192,7 @@ describe('NotificationInboxScreen (Issue #158)', () => {
 
     await render(
       <LedgerProvider>
-        <NotificationInboxScreen />
+        <NotificationInboxScreen onBack={jest.fn()} />
       </LedgerProvider>
     );
 

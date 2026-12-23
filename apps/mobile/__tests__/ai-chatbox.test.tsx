@@ -158,7 +158,7 @@ describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
   it('meets >= 48dp touch targets for header back button, quick prompts, and composer send button', async () => {
     await render(
       <LedgerProvider>
-        <AiChatboxScreen client={makeChatClient()} />
+        <AiChatboxScreen onBack={jest.fn()} client={makeChatClient()} />
       </LedgerProvider>
     );
 

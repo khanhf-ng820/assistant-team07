@@ -122,15 +122,15 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
 
           {/* Daily Total Summary Card */}
           <View style={styles.summaryCard} testID="day-total-summary-card">
-            <View style={[styles.summaryColumn, styles.summaryDivider]}>
+            <View style={styles.summaryRow}>
               <Text style={styles.summaryLabel}>{isFuture ? 'Dự kiến chi' : 'Tổng chi'}</Text>
-              <Text style={styles.summaryAmountText} testID="day-total-amount" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+              <Text style={styles.summaryAmountText} testID="day-total-amount">
                 {formatVND(totalAmount)}
               </Text>
             </View>
-            <View style={styles.summaryColumn}>
+            <View style={styles.summaryRow}>
               <Text style={styles.summaryLabel}>{isFuture ? 'Dự kiến thu' : 'Tổng thu'}</Text>
-              <Text style={[styles.summaryAmountText, { color: colors.successText }]} testID="day-total-income" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+              <Text style={[styles.summaryAmountText, { color: colors.successText }]} testID="day-total-income">
                 {totalIncome > 0 ? '+' : ''}{formatVND(totalIncome)}
               </Text>
             </View>
@@ -200,7 +200,7 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
 
                     {/* Transaction Details */}
                     <View style={styles.txInfoCol}>
-                      <Text style={styles.txTitle} numberOfLines={2}>{tx.note || category.name}</Text>
+                      <Text style={styles.txTitle}>{tx.note || category.name}</Text>
                       <Text style={styles.txTimeText}>{isIncome ? 'Khoản thu' : category.badgeLabel} · {tx.time}</Text>
                     </View>
 
@@ -321,9 +321,7 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     color: colors.muted,
   },
   summaryCard: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    gap: 6,
     backgroundColor: colors.primaryTint,
     borderWidth: 1,
     borderColor: colors.primaryLight,
@@ -332,8 +330,8 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     paddingVertical: 14,
     marginBottom: 16,
   },
-  summaryColumn: { flex: 1, minWidth: 0, gap: 4 },
-  summaryDivider: { borderRightWidth: 1, borderRightColor: colors.primaryLight, marginRight: 16, paddingRight: 8 },
+  // One total per line, so a large amount or larger system text wraps instead of being cut off.
+  summaryRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12 },
   summaryLabel: { ...type.caption, color: colors.muted, fontSize: 13 },
   summaryAmountText: { ...type.bodyBold, fontSize: 19, lineHeight: 26, fontWeight: '700', color: colors.text },
   sectionHeaderRow: {

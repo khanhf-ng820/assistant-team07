@@ -1,4 +1,4 @@
-import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
+import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
 import { Linking, Platform, StyleSheet } from 'react-native';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
@@ -237,7 +237,9 @@ describe('Transport Recommendation flow (#128)', () => {
     expect(screen.getByText('1739 m · 23 phút')).toBeVisible();
 
     // Gemini may mark words in bold; the marks themselves are never shown.
-    expect(screen.getByTestId('transport-recommendation-card')).not.toHaveTextContent(/\*\*/);
+    const advice = within(screen.getByTestId('transport-recommendation-card'));
+    expect(StyleSheet.flatten(advice.getByText('Đi bộ').props.style).fontWeight).toBe('700');
+    expect(advice.queryByText(/\*\*/)).toBeNull();
     // A long route name must give way to the price instead of pushing it out of the card.
     const header = screen.getByTestId('transport-option-header-walk');
     expect(StyleSheet.flatten(header.props.style)).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });

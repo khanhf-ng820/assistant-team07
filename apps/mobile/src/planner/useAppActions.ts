@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useCallback, useMemo } from 'react';
 import { BUDGET_READ_ONLY_MESSAGE, useOptionalLedger } from '../context/LedgerContext';
+import { useOptionalVoiceCapture } from '../context/VoiceCaptureContext';
 import { useOptionalSession } from '../session/SessionContext';
 import { type ActionContext, resolveGoal, writesBudget } from './appActions';
 import type { AppAction } from './commands';
@@ -29,6 +30,7 @@ export function useAppActions(): AppActions | null {
   const ledger = useOptionalLedger();
   const session = useOptionalSession();
   const recordEntry = useRecordEntry();
+  const openVoiceCapture = useOptionalVoiceCapture()?.openVoiceCapture;
 
   const goal = ledger?.activeGoal ?? null;
   const today = planner?.today;
@@ -51,10 +53,12 @@ export function useAppActions(): AppActions | null {
 
   const open = useCallback<AppActions['open']>(
     ({ route, destination }) => {
-      if (route === '/transport') router.push({ pathname: '/transport', params: destination ? { destination } : {} });
+      // Recording is a sheet over the current screen, not a screen of its own.
+      if (route === '/capture/voice' && openVoiceCapture) openVoiceCapture();
+      else if (route === '/transport') router.push({ pathname: '/transport', params: destination ? { destination } : {} });
       else router.push(route as never);
     },
-    [router]
+    [openVoiceCapture, router]
   );
 
   const saveActiveGoal = ledger?.saveActiveGoal;

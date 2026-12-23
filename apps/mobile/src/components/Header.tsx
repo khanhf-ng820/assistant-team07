@@ -6,7 +6,8 @@ import { BackButton } from './BackButton';
 
 export interface HeaderProps {
   title: string;
-  subtitle?: string;
+  /** Text, or a small element such as a connection status. */
+  subtitle?: React.ReactNode;
   onBack?: () => void;
   backAccessibilityLabel?: string;
   backDisabled?: boolean;
@@ -47,7 +48,7 @@ export function Header({
       {subtitle ? (
         <View style={styles.titleColumn}>
           {titleText}
-          <Text style={styles.subtitle} numberOfLines={1}>{subtitle}</Text>
+          {typeof subtitle === 'string' ? <Text style={styles.subtitle} numberOfLines={1}>{subtitle}</Text> : subtitle}
         </View>
       ) : (
         titleText

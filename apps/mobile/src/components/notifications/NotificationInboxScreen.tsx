@@ -126,7 +126,7 @@ export function NotificationInboxScreen({
       {/* Top Bar */}
       <Header
         title="Thông báo"
-        onBack={onBack ?? (() => {})}
+        onBack={onBack}
         backTestID="notifications-back-button"
         rightAction={
           <PressableScale

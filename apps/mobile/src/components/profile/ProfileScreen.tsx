@@ -97,7 +97,7 @@ export function ProfileScreen({
       {/* Top Bar */}
       <Header
         title="Thông tin cá nhân"
-        onBack={onBack ?? (() => {})}
+        onBack={onBack}
         backTestID="profile-back-button"
         rightAction={
           <PressableScale
