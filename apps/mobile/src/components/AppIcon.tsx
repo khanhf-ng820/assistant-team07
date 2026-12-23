@@ -1,3 +1,4 @@
+import { StyleSheet, type StyleProp, type TextStyle } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import type { CategoryId } from '../types/transaction';
 
@@ -31,6 +32,19 @@ const paths = {
   bag: 'M4 7h16l1 14H3ZM8 8V5a4 4 0 0 1 8 0v3',
   receipt: 'M5 3l3 2 4-2 4 2 3-2v18l-3-2-4 2-4-2-3 2ZM9 9h6M9 13h6M9 17h3',
   close: 'M6 6l12 12M18 6L6 18',
+  plus: 'M12 5v14M5 12h14',
+  clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2',
+  repeat: 'M17 3l4 4-4 4M21 7H8a5 5 0 0 0-5 5M7 21l-4-4 4-4M3 17h13a5 5 0 0 0 5-5',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6',
+  pause: 'M8 5v14M16 5v14',
+  play: 'M7 4l13 8-13 8Z',
+  route: 'M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM9 18h6a4 4 0 0 0 0-8H9a4 4 0 0 1 0-8h3',
+  chevronDown: 'M5 9l7 7 7-7',
+  store: 'M4 10v11h16V10M3 10l2-6h14l2 6ZM10 21v-6h4v6',
+  moon: 'M20 14A8.5 8.5 0 0 1 10 4a8.5 8.5 0 1 0 10 10Z',
+  sun: 'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2',
+  alert: 'M12 3L2 20h20ZM12 10v4M12 17h.01',
+  history: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2',
 } as const;
 
 export type AppIconName = keyof typeof paths;
@@ -51,4 +65,10 @@ export function AppIcon({ name, color, size = 22 }: { name: AppIconName; color: 
       <Path d={paths[name]} fill="none" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
     </Svg>
   );
+}
+
+/** An icon that takes its colour and size from the text style next to it. */
+export function StyledIcon({ name, style }: { name: AppIconName; style: StyleProp<TextStyle> }) {
+  const { color, fontSize } = StyleSheet.flatten(style) ?? {};
+  return <AppIcon name={name} color={typeof color === 'string' ? color : '#64748B'} size={fontSize ?? 20} />;
 }

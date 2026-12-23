@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { StyledIcon } from '../AppIcon';
 import { radius, spacing, typography } from '../../theme';
 import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import {
@@ -146,7 +147,7 @@ export function AIConfirmationCard({
 
         <View style={styles.detailRow}>
           <View style={[styles.iconBox, styles.neutralIconBox]}>
-            <Text style={styles.iconEmoji}>🏪</Text>
+            <StyledIcon name="store" style={styles.iconEmoji} />
           </View>
           <View style={styles.detailContent}>
             <Text style={styles.fieldLabel}>Cửa hàng / Nơi chi</Text>
@@ -160,7 +161,7 @@ export function AIConfirmationCard({
 
         <View style={styles.detailRow}>
           <View style={[styles.iconBox, styles.neutralIconBox]}>
-            <Text style={styles.iconEmoji}>📝</Text>
+            <StyledIcon name="edit" style={styles.iconEmoji} />
           </View>
           <View style={styles.detailContent}>
             <Text style={styles.fieldLabel}>Ghi chú giao dịch</Text>
@@ -174,7 +175,7 @@ export function AIConfirmationCard({
 
         <View style={styles.detailRow}>
           <View style={[styles.iconBox, styles.neutralIconBox]}>
-            <Text style={styles.iconEmoji}>🕒</Text>
+            <StyledIcon name="clock" style={styles.iconEmoji} />
           </View>
           <View style={styles.detailContent}>
             <Text style={styles.fieldLabel}>Thời gian giao dịch</Text>
@@ -397,6 +398,7 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
     backgroundColor: colors.surfaceAlt,
   },
   iconEmoji: {
+    color: colors.primary,
     ...typography.heading,
   },
   detailContent: {

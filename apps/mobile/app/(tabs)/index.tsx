@@ -1,12 +1,25 @@
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback } from 'react';
 import { ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HomeAiHubSection } from '../../src/components/dashboard/HomeAiHubSection';
+import { useOptionalLedger } from '../../src/context/LedgerContext';
 import { useThemeMode } from '../../src/context/ThemeContext';
+import { useOptionalPlanner } from '../../src/planner/PlannerContext';
 
 export default function MenuScreen() {
   const router = useRouter();
   const { palette } = useThemeMode();
+  const ledger = useOptionalLedger();
+  const today = useOptionalPlanner()?.today;
+  const setSelectedDate = ledger?.setSelectedDate;
+
+  // The day picked on the calendar is not visible here, so a manual entry from Menu starts at today.
+  useFocusEffect(
+    useCallback(() => {
+      if (today) setSelectedDate?.(today);
+    }, [setSelectedDate, today])
+  );
 
   return (
     <SafeAreaView edges={['top']} style={[styles.screen, { backgroundColor: palette.background }]}>

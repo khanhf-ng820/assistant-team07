@@ -2,9 +2,9 @@ import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { BackButton } from '../src/components/BackButton';
 import type { ReportPeriod, SpendingReportResponse } from '../src/api/contracts';
 import { useOptionalAuth } from '../src/auth/AuthContext';
-import { PressableScale } from '../src/components/PressableScale';
 import { AiCoachingCard } from '../src/components/reports/AiCoachingCard';
 import { SpendingChartsCard } from '../src/components/reports/SpendingChartsCard';
 import { useLedger } from '../src/context/LedgerContext';
@@ -72,15 +72,7 @@ export default function ReportsScreen() {
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       <View style={styles.topBar}>
-        <PressableScale
-          accessibilityRole="button"
-          accessibilityLabel="Quay lại"
-          onPress={() => router.back()}
-          style={styles.backButton}
-          testID="reports-back-button"
-        >
-          <Text style={styles.backText}>‹ Quay lại</Text>
-        </PressableScale>
+        <BackButton onPress={() => router.back()} testID="reports-back-button" />
         <Text style={styles.screenTitle}>Thống kê & Trợ lý AI</Text>
         <View style={styles.spacer} />
       </View>
@@ -113,9 +105,7 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     borderBottomColor: colors.borderSubtle,
     backgroundColor: colors.surface,
   },
-  backButton: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 4 },
-  backText: { ...type.bodyBold, color: colors.primary, fontSize: 15 },
-  screenTitle: { ...type.bodyBold, color: colors.text, fontSize: 16, fontWeight: '700' },
-  spacer: { width: 64 },
-  scrollContent: { padding: 20, gap: 16, paddingBottom: 36 },
+  screenTitle: { ...type.heading, color: colors.text, fontSize: 18, fontWeight: '700', flex: 1, textAlign: 'center' },
+  spacer: { width: 48 },
+  scrollContent: { padding: 16, gap: 16, paddingBottom: 36 },
 });

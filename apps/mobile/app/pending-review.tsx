@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { BackButton } from '../src/components/BackButton';
 import {
   ITEM_CATEGORY_LABELS,
   ITEM_CATEGORY_OPTIONS,
@@ -29,7 +30,7 @@ import {
   useThemedStyles,
 } from '../src/context/ThemeContext';
 import { radius, spacing, type } from '../src/theme';
-import { CATEGORIES, type CategoryId, formatVND } from '../src/types/transaction';
+import { CATEGORIES, type CategoryId, formatShortDate, formatVND } from '../src/types/transaction';
 
 const PAYMENT_METHOD_LABELS: Record<PendingCaptureResponse['payment_method'], string> = {
   shopeepay: 'ShopeePay',
@@ -297,15 +298,7 @@ export default function PendingReviewScreen() {
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea} testID="pending-review-safe-area">
       <View style={styles.topBar} testID="pending-review-top-bar">
-        <PressableScale
-          accessibilityRole="button"
-          accessibilityLabel="Quay lại"
-          onPress={() => router.back()}
-          style={styles.backButton}
-          testID="pending-review-back-button"
-        >
-          <Text style={styles.backText}>‹ Quay lại</Text>
-        </PressableScale>
+        <BackButton onPress={() => router.back()} testID="pending-review-back-button" />
         <Text
           accessibilityRole="header"
           ellipsizeMode="tail"
@@ -432,7 +425,7 @@ export default function PendingReviewScreen() {
                     </Text>
                     <Text style={styles.duplicateBannerMeta}>
                       {formatVND(duplicateCandidate.amount)} • {candidateCategoryLabel} •{' '}
-                      {duplicateCandidate.date}
+                      {formatShortDate(duplicateCandidate.date)}
                     </Text>
                     {duplicateCandidate.note ? (
                       <Text style={styles.duplicateBannerNote}>
@@ -689,8 +682,6 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     borderBottomColor: colors.borderSubtle,
     backgroundColor: colors.surface,
   },
-  backButton: { flexShrink: 0, minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
-  backText: { ...type.bodyBold, color: colors.primary, fontSize: 15 },
   screenTitle: {
     ...type.bodyBold,
     color: colors.text,

@@ -370,7 +370,7 @@ describe('PendingReviewScreen (#148)', () => {
 
     expect(getByTestId('duplicate-badge-cap-dup-1')).toBeTruthy();
     expect(getByTestId('duplicate-banner-cap-dup-1')).toHaveTextContent(/ShopeePay manual entry/);
-    expect(getByTestId('duplicate-banner-cap-dup-1')).toHaveTextContent(/2026-12-10/);
+    expect(getByTestId('duplicate-banner-cap-dup-1')).toHaveTextContent(/10\/12\/2026/);
     expect(getByTestId('duplicate-banner-cap-dup-1')).toHaveTextContent(/Mua sắm/);
     expect(getByTestId('attach-button-cap-dup-1')).toBeTruthy();
     expect(getByTestId('confirm-button-cap-dup-1')).toHaveTextContent('Tạo giao dịch mới');
@@ -936,7 +936,7 @@ describe('PendingReviewScreen (#148)', () => {
     const listPendingCaptures = jest.fn(() => listPromise);
     const runtime = createMockRuntime({ listPendingCaptures });
 
-    const { getByTestId, getByText } = await render(
+    const { getByTestId, getByText, getByLabelText } = await render(
       <ThemeProvider initialMode="dark" storage={noopThemeStorage}>
         <AuthProvider runtime={runtime}>
           <ThemeToggleButton />
@@ -965,7 +965,7 @@ describe('PendingReviewScreen (#148)', () => {
       borderBottomColor: darkColors.borderSubtle,
     });
     expect(StyleSheet.flatten(getByText('Duyệt đơn Shopee').props.style).color).toBe(darkColors.text);
-    expect(StyleSheet.flatten(getByText('‹ Quay lại').props.style).color).toBe(darkColors.primary);
+    expect(getByLabelText('Quay lại')).toBeTruthy();
     expect(StyleSheet.flatten(getByText('Làm mới').props.style).color).toBe(darkColors.primary);
 
     expect(StyleSheet.flatten(getByTestId('cod-badge-cap-dark-1').props.style).backgroundColor).toBe(

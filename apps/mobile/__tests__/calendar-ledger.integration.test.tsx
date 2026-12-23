@@ -8,6 +8,21 @@ import RootLayout from '../app/_layout';
 import CalendarDetailScreen from '../app/calendar-detail';
 import * as goalModule from '../src/savings/goal';
 
+jest.mock('../src/storage/jsonStore', () => {
+  const { createSignedInStore } = jest.requireActual('./helpers/signedInStore');
+  const { DEFAULT_STUDENT_PROFILE } = jest.requireActual('../src/profile/studentProfile');
+  const { INITIAL_TRANSACTIONS } = jest.requireActual('../src/fixtures/initialLedger');
+  return {
+    deviceJsonStore: createSignedInStore({
+      'session-local': { version: 1, profile: DEFAULT_STUDENT_PROFILE, signedIn: true, dailySpendTargetVnd: 280_000 },
+      'ledger-local': {
+        version: 1, transactions: INITIAL_TRANSACTIONS, balanceBeforeRecordedExpenses: 9_000_000, activeGoal: null,
+        unpaidCommitments: 0, savingsReserved: 0, onboardingProfile: null,
+      },
+    }),
+  };
+});
+
 beforeEach(() => {
   jest.spyOn(goalModule, 'todayInVietnam').mockReturnValue('2024-07-10');
 });
@@ -47,7 +62,7 @@ it('opens the full calendar, navigates months and shows the selected day ledger'
   expect(screen.getByText('Tháng 8 năm 2024')).toBeVisible();
 
   await fireEvent.press(screen.getByTestId('calendar-cell-2024-08-12'));
-  expect(screen.getByText('Chưa có giao dịch nào trong ngày này.')).toBeVisible();
+  expect(screen.getByText('Chưa đặt lịch khoản nào cho ngày này.')).toBeVisible();
   expect(screen.getByTestId('day-total-amount')).toHaveTextContent('0 ₫');
 
   await fireEvent.press(screen.getByRole('button', { name: 'Đóng chi tiết ngày' }));
@@ -65,8 +80,8 @@ it('opens the full calendar, navigates months and shows the selected day ledger'
 it('previews and saves a manual expense on the selected date', async () => {
   await renderRouter(routes, { initialUrl: '/stats' });
 
-  await fireEvent.press(screen.getByTestId('next-month-button'));
-  await fireEvent.press(screen.getByTestId('calendar-cell-2024-08-12'));
+  await fireEvent.press(screen.getByTestId('prev-month-button'));
+  await fireEvent.press(screen.getByTestId('calendar-cell-2024-06-12'));
   await fireEvent.press(screen.getByRole('button', { name: 'Đóng chi tiết ngày' }));
   await openManualEntry();
   expect(screen.getByText('Còn 235.000 ₫ sau khoản chi này')).toBeVisible();
@@ -81,12 +96,43 @@ it('previews and saves a manual expense on the selected date', async () => {
   await fireEvent.press(screen.getByRole('button', { name: 'Lưu khoản chi' }));
 
   expect(screen.queryByText('Thêm khoản chi')).toBeNull();
-  await fireEvent.press(screen.getByTestId('calendar-cell-2024-08-12'));
-  expect(screen.getByTestId('selected-day-label')).toHaveTextContent('Thứ Hai, 12 tháng 8, 2024');
+  await fireEvent.press(screen.getByTestId('calendar-cell-2024-06-12'));
+  expect(screen.getByTestId('selected-day-label')).toHaveTextContent('Thứ Tư, 12 tháng 6, 2024');
   expect(screen.getByText('Vở bài tập')).toBeVisible();
   expect(screen.getByText('Học tập')).toBeVisible();
   expect(screen.getByText('1 khoản chi')).toBeVisible();
   expect(screen.getByTestId('day-total-amount')).toHaveTextContent('37.000 ₫');
+});
+
+it('schedules an entry for a future day instead of recording it now', async () => {
+  await renderRouter(routes, { initialUrl: '/stats' });
+
+  await fireEvent.press(screen.getByTestId('next-month-button'));
+  await fireEvent.press(screen.getByTestId('calendar-cell-2024-08-12'));
+  await fireEvent.press(screen.getByTestId('day-sheet-add'));
+  await fireEvent.changeText(screen.getByTestId('plan-title'), 'Xe bus');
+  await fireEvent.changeText(screen.getByTestId('plan-amount'), '6000');
+  await fireEvent.press(screen.getByTestId('plan-repeat-three-weeks'));
+  expect(screen.getByTestId('plan-summary')).toHaveTextContent('21 lần, tổng cộng 126.000 ₫');
+  await fireEvent.press(screen.getByTestId('plan-editor-submit'));
+
+  expect(await screen.findByText('−6.000 ₫')).toBeVisible();
+  expect(screen.getByText('Dự kiến chi')).toBeVisible();
+  expect(screen.getByTestId('day-total-amount')).toHaveTextContent('6.000 ₫');
+  // Nothing has been spent yet: the month total stays empty.
+  expect(screen.queryByText('Tổng chi trong ngày')).toBeNull();
+});
+
+it('starts a manual entry from Menu at today, not at the day last picked on the calendar', async () => {
+  await renderRouter(routes, { initialUrl: '/stats' });
+
+  await fireEvent.press(screen.getByTestId('next-month-button'));
+  await fireEvent.press(screen.getByTestId('calendar-cell-2024-08-12'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Đóng chi tiết ngày' }));
+  await fireEvent.press(screen.getByText('Menu'));
+  await openManualEntry();
+  expect(screen.getByRole('button', { name: 'Lưu khoản chi' })).toBeVisible();
+  expect(screen.queryByText(/12\/08\/2024/)).toBeNull();
 });
 
 it('keeps a zero-amount draft open and leaves the day ledger unchanged', async () => {

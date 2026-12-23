@@ -12,7 +12,7 @@ export const colors = {
   // Canonical Brand & Core Tokens (Figma Design System)
   primary: '#0F766E', // Primary Teal
   primaryDark: '#115E59',
-  primaryButton: '#1E655A',
+  primaryButton: '#0F766E',
   primaryLight: '#CCFBF1',
   primarySoft: '#E6F4F1',
   primaryTint: '#F0FDFA',

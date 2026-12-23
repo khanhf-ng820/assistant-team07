@@ -7,6 +7,7 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
+import { StyledIcon } from './AppIcon';
 import { radius, spacing, typography } from '../theme';
 import { type ComponentColors, useThemedStyles } from '../context/ThemeContext';
 
@@ -40,7 +41,7 @@ export function Header({
             onPress={onBack}
             style={styles.backButton}
           >
-            <Text style={styles.backIcon}>←</Text>
+            <StyledIcon name="chevronLeft" style={styles.backIcon} />
           </Pressable>
         ) : null}
         <View style={styles.titleContainer}>

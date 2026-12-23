@@ -1,3 +1,4 @@
+import type { AppAction } from '../planner/commands';
 import { type OnboardingProfile } from '../onboarding/financialOnboarding';
 import { parseLocalDate, todayInVietnam } from '../savings/goal';
 import {
@@ -23,6 +24,8 @@ export interface AiChatMessage {
   readonly timestampLabel: string;
   readonly statusLabel?: string;
   readonly breakdown?: readonly ChatCategoryBar[];
+  /** Changes or screens offered with this message; the student decides on each one. */
+  readonly actions?: readonly AppAction[];
 }
 
 export interface ChatLedgerSnapshot {
@@ -41,6 +44,14 @@ export const QUICK_CHAT_PROMPTS: readonly string[] = [
   'Tuần này mình tiêu nhiều nhất vào đâu?',
 ];
 
+/** Examples of things the assistant does, not only answers. Shown before the questions. */
+export const ACTION_CHAT_PROMPTS: readonly string[] = [
+  'Tìm xe giá rẻ',
+  '3 tuần tới mỗi ngày đi xe bus 6k',
+  'Sáng thứ 3 hay ăn cơm sườn 35k',
+  'Mỗi ngày chỉ được chi 150k',
+];
+
 export function formatShortVnd(amountVnd: number): string {
   if (amountVnd >= 999_500) {
     const tr = (amountVnd / 1_000_000).toFixed(1).replace(/\.0$/, '');
@@ -52,12 +63,12 @@ export function formatShortVnd(amountVnd: number): string {
   return `${amountVnd}đ`;
 }
 
-export function buildWelcomeMessage(userName = 'Minh Anh'): AiChatMessage {
+export function buildWelcomeMessage(userName = 'bạn'): AiChatMessage {
   return {
     id: 'ai-msg-welcome',
     sender: 'assistant',
-    text: `Chào ${userName}! Mình có thể giúp bạn xem chi tiêu, nhắc ngân sách hoặc gợi ý tiết kiệm. Bạn cần gì hôm nay?`,
-    timestampLabel: '09:41',
+    text: `Chào ${userName}! Bạn có thể nhờ mình mở tính năng, đặt lịch chi, đổi mục tiêu, ghi nhớ thói quen hoặc hỏi về chi tiêu.`,
+    timestampLabel: 'Vừa xong',
   };
 }
 
@@ -182,7 +193,7 @@ export function buildAiChatReply(
     return {
       id: replyId,
       sender: 'assistant',
-      text: `Safe-to-Spend hiện tại là ${formatVND(snapshot.availableBalance)} và hạn mức chi mỗi ngày là ${formatVND(snapshot.dailyBudgetLimit)}.`,
+      text: `Số tiền bạn còn chi được là ${formatVND(snapshot.availableBalance)} và hạn mức chi mỗi ngày là ${formatVND(snapshot.dailyBudgetLimit)}.`,
       timestampLabel: 'Vừa xong',
     };
   }
@@ -203,7 +214,7 @@ export function buildAiChatReply(
   return {
     id: replyId,
     sender: 'assistant',
-    text: `Mình đã ghi nhận câu hỏi "${question.trim()}". Safe-to-Spend hiện là ${formatVND(snapshot.availableBalance)}, chi hôm nay ${formatVND(snapshot.todaySpentVnd)}. Bạn có thể chọn các gợi ý bên dưới để xem chi tiết hơn.`,
+    text: `Mình chưa hiểu ý này. Bạn còn chi được ${formatVND(snapshot.availableBalance)} và hôm nay đã chi ${formatVND(snapshot.todaySpentVnd)}. Bạn có thể nhờ mình đặt lịch chi, đổi mục tiêu hoặc mở một tính năng, ví dụ “tìm xe giá rẻ”.`,
     timestampLabel: 'Vừa xong',
   };
 }

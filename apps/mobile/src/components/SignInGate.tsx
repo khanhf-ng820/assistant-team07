@@ -2,9 +2,12 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../auth/AuthContext';
-import { colors, type } from '../theme';
+import { type ComponentColors, useComponentColors, useThemedStyles } from '../context/ThemeContext';
+import { type } from '../theme';
 
 export function SignInGate() {
+  const colors = useComponentColors();
+  const styles = useThemedStyles(makeStyles);
   const { signIn, error, canRetryRestore, retryRestore } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -109,7 +112,7 @@ export function SignInGate() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: colors.background,

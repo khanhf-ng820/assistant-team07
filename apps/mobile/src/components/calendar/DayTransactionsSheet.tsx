@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Alert,
   Modal,
@@ -18,6 +18,11 @@ import {
   formatVND,
   isIncomeTransaction,
 } from '../../types/transaction';
+import { useOptionalPlanner } from '../../planner/PlannerContext';
+import { todayInVietnam } from '../../savings/goal';
+import { AppIcon, CATEGORY_ICONS, StyledIcon } from '../AppIcon';
+import { Button } from '../Button';
+import { PlanEditorSheet } from '../planner/PlannerSheets';
 import { PressableScale } from '../PressableScale';
 
 interface DayTransactionsSheetProps {
@@ -34,14 +39,27 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
     selectedDate,
     getSummaryForDate,
     deleteTransaction,
+    openManualEntry,
+    showSuccessToast,
   } = useLedger();
+  const planner = useOptionalPlanner();
+  const [isPlanning, setIsPlanning] = useState(false);
+  const isFuture = selectedDate > (planner?.today ?? todayInVietnam());
+  const planned = planner?.occurrences(selectedDate, selectedDate) ?? [];
 
   const isSheetVisible = visible !== undefined ? visible : isDaySheetOpen;
   const handleClose = onClose || closeDaySheet;
 
   const daySummary = getSummaryForDate(selectedDate);
   const transactions = daySummary.transactions;
-  const totalAmount = daySummary.totalSpent;
+  const plannedTotal = (kind: 'income' | 'expense') =>
+    planned.reduce((sum, { plan }) => (plan.kind === kind ? sum + plan.amountVnd : sum), 0);
+  // A future day has no ledger entries yet, so its totals are what is scheduled.
+  const totalAmount = isFuture ? plannedTotal('expense') : daySummary.totalSpent;
+  const totalIncome = isFuture ? plannedTotal('income') : daySummary.totalIncome;
+  const expenseCount = isFuture
+    ? planned.filter(({ plan }) => plan.kind === 'expense').length
+    : transactions.filter((tx) => !isIncomeTransaction(tx)).length;
 
   const handleConfirmDelete = (id: string, label: string, amount: number) => {
     Alert.alert(
@@ -98,16 +116,16 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
               style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
               testID="close-day-sheet"
             >
-              <Text style={styles.closeIcon}>✕</Text>
+              <StyledIcon name="close" style={styles.closeIcon} />
             </PressableScale>
           </View>
 
           {/* Daily Total Summary Card */}
           <View style={styles.summaryCard} testID="day-total-summary-card">
             <View style={styles.summaryLeft}>
-              <Text style={styles.summaryLabel}>Tổng chi trong ngày</Text>
+              <Text style={styles.summaryLabel}>{isFuture ? 'Dự kiến chi' : 'Tổng chi trong ngày'}</Text>
               <Text style={styles.summaryCount}>
-                {transactions.filter((tx) => !isIncomeTransaction(tx)).length} khoản chi
+                {expenseCount} khoản chi
               </Text>
             </View>
             <View style={styles.summaryRight}>
@@ -117,9 +135,9 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
             </View>
           </View>
           <View style={styles.summaryCard}>
-            <Text style={styles.summaryLabel}>Tổng thu trong ngày</Text>
+            <Text style={styles.summaryLabel}>{isFuture ? 'Dự kiến thu' : 'Tổng thu trong ngày'}</Text>
             <Text style={[styles.summaryAmountText, { color: colors.successText }]} testID="day-total-income">
-              +{formatVND(daySummary.totalIncome)}
+              {totalIncome > 0 ? '+' : ''}{formatVND(totalIncome)}
             </Text>
           </View>
 
@@ -135,9 +153,38 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
             showsVerticalScrollIndicator={false}
             testID="transactions-scroll-view"
           >
-            {transactions.length === 0 ? (
+            {planned.map(({ plan }) => (
+              <View key={plan.id} style={[styles.txCard, styles.plannedCard]} testID={`planned-item-${plan.id}`}>
+                <View style={[styles.categoryIconBox, styles.plannedIcon]}>
+                  <AppIcon name={plan.kind === 'income' ? 'wallet' : CATEGORY_ICONS[plan.categoryId]} color={colors.blue} size={21} />
+                </View>
+                <View style={styles.txInfoCol}>
+                  <Text style={styles.txTitle}>{plan.title}</Text>
+                  <Text style={styles.txTimeText}>Đã lên lịch</Text>
+                </View>
+                <Text style={[styles.txAmountText, { color: plan.kind === 'income' ? colors.successText : colors.text }]}>
+                  {plan.kind === 'income' ? '+' : '−'}{formatVND(plan.amountVnd)}
+                </Text>
+                <PressableScale
+                  accessibilityRole="button"
+                  accessibilityLabel={`Bỏ lịch ${plan.title} ngày này`}
+                  onPress={() => {
+                    void planner?.skipOccurrence(plan.id, selectedDate).then((result) => {
+                      if (!result.ok) Alert.alert('Chưa bỏ được lịch', result.error);
+                    });
+                  }}
+                  style={styles.deleteButton}
+                  testID={`skip-planned-${plan.id}`}
+                >
+                  <Text style={styles.deleteButtonText}>Bỏ</Text>
+                </PressableScale>
+              </View>
+            ))}
+            {transactions.length === 0 && planned.length === 0 ? (
               <View style={styles.emptyState}>
-                <Text style={styles.emptyText}>Chưa có giao dịch nào trong ngày này.</Text>
+                <Text style={styles.emptyText}>
+                  {isFuture ? 'Chưa đặt lịch khoản nào cho ngày này.' : 'Chưa có giao dịch nào trong ngày này.'}
+                </Text>
               </View>
             ) : (
               transactions.map((tx) => {
@@ -194,6 +241,28 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
               })
             )}
           </ScrollView>
+          {!isFuture || planner ? (
+            <Button
+              testID="day-sheet-add"
+              title={isFuture ? 'Đặt lịch thu chi ngày này' : 'Ghi khoản cho ngày này'}
+              onPress={() => {
+                if (isFuture) {
+                  setIsPlanning(true);
+                  return;
+                }
+                handleClose();
+                openManualEntry({ amount: '0', categoryId: 'food', note: '', date: selectedDate });
+              }}
+              style={styles.addButton}
+            />
+          ) : null}
+          {isPlanning ? (
+            <PlanEditorSheet
+              startDate={selectedDate}
+              onClose={() => setIsPlanning(false)}
+              onSaved={(title) => showSuccessToast(`Đã đặt lịch “${title}”`)}
+            />
+          ) : null}
         </SafeAreaView>
       </View>
     </Modal>
@@ -296,10 +365,9 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     alignItems: 'flex-end',
   },
   summaryAmountText: {
-    fontSize: 24,
-    fontWeight: '800',
+    fontSize: 22,
+    fontWeight: '700',
     color: colors.primary,
-    textDecorationLine: 'underline',
   },
   sectionHeaderRow: {
     flexDirection: 'row',
@@ -393,6 +461,9 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
+  plannedCard: { borderStyle: 'dashed', borderColor: colors.blue },
+  plannedIcon: { backgroundColor: colors.infoSoft },
+  addButton: { width: '100%', marginBottom: 12 },
   emptyState: {
     paddingVertical: 32,
     alignItems: 'center',

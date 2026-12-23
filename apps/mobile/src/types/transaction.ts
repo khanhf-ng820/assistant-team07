@@ -126,6 +126,8 @@ export const CATEGORIES: Record<CategoryId, Category> = {
  */
 export function formatCompactK(amount: number): string {
   if (amount <= 0) return '';
+  // Calendar cells have room for about five characters.
+  if (amount >= 1_000_000) return `${(amount / 1_000_000).toFixed(1).replace(/\.0$/, '')}tr`;
   const thousands = Math.round(amount / 1000);
   return `${thousands}k`;
 }
@@ -169,6 +171,11 @@ export const VI_DAYS = [
   'Thứ Sáu',
   'Thứ Bảy',
 ];
+
+/** "2026-12-22" -> "22/12/2026". */
+export function formatShortDate(isoDate: string): string {
+  return isoDate.split('-').reverse().join('/');
+}
 
 export function formatVietnameseDate(isoDate: string): string {
   try {

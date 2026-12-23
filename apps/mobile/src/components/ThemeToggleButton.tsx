@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { StyledIcon } from './AppIcon';
 import { useThemeMode } from '../context/ThemeContext';
 import { radius, spacing, type } from '../theme';
 import { PressableScale } from './PressableScale';
@@ -49,7 +50,7 @@ export function ThemeToggleButton({
               { backgroundColor: isDark ? palette.primarySoft : palette.surfaceAlt },
             ]}
           >
-            <Text style={styles.iconGlyph}>{isDark ? '🌙' : '☀️'}</Text>
+            <StyledIcon name={isDark ? 'moon' : 'sun'} style={[styles.iconGlyph, { color: palette.primary }]} />
           </View>
           <View style={styles.rowTextGroup}>
             <Text style={[styles.rowTitle, { color: palette.text }]}>Chế độ tối (Dark Mode)</Text>
@@ -94,7 +95,7 @@ export function ThemeToggleButton({
         style,
       ]}
     >
-      <Text style={styles.iconGlyph}>{isDark ? '☀️' : '🌙'}</Text>
+      <StyledIcon name={isDark ? 'sun' : 'moon'} style={[styles.iconGlyph, { color: palette.primary }]} />
     </PressableScale>
   );
 }

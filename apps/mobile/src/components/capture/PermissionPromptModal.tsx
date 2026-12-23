@@ -5,24 +5,25 @@ import { CapturePermissionKind } from '../../capture/permissions';
 import { useCapture } from '../../context/CaptureContext';
 import { radius, shadows, spacing, typography } from '../../theme';
 import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
+import { type AppIconName, StyledIcon } from '../AppIcon';
 import { Button } from '../Button';
 
 const PERMISSION_COPY: Record<
   CapturePermissionKind,
-  { icon: string; title: string; reason: string }
+  { icon: AppIconName; title: string; reason: string }
 > = {
   camera: {
-    icon: '📷',
+    icon: 'camera',
     title: 'Cần quyền truy cập Camera',
     reason: 'CARENTA cần quyền camera để chụp hóa đơn hoặc ảnh chuyển khoản.',
   },
   media_library: {
-    icon: '🖼️',
+    icon: 'image',
     title: 'Cần quyền truy cập Thư viện ảnh',
     reason: 'CARENTA cần quyền thư viện ảnh để bạn chọn ảnh hóa đơn có sẵn.',
   },
   microphone: {
-    icon: '🎙️',
+    icon: 'mic',
     title: 'Cần quyền truy cập Micro',
     reason: 'CARENTA cần quyền micro để ghi âm mô tả khoản chi tiêu của bạn.',
   },
@@ -80,7 +81,7 @@ export function PermissionPromptModal() {
         <View accessibilityViewIsModal testID="permission-prompt-card" style={[styles.card, shadows.lg]}>
           <View style={styles.headerRow}>
             <View style={styles.iconCircle}>
-              <Text style={styles.iconText}>{copy.icon}</Text>
+              <StyledIcon name={copy.icon} style={styles.iconText} />
             </View>
             <View style={styles.statusPill}>
               <Text style={styles.statusPillText}>{statusLabel}</Text>
@@ -171,6 +172,7 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     justifyContent: 'center',
   },
   iconText: {
+    color: colors.primary,
     fontSize: 22,
   },
   statusPill: {

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyledIcon } from '../AppIcon';
 import { radius, shadows, spacing, typography } from '../../theme';
 import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import {
@@ -205,7 +206,7 @@ function VoiceRecordingBarContent({
         }}
         style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed]}
       >
-        <Text style={styles.cancelIcon}>🗑️</Text>
+        <StyledIcon name="trash" style={styles.cancelIcon} />
       </Pressable>
 
       <View style={styles.centerTrack}>
@@ -319,6 +320,7 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     justifyContent: 'center',
   },
   cancelIcon: {
+    color: colors.muted,
     fontSize: 18,
   },
   centerTrack: {

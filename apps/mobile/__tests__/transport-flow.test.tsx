@@ -254,6 +254,16 @@ describe('Transport Recommendation flow (#128)', () => {
     expect(screen.getByText(/Không thể kết nối máy chủ/)).toBeVisible();
   });
 
+  it('fills in the destination the assistant was given, and leaves an unknown place empty', async () => {
+    jest.spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime').mockReturnValue(makeMockRuntime(jest.fn(async () => MOCK_RESPONSE)));
+    const view = await renderRouter(routes, { initialUrl: '/transport?destination=' + encodeURIComponent('Sân bay Vũ Trụ') });
+    expect((await screen.findByTestId('destination-lat-input')).props.value).toBe('');
+    await act(async () => view.unmount());
+
+    await renderRouter(routes, { initialUrl: '/transport' });
+    expect((await screen.findByTestId('destination-lat-input')).props.value).not.toBe('');
+  });
+
   it('rejects empty coordinate input instead of coercing to (0, 0)', async () => {
     const recommendTransport = jest.fn(async () => MOCK_RESPONSE);
     jest

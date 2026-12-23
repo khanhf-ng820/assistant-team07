@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { BackButton } from '../../src/components/BackButton';
 import type { TransportPlaceSuggestion } from '../../src/api/contracts';
 import { ApiError } from '../../src/api/errors';
 import { useAuth } from '../../src/auth/AuthContext';
@@ -18,6 +19,7 @@ import { useTransport } from '../../src/context/TransportContext';
 import type { SavedPlaceInput } from '../../src/transport/localStorage';
 import { radius, shadows, spacing, typography } from '../../src/theme';
 import { useComponentColors, useThemedStyles } from '../../src/context/ThemeContext';
+import { foldVietnamese } from '../../src/planner/vietnamese';
 import {
   TRANSPORT_PRESETS,
   type TransportPreset,
@@ -40,6 +42,7 @@ interface PlaceInputSectionProps {
   readonly onChangePointState: (next: PlacePointState) => void;
   readonly onClearValidationError: () => void;
   readonly showGpsButton?: boolean;
+  readonly initialQuery?: string;
 }
 
 function toErrorMessage(err: unknown): string {
@@ -60,6 +63,7 @@ function PlaceInputSection({
   onChangePointState,
   onClearValidationError,
   showGpsButton = false,
+  initialQuery = '',
 }: PlaceInputSectionProps) {
   const colors = useComponentColors();
   const styles = useThemedStyles(makeStyles);
@@ -67,7 +71,7 @@ function PlaceInputSection({
   const { fetchCurrentGpsOrigin } = useTransport();
   const [gpsNotice, setGpsNotice] = useState<string | null>(null);
   const [isLocating, setIsLocating] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [suggestions, setSuggestions] = useState<TransportPlaceSuggestion[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -312,6 +316,15 @@ function PlaceInputSection({
   );
 }
 
+function findPreset(place: string): TransportPreset | undefined {
+  const words = foldVietnamese(place).split(/[^a-z0-9]+/).filter(Boolean);
+  if (words.length === 0) return undefined;
+  return TRANSPORT_PRESETS.find((preset) => {
+    const name = ` ${foldVietnamese(`${preset.label} ${preset.subtitle}`).replace(/[^a-z0-9]+/g, ' ')} `;
+    return words.every((word) => name.includes(` ${word} `));
+  });
+}
+
 export default function TransportInputScreen() {
   const colors = useComponentColors();
   const styles = useThemedStyles(makeStyles);
@@ -328,18 +341,26 @@ export default function TransportInputScreen() {
   } = useTransport();
 
   const defaultOrigin = TRANSPORT_PRESETS[0];
-  const defaultDestination = TRANSPORT_PRESETS[1];
+  // The assistant may send the place the student named; an unknown one is searched for instead.
+  const { destination: requestedPlace } = useLocalSearchParams<{ destination?: string }>();
+  const requestedPreset = requestedPlace ? findPreset(requestedPlace) : undefined;
+  const isUnknownPlace = Boolean(requestedPlace) && !requestedPreset;
+  const defaultDestination = requestedPreset ?? TRANSPORT_PRESETS[1];
 
   const [originState, setOriginState] = useState<PlacePointState>({
     label: defaultOrigin.label,
     latText: String(defaultOrigin.point.lat),
     lngText: String(defaultOrigin.point.lng),
   });
-  const [destState, setDestState] = useState<PlacePointState>({
-    label: defaultDestination.label,
-    latText: String(defaultDestination.point.lat),
-    lngText: String(defaultDestination.point.lng),
-  });
+  const [destState, setDestState] = useState<PlacePointState>(
+    isUnknownPlace
+      ? { label: '', latText: '', lngText: '' }
+      : {
+          label: defaultDestination.label,
+          latText: String(defaultDestination.point.lat),
+          lngText: String(defaultDestination.point.lng),
+        }
+  );
 
   const [isRaining, setIsRaining] = useState(false);
   const [isUrgent, setIsUrgent] = useState(false);
@@ -421,15 +442,7 @@ export default function TransportInputScreen() {
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
       <View style={styles.topBar}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Quay lại"
-          onPress={() => router.back()}
-          style={styles.backButton}
-          testID="transport-input-back"
-        >
-          <Text style={styles.backText}>‹ Quay lại</Text>
-        </Pressable>
+        <BackButton onPress={() => router.back()} testID="transport-input-back" />
         <Text style={styles.screenTitle}>Tìm đường tiết kiệm</Text>
         <View style={styles.spacer} />
       </View>
@@ -456,6 +469,7 @@ export default function TransportInputScreen() {
           pointState={destState}
           onChangePointState={setDestState}
           onClearValidationError={() => setValidationError(null)}
+          initialQuery={isUnknownPlace ? requestedPlace : ''}
         />
 
         <View style={styles.card} testID="saved-places-section">
@@ -664,10 +678,8 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
     borderBottomColor: colors.borderSubtle,
     backgroundColor: colors.surface,
   },
-  backButton: { minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.xs },
-  backText: { ...typography.bodyBold, color: colors.primary, fontSize: 15 },
-  screenTitle: { ...typography.subheading, color: colors.text },
-  spacer: { width: 64 },
+  screenTitle: { ...typography.heading, color: colors.text, fontSize: 18, fontWeight: '700', flex: 1, textAlign: 'center' },
+  spacer: { width: 48 },
   scrollContent: { padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxl },
   card: {
     backgroundColor: colors.surface,

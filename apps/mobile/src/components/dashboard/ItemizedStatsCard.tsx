@@ -195,17 +195,12 @@ export function ItemizedStatsCard({ refreshTrigger = 0 }: ItemizedStatsCardProps
 const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.xl,
-    padding: spacing.xl,
+    borderRadius: 18,
+    padding: 14,
     gap: spacing.md,
-    marginHorizontal: spacing.xl,
+    marginHorizontal: 16,
     borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    shadowColor: colors.shadow,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.04,
-    shadowRadius: 10,
-    elevation: 2,
+    borderColor: colors.border,
   },
   headerRow: {
     flexDirection: 'row',

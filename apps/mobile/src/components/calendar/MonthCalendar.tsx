@@ -1,9 +1,12 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { AppIcon } from '../AppIcon';
+import { BackButton } from '../BackButton';
 import { useLedger } from '../../context/LedgerContext';
+import { useOptionalPlanner } from '../../planner/PlannerContext';
 import { todayInVietnam } from '../../savings/goal';
 import { type } from '../../theme';
-import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
+import { type ComponentColors, useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { formatCompactK, formatIsoDate, formatVND, parseIsoDate } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
 
@@ -107,6 +110,7 @@ export function MonthCalendar({
   onOpenDetailed,
 }: MonthCalendarProps) {
   const styles = useThemedStyles(makeStyles);
+  const colors = useComponentColors();
   const {
     selectedDate,
     setSelectedDate,
@@ -139,6 +143,14 @@ export function MonthCalendar({
   const isViewingCurrentMonth =
     activeYear === parsedToday.year && activeMonth === parsedToday.month;
 
+  const planner = useOptionalPlanner();
+  const plannedByDate = new Map<string, number>();
+  planner
+    ?.occurrences(formatIsoDate(activeYear, activeMonth, 1), formatIsoDate(activeYear, activeMonth, 31))
+    .forEach(({ plan, date }) =>
+      plannedByDate.set(date, (plannedByDate.get(date) ?? 0) + (plan.kind === 'income' ? -plan.amountVnd : plan.amountVnd))
+    );
+
   const handleJumpToToday = () => {
     setActiveYearMonth(parsedToday.year, parsedToday.month);
     setSelectedDate(todayKey);
@@ -158,19 +170,11 @@ export function MonthCalendar({
       {/* Detailed Mode Top Navigation Header */}
       {mode === 'detailed' ? (
         <View style={styles.detailedHeaderRow}>
-          <PressableScale
-            accessibilityRole="button"
-            accessibilityLabel="Quay lại"
-            onPress={onBackPress}
-            hitSlop={8}
-            style={({ pressed }) => [styles.navSquareButton, pressed && styles.pressed]}
-            testID="calendar-back-button"
-          >
-            <Text style={styles.backChevron}>‹</Text>
-          </PressableScale>
+          <BackButton onPress={onBackPress} testID="calendar-back-button" />
           <Text accessibilityRole="header" style={styles.detailedHeaderTitle}>
             Lịch chi tiêu tháng
           </Text>
+          <View style={styles.headerSpacer} />
         </View>
       ) : null}
 
@@ -218,7 +222,7 @@ export function MonthCalendar({
             style={({ pressed }) => [styles.arrowButton, pressed && styles.pressed]}
             testID="prev-month-button"
           >
-            <Text style={styles.arrowIcon}>‹</Text>
+            <AppIcon name="chevronLeft" size={19} color={colors.text} />
           </PressableScale>
           <PressableScale
             accessibilityRole="button"
@@ -228,7 +232,7 @@ export function MonthCalendar({
             style={({ pressed }) => [styles.arrowButton, pressed && styles.pressed]}
             testID="next-month-button"
           >
-            <Text style={styles.arrowIcon}>›</Text>
+            <AppIcon name="chevronRight" size={19} color={colors.text} />
           </PressableScale>
         </View>
       </View>
@@ -249,6 +253,7 @@ export function MonthCalendar({
           const isToday = cell.dateKey === todayKey && cell.isCurrentMonth;
           const hasSpending = cell.amount > 0 && cell.isCurrentMonth;
           const hasIncome = cell.incomeAmount > 0 && cell.isCurrentMonth;
+          const planned = cell.isCurrentMonth ? plannedByDate.get(cell.dateKey) : undefined;
           const statusText = hasSpending
             ? cell.isOverBudget
               ? 'vượt ngân sách'
@@ -263,7 +268,9 @@ export function MonthCalendar({
                 hasSpending
                   ? `${formatVND(cell.amount)}, trạng thái: ${statusText}`
                   : 'chưa có chi tiêu'
-              }${hasIncome ? `, thu nhập ${formatVND(cell.incomeAmount)}` : ''}`}
+              }${hasIncome ? `, thu nhập ${formatVND(cell.incomeAmount)}` : ''}${
+                planned !== undefined ? `, đã lên lịch ${planned < 0 ? 'nhận' : 'chi'} ${formatVND(Math.abs(planned))}` : ''
+              }`}
               accessibilityHint={isToday ? 'Hôm nay' : undefined}
               accessibilityState={{ selected: isSelected }}
               onPress={() => handleDayPress(cell)}
@@ -300,6 +307,9 @@ export function MonthCalendar({
                   numberOfLines={1}
                 >
                   {cell.amount > 0 ? `−${formatCompactK(cell.amount)}` : ''}
+                  {cell.amount === 0 && planned !== undefined ? (
+                    <Text style={!isSelected && styles.plannedText}>{formatCompactK(Math.abs(planned))}</Text>
+                  ) : null}
                 </Text>
               ) : null}
 
@@ -319,10 +329,13 @@ export function MonthCalendar({
                   style={[
                     styles.statusDot,
                     cell.isOverBudget ? styles.dotOverBudget : styles.dotNormal,
+                    isSelected && styles.dotSelected,
                   ]}
                   testID={`status-dot-${cell.dateKey}`}
                   accessibilityLabel={`Trạng thái ngân sách: ${statusText}`}
                 />
+              ) : planned !== undefined ? (
+                <View style={[styles.statusDot, styles.dotPlanned, isSelected && styles.dotSelected]} testID={`planned-dot-${cell.dateKey}`} />
               ) : (
                 <View style={styles.statusDotPlaceholder} />
               )}
@@ -345,6 +358,10 @@ export function MonthCalendar({
           <Text style={styles.incomeAmountText}>+</Text>
           <Text style={styles.legendText}>Khoản thu</Text>
         </View>
+        <View style={styles.legendItem}>
+          <View style={[styles.legendDot, styles.dotPlanned]} />
+          <Text style={styles.legendText}>Đã lên lịch</Text>
+        </View>
       </View>
     </View>
   );
@@ -361,30 +378,13 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   detailedHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    marginBottom: 8,
   },
-  navSquareButton: {
-    minWidth: 48,
-    minHeight: 48,
-    width: 48,
-    height: 48,
-    borderRadius: 14,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  backChevron: {
-    fontSize: 26,
-    fontWeight: '600',
-    color: colors.text,
-    lineHeight: 28,
-  },
+  headerSpacer: { width: 48 },
   detailedHeaderTitle: {
     ...type.heading,
-    fontSize: 20,
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 18,
     fontWeight: '700',
     color: colors.text,
   },
@@ -436,12 +436,6 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  arrowIcon: {
-    fontSize: 22,
-    color: colors.text,
-    fontWeight: '600',
-    lineHeight: 24,
-  },
   weekRow: {
     flexDirection: 'row',
     justifyContent: 'space-around',
@@ -485,13 +479,14 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     borderColor: colors.primary,
   },
   cellSelected: {
-    backgroundColor: colors.text,
+    backgroundColor: colors.primary,
     borderWidth: 2,
     borderColor: colors.primary,
   },
   dayNumberText: {
     ...type.bodyBold,
     fontSize: 13,
+    lineHeight: 17,
     color: colors.text,
   },
   dayNumberDimmed: {
@@ -508,6 +503,7 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   amountText: {
     ...type.caption,
     fontSize: 10,
+    lineHeight: 13,
     color: colors.muted,
     fontWeight: '500',
   },
@@ -516,6 +512,7 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     fontWeight: '700',
   },
   incomeAmountText: { color: colors.successText, fontWeight: '700' },
+  dotSelected: { width: 8, height: 8, borderRadius: 4, marginTop: 0, borderWidth: 1, borderColor: colors.background },
   statusDot: {
     width: 6,
     height: 6,
@@ -532,7 +529,8 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 16,
+    columnGap: 14,
+    rowGap: 4,
     paddingTop: 4,
     paddingHorizontal: 4,
   },
@@ -552,6 +550,12 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   dotOverBudget: {
     backgroundColor: colors.danger,
   },
+  dotPlanned: {
+    backgroundColor: 'transparent',
+    borderWidth: 1.5,
+    borderColor: colors.blue,
+  },
+  plannedText: { color: colors.blue },
   legendText: {
     ...type.caption,
     color: colors.muted,

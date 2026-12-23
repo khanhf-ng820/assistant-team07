@@ -301,7 +301,7 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
     );
 
     await waitFor(() => expect(screen.getByText('Quỹ dự phòng')).toBeVisible());
-    expect(screen.getByText(/2026-07-10/)).toBeVisible();
+    expect(screen.getByText(/10\/07\/2026/)).toBeVisible();
     expect(screen.getByRole('progressbar')).toHaveAccessibilityValue({ now: 50 });
     expect(screen.queryByRole('button', { name: 'Sửa mục tiêu' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Đặt/Thay đổi mục tiêu' })).toBeNull();

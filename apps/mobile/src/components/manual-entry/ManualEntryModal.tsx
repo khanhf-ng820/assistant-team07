@@ -16,6 +16,7 @@ import { formatVndDigits } from '../../format';
 import { type } from '../../theme';
 import { useComponentColors, useThemeMode, useThemedStyles } from '../../context/ThemeContext';
 import { StatusBar } from 'expo-status-bar';
+import { useOptionalPlanner } from '../../planner/PlannerContext';
 import { todayInVietnam } from '../../savings/goal';
 import {
   CATEGORIES,
@@ -28,7 +29,7 @@ import {
 } from '../../types/transaction';
 import { CategoryPickerModal } from './CategoryPickerModal';
 import { VirtualNumpad } from './VirtualNumpad';
-import { AppIcon, CATEGORY_ICONS } from '../AppIcon';
+import { AppIcon, CATEGORY_ICONS, StyledIcon } from '../AppIcon';
 
 interface ManualEntryModalProps {
   visible?: boolean;
@@ -41,6 +42,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
   const styles = useThemedStyles(makeStyles);
   const auth = useOptionalAuth();
   const isApiConfigured = auth?.isApiConfigured ?? false;
+  const planner = useOptionalPlanner();
   const {
     isManualEntryOpen,
     closeManualEntry,
@@ -53,6 +55,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
     dailyBudgetLimit,
     getSummaryForDate,
     manualEntryPrefill,
+    showSuccessToast,
   } = useLedger();
 
   const isModalVisible = visible ?? (isManualEntryOpen || manualEntryPrefill !== null);
@@ -105,7 +108,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
   useEffect(() => {
     if (manualEntryPrefill) {
       editingSuggestion.current = true;
-      setEntryKind('expense');
+      setEntryKind(manualEntryPrefill.kind ?? 'expense');
       setAmountStr(manualEntryPrefill.amount);
       setSelectedCategoryId(manualEntryPrefill.categoryId);
       setNote(manualEntryPrefill.note);
@@ -127,7 +130,11 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
   };
   const fingerprint = JSON.stringify(payload);
   const needsLargeConfirmation = largeConfirmation === fingerprint;
-  const saveLabel = needsLargeConfirmation
+  // Money that has not moved yet is a planned entry; it reaches the ledger on its day.
+  const isScheduled = planner !== null && entryDate > planner.today;
+  const saveLabel = isScheduled
+    ? `Đặt lịch khoản ${isIncome ? 'thu' : 'chi'}`
+    : needsLargeConfirmation
     ? `Xác nhận lưu khoản ${isIncome ? 'thu' : 'chi'} lớn`
     : `Lưu khoản ${isIncome ? 'thu' : 'chi'}`;
 
@@ -181,7 +188,20 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
     setValidationError(null);
     const description = note.trim() || (isIncome ? 'Thu nhập khác' : selectedCategory.name);
     try {
-      if (isApiConfigured && auth) {
+      if (isScheduled) {
+        const result = await planner.addPlan(
+          {
+            title: description, kind: entryKind, categoryId: isIncome ? 'other' : selectedCategoryId,
+            amountVnd: numericAmount, startDate: entryDate, endDate: entryDate, weekdays: [0, 1, 2, 3, 4, 5, 6],
+          },
+          'user'
+        );
+        if (!result.ok) {
+          setValidationError(result.error);
+          return;
+        }
+        showSuccessToast(`Đã đặt lịch “${description}”`);
+      } else if (isApiConfigured && auth) {
         if (pending.current?.fingerprint !== fingerprint) {
           pending.current = {
             fingerprint,
@@ -243,7 +263,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
             style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
             testID="manual-entry-back"
           >
-            <Text style={styles.backIcon}>←</Text>
+            <StyledIcon name="chevronLeft" style={styles.backIcon} />
           </Pressable>
 
           <Text accessibilityRole="header" style={styles.headerTitle}>
@@ -342,7 +362,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
                 </Text>
               </View>
 
-              <Text style={styles.chevronIcon}>⌄</Text>
+              <StyledIcon name="chevronDown" style={styles.chevronIcon} />
             </Pressable> : (
               <View style={styles.kindRow}>
                 {['Làm việc', 'Được tặng', 'Nhặt được'].map((source) => (
@@ -391,7 +411,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
                 style={({ pressed }) => [styles.dateStepButton, pressed && styles.pressed]}
                 testID="manual-entry-prev-date"
               >
-                <Text style={styles.dateStepIcon}>‹</Text>
+                <StyledIcon name="chevronLeft" style={styles.dateStepIcon} />
               </Pressable>
 
               <View style={styles.dateValueGroup}>
@@ -415,7 +435,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
                 style={({ pressed }) => [styles.dateStepButton, pressed && styles.pressed]}
                 testID="manual-entry-next-date"
               >
-                <Text style={styles.dateStepIcon}>›</Text>
+                <StyledIcon name="chevronRight" style={styles.dateStepIcon} />
               </Pressable>
             </View>
           </View>
@@ -443,7 +463,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
             ]}
             testID={isIncome ? 'submit-income-button' : 'submit-expense-button'}
           >
-            <Text style={styles.saveCheckIcon}>✓</Text>
+            <StyledIcon name="check" style={styles.saveCheckIcon} />
             <Text style={styles.saveButtonText}>
               {isSaving ? 'Đang lưu...' : saveLabel}
             </Text>

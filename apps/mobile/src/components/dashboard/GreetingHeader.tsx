@@ -165,14 +165,11 @@ export function GreetingHeader({
               },
             ]}
           >
-            <Text
-              style={[
-                styles.checkIcon,
-                { color: isNegativeBalance ? palette.dangerText : palette.successText },
-              ]}
-            >
-              {isNegativeBalance ? '!' : '✓'}
-            </Text>
+            {isNegativeBalance ? (
+              <Text style={[styles.checkIcon, { color: palette.dangerText }]}>!</Text>
+            ) : (
+              <AppIcon name="check" size={14} color={palette.successText} />
+            )}
           </View>
           <View style={styles.statusTextGroup}>
             <Text

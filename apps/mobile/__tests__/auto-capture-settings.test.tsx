@@ -229,7 +229,7 @@ describe('Auto-Capture Settings & Gmail verification (#145)', () => {
     const getForwardingAlias = jest.fn(() => aliasPromise);
     const runtime = createMockRuntime({ getForwardingAlias });
 
-    const { getByTestId, getByText } = await render(
+    const { getByTestId, getByText, getByLabelText } = await render(
       <ThemeProvider initialMode="dark" storage={noopThemeStorage}>
         <AuthProvider runtime={runtime}>
           <ThemeToggleButton />
@@ -265,7 +265,7 @@ describe('Auto-Capture Settings & Gmail verification (#145)', () => {
     expect(StyleSheet.flatten(getByText('Tự động ghi nhận đơn Shopee').props.style).color).toBe(
       darkColors.text
     );
-    expect(StyleSheet.flatten(getByText('‹ Quay lại').props.style).color).toBe(darkColors.primary);
+    expect(getByLabelText('Quay lại')).toBeTruthy();
     expect(StyleSheet.flatten(getByTestId('gmail-verification-banner').props.style)).toMatchObject({
       backgroundColor: darkColors.infoSoft,
       borderColor: darkColors.primary,
