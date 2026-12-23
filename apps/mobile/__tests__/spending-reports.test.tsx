@@ -1,4 +1,6 @@
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { Text } from 'react-native';
+import { CategoryDonut } from '../src/components/reports/CategoryDonut';
 import React from 'react';
 import type { SpendingReportResponse } from '../src/api/contracts';
 import { AuthProvider } from '../src/auth/AuthContext';
@@ -83,6 +85,23 @@ describe('Spending reports & AI coaching (#55)', () => {
     expect(emptyReport.total_expense).toBe(0);
     expect(emptyReport.change_percent).toBeNull();
     expect(emptyReport.coaching_nudges[0].id).toBe('empty-period');
+  });
+
+  it('draws one ring slice per category, sized by its share', async () => {
+    await render(
+      <CategoryDonut
+        trackColor="#EEEEEE"
+        slices={[{ key: 'food', value: 300, color: '#111111' }, { key: 'none', value: 0, color: '#222222' }, { key: 'bills', value: 100, color: '#333333' }]}
+      >
+        <Text>Tổng chi</Text>
+      </CategoryDonut>
+    );
+    const slices = screen.getAllByTestId(/^donut-slice-/, { includeHiddenElements: true });
+    expect(slices.map((slice) => slice.props.testID)).toEqual(['donut-slice-food', 'donut-slice-bills']);
+    const [food, bills] = slices.map((slice) => slice.props);
+    // Bills starts where food ends, three quarters of the way round.
+    expect(food.strokeDashoffset).toBeCloseTo(0);
+    expect(-bills.strokeDashoffset / food.strokeDasharray[1]).toBeCloseTo(0.75);
   });
 
   it('switches between Tuần / Tháng / Năm and renders charts, table, and AI card', async () => {

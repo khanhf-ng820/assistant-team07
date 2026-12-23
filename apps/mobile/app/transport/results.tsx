@@ -2,7 +2,8 @@ import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { BackButton } from '../../src/components/BackButton';
+import { Header } from '../../src/components/Header';
+import { MarkdownText } from '../../src/components/MarkdownText';
 import type { FareEstimate, TransitLeg, TransportOption } from '../../src/api/contracts';
 import { useLedger } from '../../src/context/LedgerContext';
 import { useTransport } from '../../src/context/TransportContext';
@@ -70,11 +71,7 @@ export default function TransportResultsScreen() {
   if (!recommendation) {
     return (
       <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
-        <View style={styles.topBar}>
-          <BackButton onPress={() => router.back()} testID="transport-results-back" />
-          <Text style={styles.screenTitle}>Gợi ý di chuyển</Text>
-          <View style={styles.spacer} />
-        </View>
+        <Header title="Gợi ý di chuyển" onBack={() => router.back()} backTestID="transport-results-back" />
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyText}>Chưa có dữ liệu tuyến đường.</Text>
           <Pressable
@@ -91,18 +88,14 @@ export default function TransportResultsScreen() {
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
-      <View style={styles.topBar}>
-        <BackButton onPress={() => router.back()} testID="transport-results-back" />
-        <Text style={styles.screenTitle}>Gợi ý di chuyển</Text>
-        <View style={styles.spacer} />
-      </View>
+      <Header title="Gợi ý di chuyển" onBack={() => router.back()} backTestID="transport-results-back" />
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.budgetBanner}>
-          <Text style={styles.budgetLabel}>Safe-to-Spend hiện tại</Text>
+          <Text style={styles.budgetLabel}>Tiền còn lại</Text>
           <Text style={styles.budgetAmount}>
             {formatVnd(recommendation.budget_context.safe_to_spend_vnd)}
           </Text>
@@ -120,9 +113,7 @@ export default function TransportResultsScreen() {
               {recommendation.recommendation.fallback_used ? 'Mẫu chuẩn' : 'Trợ lý AI'}
             </Text>
           </View>
-          <Text style={styles.recommendationSummary}>
-            {recommendation.recommendation.summary}
-          </Text>
+          <MarkdownText text={recommendation.recommendation.summary} />
         </View>
 
         {recommendation.transit_notice ? (
@@ -278,18 +269,6 @@ export default function TransportResultsScreen() {
 
 const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderSubtle,
-    backgroundColor: colors.surface,
-  },
-  screenTitle: { ...typography.heading, color: colors.text, fontSize: 18, fontWeight: '700', flex: 1, textAlign: 'center' },
-  spacer: { width: 48 },
   scrollContent: { padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxl },
   emptyContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, gap: spacing.lg },
   emptyText: { ...typography.body, color: colors.textSecondary },
@@ -339,7 +318,6 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     paddingVertical: 2,
     borderRadius: radius.sm,
   },
-  recommendationSummary: { ...typography.body, color: colors.text },
   optionCard: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,

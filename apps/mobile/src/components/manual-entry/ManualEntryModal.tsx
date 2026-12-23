@@ -27,6 +27,7 @@ import {
   shiftIsoDate,
   type TransactionKind,
 } from '../../types/transaction';
+import { Header } from '../Header';
 import { CategoryPickerModal } from './CategoryPickerModal';
 import { VirtualNumpad } from './VirtualNumpad';
 import { AppIcon, CATEGORY_ICONS, StyledIcon } from '../AppIcon';
@@ -252,28 +253,12 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
     >
       <StatusBar style={palette.statusBarStyle} />
       <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
-        {/* Top Header with >= 48dp Back Button */}
-        <View style={styles.topHeader}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Quay lại"
-            disabled={isSaving}
-            onPress={handleClose}
-            hitSlop={8}
-            style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-            testID="manual-entry-back"
-          >
-            <StyledIcon name="chevronLeft" style={styles.backIcon} />
-          </Pressable>
-
-          <Text accessibilityRole="header" style={styles.headerTitle}>
-            {isIncome ? 'Thêm khoản thu' : 'Thêm khoản chi'}
-          </Text>
-          <View style={styles.headerSpacer} />
-        </View>
-
-        {/* Thin accent separator */}
-        <View style={styles.accentDivider} />
+        <Header
+          title={isIncome ? 'Thêm khoản thu' : 'Thêm khoản chi'}
+          onBack={handleClose}
+          backDisabled={isSaving}
+          backTestID="manual-entry-back"
+        />
 
         <ScrollView
           contentContainerStyle={styles.scrollContent}
@@ -299,12 +284,11 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
           </View>
           {/* Amount Display Section */}
           <View style={styles.amountSection}>
-            <Text style={styles.amountLabel}>{isIncome ? 'SỐ TIỀN NHẬN ĐƯỢC' : 'SỐ TIỀN CHI TIÊU'}</Text>
-            <View style={styles.amountRow}>
+            <View accessible accessibilityLabel={`${isIncome ? 'Số tiền nhận được' : 'Số tiền chi tiêu'}: ${formattedAmountDisplay} ₫`} style={styles.amountRow}>
               <Text style={[styles.amountNumberText, isIncome && { color: colors.successText }]} testID="amount-display-value">
                 {isIncome ? '+' : ''}{formattedAmountDisplay}
               </Text>
-              <Text style={styles.amountCurrencyUnderlined}> ₫</Text>
+              <Text style={styles.amountCurrency}>₫</Text>
             </View>
 
             {/* Remaining budget badge (carenta-implementation-plan §4 line 120) */}
@@ -440,16 +424,15 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
             </View>
           </View>
 
-          {/* Virtual Numpad */}
+        </ScrollView>
+
+        {/* The keypad stays below the form, so its last row is never cut off on shorter phones. */}
+        <View style={styles.saveFooter}>
           <VirtualNumpad
             onDigitPress={handleDigitPress}
             onTripleZeroPress={handleTripleZeroPress}
             onDeletePress={handleDeletePress}
           />
-
-        </ScrollView>
-
-        <View style={styles.saveFooter}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={isSaving ? 'Đang lưu giao dịch' : saveLabel}
@@ -487,47 +470,11 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
     flex: 1,
     backgroundColor: colors.background,
   },
-  topHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 4,
-  },
-  backButton: {
-    minWidth: 48,
-    minHeight: 48,
-    width: 48,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 14,
-  },
-  backIcon: {
-    fontSize: 26,
-    fontWeight: '700',
-    color: colors.text,
-  },
-  headerTitle: {
-    ...type.heading,
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.text,
-  },
-  headerSpacer: {
-    width: 48,
-  },
-  accentDivider: {
-    height: 1,
-    backgroundColor: colors.borderStrong,
-    marginHorizontal: 20,
-    borderRadius: 2,
-    marginBottom: 8,
-  },
   scrollContent: {
     paddingHorizontal: 16,
-    paddingBottom: 24,
-    gap: 10,
+    paddingTop: 10,
+    paddingBottom: 10,
+    gap: 8,
   },
   kindRow: { flexDirection: 'row', gap: 6 },
   kindButton: {
@@ -538,14 +485,8 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
   kindText: { ...type.captionBold, color: colors.text, textAlign: 'center' },
   amountSection: {
     alignItems: 'center',
-    paddingVertical: 8,
-    gap: 7,
-  },
-  amountLabel: {
-    ...type.captionBold,
-    color: colors.muted,
-    fontSize: 12,
-    letterSpacing: 0.8,
+    paddingVertical: 2,
+    gap: 4,
   },
   amountRow: {
     flexDirection: 'row',
@@ -557,12 +498,7 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
     fontWeight: '800',
     color: colors.text,
   },
-  amountCurrencyUnderlined: {
-    fontSize: 32,
-    fontWeight: '800',
-    color: colors.text,
-    textDecorationLine: 'underline',
-  },
+  amountCurrency: { fontSize: 28, fontWeight: '700', color: colors.text, marginLeft: 6 },
   budgetBadge: {
     backgroundColor: colors.successSoft,
     paddingHorizontal: 14,

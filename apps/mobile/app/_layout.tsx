@@ -20,7 +20,7 @@ import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
 import { HabitNotificationLink } from '../src/habits/HabitNotificationLink';
 import { NotificationProvider } from '../src/context/NotificationContext';
 import { TransportProvider } from '../src/context/TransportContext';
-import { VoiceCaptureProvider } from '../src/context/VoiceCaptureContext';
+import { useVoiceCapture, VoiceCaptureProvider } from '../src/context/VoiceCaptureContext';
 import { Button } from '../src/components/Button';
 import { WelcomeSetupScreen } from '../src/components/session/WelcomeSetupScreen';
 import { PlannerProvider } from '../src/planner/PlannerContext';
@@ -110,17 +110,24 @@ function AccountApp() {
   );
 }
 
+/** Voice records in a sheet over the current screen; the receipt camera has a screen of its own. */
+function CaptureHandoff({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const { openVoiceCapture } = useVoiceCapture();
+  return (
+    <CaptureProvider onOcrGranted={() => router.push('/capture/ocr')} onVoiceGranted={openVoiceCapture}>
+      {children}
+    </CaptureProvider>
+  );
+}
+
 function SignedInApp() {
   const { palette } = useThemeMode();
-  const router = useRouter();
   return (
     <PlannerProvider>
       <NotificationProvider>
         <VoiceCaptureProvider>
-          <CaptureProvider
-            onOcrGranted={() => router.push('/capture/ocr')}
-            onVoiceGranted={() => router.push('/capture/voice')}
-          >
+          <CaptureHandoff>
             <TransportProvider>
               <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.background } }} />
               <RootOverlays />
@@ -129,7 +136,7 @@ function SignedInApp() {
               <NotificationSettingsModal />
               <VoiceCaptureModal />
             </TransportProvider>
-          </CaptureProvider>
+          </CaptureHandoff>
         </VoiceCaptureProvider>
       </NotificationProvider>
     </PlannerProvider>

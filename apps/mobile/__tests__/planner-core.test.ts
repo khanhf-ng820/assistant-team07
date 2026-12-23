@@ -263,3 +263,9 @@ describe('money in or out', () => {
     expect(interpretCommand(text, { today: TODAY, habits: [] })).toMatchObject({ action: { type: 'record', kind } });
   });
 });
+
+test('leaves long pasted text to the assistant instead of reading a payment into it', () => {
+  const note = `Đơn mẫu là 135.000 ₫, gồm 2 món. ${'Xem lại từng món trước khi xác nhận. '.repeat(8)}`;
+  expect(interpretCommand(note, { today: TODAY, habits: [] })).toBeNull();
+  expect(interpretCommand('ăn phở 45k', { today: TODAY, habits: [] })).toMatchObject({ action: { type: 'record' } });
+});

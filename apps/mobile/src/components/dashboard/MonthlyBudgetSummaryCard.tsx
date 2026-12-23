@@ -41,7 +41,7 @@ export function MonthlyBudgetSummaryCard() {
       {/* Row 3: Days Over Budget */}
       <View style={styles.row}>
         <Text style={styles.label}>Vượt ngân sách</Text>
-        <Text style={styles.highlightDanger} testID="days-over-budget">
+        <Text style={monthlySummary.daysOverBudget > 0 ? styles.highlightDanger : styles.mutedValue} testID="days-over-budget">
           {monthlySummary.daysOverBudget} ngày
         </Text>
       </View>

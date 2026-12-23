@@ -37,7 +37,7 @@ describe('ManualEntryModal', () => {
     );
 
     expect(screen.getByText('Thêm khoản chi')).toBeTruthy();
-    expect(screen.getByText('SỐ TIỀN CHI TIÊU')).toBeTruthy();
+    expect(screen.getByLabelText(/^Số tiền chi tiêu: /)).toBeTruthy();
     expect(screen.getByTestId('amount-display-value')).toHaveTextContent('45.000');
 
     // Default selectedDate is 2024-07-10 which already spent 290,000 ₫ against 280,000 ₫ daily limit (-10,000 - 45,000 = -55,000 ₫)

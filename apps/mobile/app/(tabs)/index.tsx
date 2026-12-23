@@ -5,12 +5,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { HomeAiHubSection } from '../../src/components/dashboard/HomeAiHubSection';
 import { useOptionalLedger } from '../../src/context/LedgerContext';
 import { useThemeMode } from '../../src/context/ThemeContext';
+import { useOptionalVoiceCapture } from '../../src/context/VoiceCaptureContext';
 import { useOptionalPlanner } from '../../src/planner/PlannerContext';
 
 export default function MenuScreen() {
   const router = useRouter();
   const { palette } = useThemeMode();
   const ledger = useOptionalLedger();
+  const voice = useOptionalVoiceCapture();
   const today = useOptionalPlanner()?.today;
   const setSelectedDate = ledger?.setSelectedDate;
 
@@ -27,7 +29,7 @@ export default function MenuScreen() {
         <HomeAiHubSection
           onAskAiPress={() => router.push('/ai-chat')}
           onScanReceiptPress={() => router.push('/capture/ocr')}
-          onVoicePress={() => router.push('/capture/voice')}
+          onVoicePress={() => (voice ? voice.openVoiceCapture() : router.push('/capture/voice'))}
           onManualPress={() => router.push('/capture/manual')}
           onTransportPress={() => router.push('/transport')}
           onSeeAllTipsPress={() => router.push('/reports')}

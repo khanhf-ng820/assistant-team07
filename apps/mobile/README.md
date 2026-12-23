@@ -24,7 +24,7 @@ budget application or a pixel-perfect implementation of its exported designs.
 - The chatbox opens features at once and proposes changes to the goal, daily limit, plans, and habits on cards to confirm. Clear commands work without a server; free conversation needs the API and a Gemini key.
 - While the server budget is read-only, suggestions and chat cards that write money are disabled, and due plans wait until it is back.
 - The piggy's water follows the phone's tilt and stays still with Reduce Motion.
-- Light and dark theme. In **Expo Go** the Android navigation bar can stay white in the dark theme after a cold start, and native alerts keep Expo Go's own theme. A standalone build has not been checked.
+- Light and dark theme. In **Expo Go** the Android navigation bar can stay white in the dark theme after a cold start, and native alerts keep Expo Go's own theme. An installed Android build (Galaxy S25+) shows the bar in the right color.
 - Native system font, safe areas and scrollable content.
 
 ## Receipt OCR (issue #48)

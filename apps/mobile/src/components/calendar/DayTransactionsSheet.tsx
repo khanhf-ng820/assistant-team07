@@ -122,29 +122,24 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
 
           {/* Daily Total Summary Card */}
           <View style={styles.summaryCard} testID="day-total-summary-card">
-            <View style={styles.summaryLeft}>
-              <Text style={styles.summaryLabel}>{isFuture ? 'Dự kiến chi' : 'Tổng chi trong ngày'}</Text>
-              <Text style={styles.summaryCount}>
-                {expenseCount} khoản chi
-              </Text>
-            </View>
-            <View style={styles.summaryRight}>
-              <Text style={styles.summaryAmountText} testID="day-total-amount">
+            <View style={[styles.summaryColumn, styles.summaryDivider]}>
+              <Text style={styles.summaryLabel}>{isFuture ? 'Dự kiến chi' : 'Tổng chi'}</Text>
+              <Text style={styles.summaryAmountText} testID="day-total-amount" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
                 {formatVND(totalAmount)}
               </Text>
             </View>
-          </View>
-          <View style={styles.summaryCard}>
-            <Text style={styles.summaryLabel}>{isFuture ? 'Dự kiến thu' : 'Tổng thu trong ngày'}</Text>
-            <Text style={[styles.summaryAmountText, { color: colors.successText }]} testID="day-total-income">
-              {totalIncome > 0 ? '+' : ''}{formatVND(totalIncome)}
-            </Text>
+            <View style={styles.summaryColumn}>
+              <Text style={styles.summaryLabel}>{isFuture ? 'Dự kiến thu' : 'Tổng thu'}</Text>
+              <Text style={[styles.summaryAmountText, { color: colors.successText }]} testID="day-total-income" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+                {totalIncome > 0 ? '+' : ''}{formatVND(totalIncome)}
+              </Text>
+            </View>
           </View>
 
           {/* Transaction Section Header */}
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionTitle}>Chi tiết giao dịch</Text>
-            <Text style={styles.sectionCurrency}>VND</Text>
+            <Text style={styles.sectionCurrency}>{expenseCount} khoản chi</Text>
           </View>
 
           {/* Transaction List */}
@@ -176,7 +171,7 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
                   style={styles.deleteButton}
                   testID={`skip-planned-${plan.id}`}
                 >
-                  <Text style={styles.deleteButtonText}>Bỏ</Text>
+                  <AppIcon name="close" color={colors.muted} size={18} />
                 </PressableScale>
               </View>
             ))}
@@ -198,31 +193,21 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
                   >
                     {/* Category Icon */}
                     <View
-                      style={[
-                        styles.categoryIconBox,
-                        { backgroundColor: category.backgroundColor },
-                      ]}
+                      style={styles.categoryIconBox}
                     >
-                      <Text style={styles.categoryIconSymbol}>
-                        {category.iconSymbol}
-                      </Text>
+                      <AppIcon name={isIncome ? 'wallet' : CATEGORY_ICONS[category.id]} color={colors.primary} size={21} />
                     </View>
 
                     {/* Transaction Details */}
                     <View style={styles.txInfoCol}>
-                      <Text style={styles.txTitle}>{tx.note || category.name}</Text>
-                      <View style={styles.badgePill}>
-                        <Text style={[styles.badgeText, isIncome && { color: colors.successText }]}>{isIncome ? 'Khoản thu' : category.badgeLabel}</Text>
-                      </View>
+                      <Text style={styles.txTitle} numberOfLines={2}>{tx.note || category.name}</Text>
+                      <Text style={styles.txTimeText}>{isIncome ? 'Khoản thu' : category.badgeLabel} · {tx.time}</Text>
                     </View>
 
                     {/* Amount and Time */}
-                    <View style={styles.txAmountCol}>
-                      <Text style={[styles.txAmountText, { color: isIncome ? colors.successText : colors.danger }]}>
-                        {isIncome ? '+' : '−'}{formatVND(tx.amount)}
-                      </Text>
-                      <Text style={styles.txTimeText}>{tx.time}</Text>
-                    </View>
+                    <Text style={[styles.txAmountText, { color: isIncome ? colors.successText : colors.dangerText }]}>
+                      {isIncome ? '+' : '−'}{formatVND(tx.amount)}
+                    </Text>
 
                     <PressableScale
                       accessibilityRole="button"
@@ -230,11 +215,10 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
                       onPress={() =>
                         handleConfirmDelete(tx.id, tx.note || category.name, tx.amount)
                       }
-                      hitSlop={6}
-                      style={({ pressed }) => [styles.deleteButton, pressed && styles.pressed]}
+                      style={styles.deleteButton}
                       testID={`delete-transaction-${tx.id}`}
                     >
-                      <Text style={styles.deleteButtonText}>Xóa</Text>
+                      <AppIcon name="trash" color={colors.muted} size={19} />
                     </PressableScale>
                   </View>
                 );
@@ -345,30 +329,13 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     borderColor: colors.primaryLight,
     borderRadius: 20,
     paddingHorizontal: 18,
-    paddingVertical: 16,
-    marginBottom: 20,
+    paddingVertical: 14,
+    marginBottom: 16,
   },
-  summaryLeft: {
-    gap: 4,
-  },
-  summaryLabel: {
-    ...type.bodyBold,
-    color: colors.primary,
-    fontSize: 14,
-  },
-  summaryCount: {
-    ...type.caption,
-    color: colors.primary,
-    fontSize: 12,
-  },
-  summaryRight: {
-    alignItems: 'flex-end',
-  },
-  summaryAmountText: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: colors.primary,
-  },
+  summaryColumn: { flex: 1, minWidth: 0, gap: 4 },
+  summaryDivider: { borderRightWidth: 1, borderRightColor: colors.primaryLight, marginRight: 16, paddingRight: 8 },
+  summaryLabel: { ...type.caption, color: colors.muted, fontSize: 13 },
+  summaryAmountText: { ...type.bodyBold, fontSize: 19, lineHeight: 26, fontWeight: '700', color: colors.text },
   sectionHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -387,16 +354,17 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     fontSize: 12,
   },
   transactionsList: {
-    gap: 12,
-    paddingBottom: 24,
+    gap: 8,
+    paddingBottom: 4,
   },
   txCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 14,
-    borderRadius: 18,
+    paddingVertical: 8,
+    paddingLeft: 12,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: colors.borderSubtle,
+    borderColor: colors.border,
     backgroundColor: colors.surface,
     gap: 12,
   },
@@ -404,11 +372,9 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 14,
+    backgroundColor: colors.primaryTint,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  categoryIconSymbol: {
-    fontSize: 20,
   },
   txInfoCol: {
     flex: 1,
@@ -418,22 +384,6 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     ...type.bodyBold,
     color: colors.text,
     fontSize: 15,
-  },
-  badgePill: {
-    alignSelf: 'flex-start',
-    backgroundColor: colors.primaryTint,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  badgeText: {
-    ...type.captionBold,
-    color: colors.primary,
-    fontSize: 11,
-  },
-  txAmountCol: {
-    alignItems: 'flex-end',
-    gap: 4,
   },
   txAmountText: {
     ...type.bodyBold,
@@ -446,24 +396,10 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     color: colors.subtle,
     fontSize: 12,
   },
-  deleteButton: {
-    minWidth: 48,
-    minHeight: 48,
-    paddingHorizontal: 10,
-    borderRadius: 12,
-    backgroundColor: colors.dangerSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  deleteButtonText: {
-    ...type.captionBold,
-    color: colors.dangerText,
-    fontSize: 12,
-    fontWeight: '700',
-  },
+  deleteButton: { width: 48, height: 48, minWidth: 48, minHeight: 48, marginLeft: -8, alignItems: 'center', justifyContent: 'center' },
   plannedCard: { borderStyle: 'dashed', borderColor: colors.blue },
   plannedIcon: { backgroundColor: colors.infoSoft },
-  addButton: { width: '100%', marginBottom: 12 },
+  addButton: { width: '100%', marginTop: 12, marginBottom: 12 },
   emptyState: {
     paddingVertical: 32,
     alignItems: 'center',

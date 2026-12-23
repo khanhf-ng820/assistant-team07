@@ -238,6 +238,32 @@ describe('useExpoVoiceRecorderAdapter', () => {
     expect(mockSetAudioModeAsync).toHaveBeenLastCalledWith({ allowsRecording: false });
   });
 
+  it('still deletes the temp file when closing the sheet released the native recorder first', async () => {
+    const { result } = await renderHook(() => useExpoVoiceRecorderAdapter());
+    await act(async () => {
+      await result.current.start();
+    });
+    const file = mockCreateFile('file:///tmp/voice-capture.m4a');
+    const released = () => {
+      throw new Error('Cannot use shared object that was already released');
+    };
+    const stop = mockRecorder.stop;
+    const uri = mockRecorder.uri;
+    mockRecorderState = { ...mockRecorderState, isRecording: true, url: uri };
+    try {
+      mockRecorder.stop = jest.fn(released);
+      Object.defineProperty(mockRecorder, 'uri', { configurable: true, get: released });
+      await act(async () => {
+        await expect(result.current.cancel()).resolves.toBeUndefined();
+      });
+    } finally {
+      Object.defineProperty(mockRecorder, 'uri', { configurable: true, writable: true, value: uri });
+      mockRecorder.stop = stop;
+    }
+    expect(mockSetAudioModeAsync).toHaveBeenLastCalledWith({ allowsRecording: false });
+    expect(file.delete).toHaveBeenCalledTimes(1);
+  });
+
   it('cancels recording, resets audio mode, and deletes temp file via File API', async () => {
     mockRecorder.isRecording = true;
     const { result } = await renderHook(() => useExpoVoiceRecorderAdapter());

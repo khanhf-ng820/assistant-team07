@@ -46,6 +46,9 @@ export interface CommandContext {
   readonly habits: readonly Habit[];
 }
 
+/** A command is a sentence. Longer text, such as a pasted note, is for the assistant to read, not to act on. */
+const MAX_COMMAND_LENGTH = 200;
+
 const has = (folded: string, words: string) => new RegExp(`(?<![a-z])(?:${words})(?![a-z])`).test(folded);
 
 const QUESTION = 'bao nhieu|co nen|duoc khong|co the|tai sao|vi sao|the nao|lam sao|nhu nao|la gi|con lai|phan tich|so sanh|goi y|co dat khong|co on khong';
@@ -129,7 +132,7 @@ const act = (action: AppAction): CommandResult => ({ type: 'action', action });
 export function interpretCommand(input: string, context: CommandContext): CommandResult | null {
   const original = input.normalize('NFC').trim();
   const folded = foldVietnamese(original);
-  if (!folded) return null;
+  if (!folded || original.length > MAX_COMMAND_LENGTH) return null;
   const details = readDetails(original, folded, context.today);
   const { amount, weekdays, range, title } = details;
   const isQuestion = original.includes('?') || has(folded, QUESTION);

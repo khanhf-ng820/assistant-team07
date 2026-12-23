@@ -267,7 +267,7 @@ describe('CaptureChooser Integration', () => {
         onSelectManual={onSelectManual}
       />
     );
-    expect(screen.getByText('Chọn phương thức để ghi nhận khoản chi tiêu mới.')).toBeDefined();
+    expect(screen.getByText('Ghi tiền vào hoặc tiền ra.')).toBeDefined();
     const manualBtn = screen.getByRole('button', { name: 'Nhập thủ công' });
     expect(manualBtn).toBeEnabled();
     await selectCaptureChooserOption(manualBtn);

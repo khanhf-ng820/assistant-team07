@@ -374,6 +374,8 @@ export function AiChatboxScreen({
                 value={draftInput}
                 editable={canInteract}
                 maxLength={2000}
+                multiline
+                submitBehavior="submit"
                 onChangeText={setDraftInput}
                 placeholder="Nhắn cho trợ lý..."
                 placeholderTextColor={palette.textSecondary}
@@ -424,10 +426,12 @@ const createStyles = (palette: ThemePalette) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
+    minHeight: 64,
+    paddingHorizontal: spacing.sm,
     paddingVertical: spacing.sm,
     borderBottomWidth: 1,
-    borderBottomColor: palette.border,
+    borderBottomColor: palette.borderSubtle,
+    backgroundColor: palette.surface,
   },
   headerCenter: {
     alignItems: 'center',
@@ -535,7 +539,8 @@ const createStyles = (palette: ThemePalette) => StyleSheet.create({
   input: {
     flex: 1,
     minHeight: 48,
-    borderRadius: radius.full,
+    maxHeight: 120,
+    borderRadius: 24,
     backgroundColor: palette.background,
     borderWidth: 1,
     borderColor: palette.border,

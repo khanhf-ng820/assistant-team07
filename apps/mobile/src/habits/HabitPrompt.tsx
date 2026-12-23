@@ -196,7 +196,7 @@ function HabitCard({ owner }: { owner: string }) {
             accessibilityLabel="Nhắc gợi ý thói quen"
             disabled={changingReminders}
             trackColor={{ false: colors.borderStrong, true: colors.primary }}
-            thumbColor={colors.surface}
+            thumbColor="#FFFFFF"
             value={reminders}
             onValueChange={(enabled) => void toggleReminders(enabled)}
           />
@@ -221,7 +221,7 @@ function HabitCard({ owner }: { owner: string }) {
 
 const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   card: {
-    gap: 8, marginHorizontal: 20, paddingHorizontal: 16, paddingVertical: 12,
+    gap: 8, marginHorizontal: 16, paddingHorizontal: 16, paddingVertical: 12,
     borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: colors.surface,
   },
   heading: { ...type.subheading, color: colors.primaryDark },

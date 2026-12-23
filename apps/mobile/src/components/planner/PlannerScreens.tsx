@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { BackButton } from '../BackButton';
 import { useLedger } from '../../context/LedgerContext';
 import { type ComponentColors, useComponentColors, useThemeMode, useThemedStyles } from '../../context/ThemeContext';
 import { countOccurrences } from '../../planner/engine';
@@ -15,6 +14,7 @@ import { radius, spacing, typography } from '../../theme';
 import { formatShortDate, formatVND } from '../../types/transaction';
 import { AppIcon, type AppIconName, CATEGORY_ICONS } from '../AppIcon';
 import { Button } from '../Button';
+import { Header } from '../Header';
 import { PressableScale } from '../PressableScale';
 import { PlanPostingNotice } from './PlanPostingNotice';
 import { HabitEditorSheet, PlanEditorSheet } from './PlannerSheets';
@@ -26,13 +26,15 @@ function ScreenFrame({ title, onBack, onAdd, addLabel, children, testID }: {
   const { palette } = useThemeMode();
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen} testID={testID}>
-      <View style={styles.header}>
-        <BackButton onPress={onBack} />
-        <Text accessibilityRole="header" style={styles.headerTitle}>{title}</Text>
-        <PressableScale accessibilityRole="button" accessibilityLabel={addLabel} onPress={onAdd} style={styles.headerButton} testID={`${testID}-add`}>
-          <AppIcon name="plus" color={palette.primary} size={22} />
-        </PressableScale>
-      </View>
+      <Header
+        title={title}
+        onBack={onBack}
+        rightAction={
+          <PressableScale accessibilityRole="button" accessibilityLabel={addLabel} onPress={onAdd} style={styles.headerButton} testID={`${testID}-add`}>
+            <AppIcon name="plus" color={palette.primary} size={22} />
+          </PressableScale>
+        }
+      />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>{children}</ScrollView>
     </SafeAreaView>
   );
@@ -282,10 +284,8 @@ const makeStyles = (colors: ComponentColors) =>
     screen: { flex: 1, backgroundColor: colors.background },
     flex: { flex: 1 },
     center: { textAlign: 'center' },
-    header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
     headerButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-    headerTitle: { ...typography.heading, fontSize: 18, fontWeight: '700', color: colors.text, flex: 1, textAlign: 'center' },
-    content: { padding: spacing.lg, paddingTop: spacing.sm, gap: spacing.md, paddingBottom: 40 },
+    content: { padding: spacing.lg, gap: spacing.md, paddingBottom: 40 },
     infoCard: { backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border, padding: 14, gap: spacing.sm },
     card: {
       backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border,

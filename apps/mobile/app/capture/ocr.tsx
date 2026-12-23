@@ -232,7 +232,6 @@ export default function ReceiptCaptureScreen() {
       <Header
         title="Quét hóa đơn"
         onBack={() => router.canGoBack() ? router.back() : router.replace('/')}
-        style={{ backgroundColor: scannerBackground }}
       />
       <ScrollView contentContainerStyle={styles.content}>
         {draft ? (
@@ -250,7 +249,7 @@ export default function ReceiptCaptureScreen() {
                 <PiggyMascot size={44} />
                 <View style={styles.scanHintText}>
                   <Text style={styles.hintTitle}>Đặt hóa đơn vào trong khung quét</Text>
-                  <Text style={styles.detail}>Chụp hóa đơn hoặc chọn ảnh chuyển khoản.</Text>
+                  <Text style={styles.hintDetail}>Hoặc chọn ảnh chuyển khoản có sẵn.</Text>
                 </View>
               </View>
             ) : null}
@@ -275,9 +274,14 @@ export default function ReceiptCaptureScreen() {
                   <View style={styles.guide} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
                     {showCamera ? (
                       <Animated.View style={[styles.scanLine, {
-                        transform: [{ translateY: sweep.interpolate({ inputRange: [0, 1], outputRange: [10, 240] }) }],
+                        transform: [{ translateY: sweep.interpolate({ inputRange: [0, 1], outputRange: [10, 208] }) }],
                       }]} />
-                    ) : <View style={styles.staticScanLine} />}
+                    ) : (
+                      <View style={styles.placeholder}>
+                        <AppIcon name="scan" color={colors.primary} size={44} />
+                        <Text style={styles.placeholderText}>Ảnh hóa đơn sẽ hiện ở đây</Text>
+                      </View>
+                    )}
                   </View>
                 </>
               )}
@@ -297,8 +301,19 @@ export default function ReceiptCaptureScreen() {
               </>
             ) : (
               <>
-                <View style={styles.cameraActions}>
-                  <PressableScale accessibilityRole="button" accessibilityLabel="Chọn ảnh từ thư viện" disabled={!!busy} onPress={() => {
+                {showCamera ? (
+                  <PressableScale accessibilityRole="button" accessibilityLabel="Chụp ảnh" disabled={!!busy || !ready} onPress={() => {
+                    selectPhoto(async () => (await camera.current?.takePictureAsync({ quality: 0.85 }))?.uri ?? null);
+                  }} style={styles.shutterAction}>
+                    <View style={styles.shutterOuter}><View style={styles.shutterInner} /></View>
+                    <Text style={styles.actionLabel}>Chụp ảnh</Text>
+                  </PressableScale>
+                ) : (
+                  <Button title="Mở camera" size="lg" disabled={!!busy} onPress={openCamera} />
+                )}
+                <Button
+                  title="Chọn ảnh từ thư viện" size="lg" variant="outline" disabled={!!busy}
+                  onPress={() => {
                     selectPhoto(async () => {
                       const picked = await launchImageLibraryAsync({
                         mediaTypes: ['images'],
@@ -307,19 +322,8 @@ export default function ReceiptCaptureScreen() {
                       });
                       return picked.canceled ? null : picked.assets[0]?.uri ?? null;
                     });
-                  }} style={styles.galleryAction}>
-                    <View style={styles.galleryIcon}><AppIcon name="image" color={colors.text} size={23} /></View>
-                    <Text style={styles.actionLabel}>Thư viện</Text>
-                  </PressableScale>
-                  <PressableScale accessibilityRole="button" accessibilityLabel={showCamera ? 'Chụp ảnh' : 'Mở camera'} disabled={!!busy || (showCamera && !ready)} onPress={() => {
-                    if (!showCamera) { void openCamera(); return; }
-                    selectPhoto(async () => (await camera.current?.takePictureAsync({ quality: 0.85 }))?.uri ?? null);
-                  }} style={styles.shutterAction}>
-                    <View style={styles.shutterOuter}><View style={styles.shutterInner}>{!showCamera ? <AppIcon name="camera" color={palette.scannerShutterIcon} size={24} /> : null}</View></View>
-                    <Text style={styles.actionLabel}>{showCamera ? 'Chụp ảnh' : 'Mở camera'}</Text>
-                  </PressableScale>
-                  <View style={styles.galleryAction} />
-                </View>
+                  }}
+                />
                 {permission && !permission.granted && !permission.canAskAgain ? (
                   <Button title="Mở cài đặt quyền" variant="outline" onPress={() => void Linking.openSettings()} />
                 ) : null}
@@ -347,23 +351,22 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
   detail: { ...typography.body, color: colors.muted },
   scanHint: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   scanHintText: { flex: 1, gap: 2 },
-  hintTitle: { ...typography.bodyBold, color: colors.text, fontSize: 13 },
+  hintTitle: { ...typography.bodyBold, color: colors.text },
+  hintDetail: { ...typography.caption, color: colors.muted },
   viewfinder: {
-    height: 310, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: colors.scannerViewfinder,
+    height: 270, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: colors.scannerViewfinder,
     alignItems: 'center', justifyContent: 'center',
   },
   image: { width: '100%', height: '100%' },
-  guide: { width: '86%', height: 258, borderColor: colors.primary, borderWidth: 1, borderRadius: radius.md },
+  guide: { width: '86%', height: 226, borderColor: colors.primary, borderWidth: 1, borderRadius: radius.md },
   scanLine: { height: 2, marginHorizontal: spacing.sm, backgroundColor: colors.primary },
-  staticScanLine: { height: 1, backgroundColor: colors.primary, opacity: 0.65, position: 'absolute', top: '50%', left: 10, right: 10 },
-  cameraActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 16, paddingTop: 10 },
-  galleryAction: { width: 78, alignItems: 'center', gap: 8, minHeight: 48 },
-  galleryIcon: { width: 48, height: 48, borderRadius: 12, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
-  shutterAction: { alignItems: 'center', gap: 8, minWidth: 76 },
+  placeholder: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
+  placeholderText: { ...typography.caption, color: colors.scannerShutterFill },
+  shutterAction: { alignSelf: 'center', alignItems: 'center', gap: 8, minWidth: 76 },
   shutterOuter: { width: 66, height: 66, borderRadius: 33, borderWidth: 2, borderColor: colors.scannerShutterBorder, padding: 4, alignItems: 'center', justifyContent: 'center' },
   shutterInner: { width: '100%', height: '100%', borderRadius: 30, backgroundColor: colors.scannerShutterFill, alignItems: 'center', justifyContent: 'center' },
   actionLabel: { ...typography.captionBold, color: colors.text, textAlign: 'center' },
-  message: { ...typography.body, color: colors.text, backgroundColor: colors.surface, padding: spacing.md },
+  message: { ...typography.caption, color: colors.warningText, backgroundColor: colors.warningSoft, borderRadius: radius.md, padding: spacing.md },
   result: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.lg, gap: spacing.md },
   resultHeading: { ...typography.heading, color: colors.text },
   amount: { ...typography.heading, color: colors.primary },

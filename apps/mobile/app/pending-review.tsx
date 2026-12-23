@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { BackButton } from '../src/components/BackButton';
+import { Header } from '../src/components/Header';
 import {
   ITEM_CATEGORY_LABELS,
   ITEM_CATEGORY_OPTIONS,
@@ -297,26 +297,23 @@ export default function PendingReviewScreen() {
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea} testID="pending-review-safe-area">
-      <View style={styles.topBar} testID="pending-review-top-bar">
-        <BackButton onPress={() => router.back()} testID="pending-review-back-button" />
-        <Text
-          accessibilityRole="header"
-          ellipsizeMode="tail"
-          numberOfLines={1}
-          style={styles.screenTitle}
-        >
-          Duyệt đơn Shopee
-        </Text>
-        <PressableScale
-          accessibilityRole="button"
-          accessibilityLabel="Làm mới"
-          onPress={() => void loadCaptures()}
-          style={styles.refreshButton}
-          testID="pending-review-refresh-button"
-        >
-          <Text style={styles.refreshText}>Làm mới</Text>
-        </PressableScale>
-      </View>
+      <Header
+        title="Duyệt đơn Shopee"
+        onBack={() => router.back()}
+        backTestID="pending-review-back-button"
+        testID="pending-review-top-bar"
+        rightAction={
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel="Làm mới"
+            onPress={() => void loadCaptures()}
+            style={styles.refreshButton}
+            testID="pending-review-refresh-button"
+          >
+            <Text style={styles.refreshText}>Làm mới</Text>
+          </PressableScale>
+        }
+      />
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
@@ -671,27 +668,6 @@ export default function PendingReviewScreen() {
 
 const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.xs,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderSubtle,
-    backgroundColor: colors.surface,
-  },
-  screenTitle: {
-    ...type.bodyBold,
-    color: colors.text,
-    fontSize: 16,
-    fontWeight: '700',
-    flex: 1,
-    flexShrink: 1,
-    minWidth: 0,
-    textAlign: 'center',
-  },
   refreshButton: { flexShrink: 0, minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
   refreshText: { ...type.captionBold, color: colors.primary },
   scrollContent: { padding: 16, gap: 16, paddingBottom: 36 },

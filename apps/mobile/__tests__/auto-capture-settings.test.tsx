@@ -260,7 +260,7 @@ describe('Auto-Capture Settings & Gmail verification (#145)', () => {
     );
     expect(StyleSheet.flatten(getByTestId('auto-capture-header').props.style)).toMatchObject({
       backgroundColor: darkColors.surface,
-      borderBottomColor: darkColors.border,
+      borderBottomColor: darkColors.borderSubtle,
     });
     expect(StyleSheet.flatten(getByText('Tự động ghi nhận đơn Shopee').props.style).color).toBe(
       darkColors.text
@@ -312,7 +312,7 @@ describe('Auto-Capture Settings & Gmail verification (#145)', () => {
     );
     expect(StyleSheet.flatten(getByTestId('auto-capture-header').props.style)).toMatchObject({
       backgroundColor: lightColors.surface,
-      borderBottomColor: lightColors.border,
+      borderBottomColor: lightColors.borderSubtle,
     });
     expect(StyleSheet.flatten(getByText('Tự động ghi nhận đơn Shopee').props.style).color).toBe(
       lightColors.text
