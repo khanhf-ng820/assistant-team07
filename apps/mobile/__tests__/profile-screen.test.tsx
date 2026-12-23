@@ -266,7 +266,7 @@ describe('ProfileScreen & ProfileEditModal (Issue #159)', () => {
   it('meets >= 48dp touch targets across ProfileScreen and ProfileEditModal actions', async () => {
     await render(
       <LedgerProvider>
-        <ProfileScreen />
+        <ProfileScreen onBack={jest.fn()} />
       </LedgerProvider>
     );
 

@@ -6,6 +6,7 @@ import { type } from '../../theme';
 import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { CATEGORIES, type CategoryId } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
+import { CategoryDonut } from './CategoryDonut';
 
 function displayCategoryName(rawCategory: string): string {
   return Object.hasOwn(CATEGORIES, rawCategory)
@@ -18,6 +19,11 @@ const PERIOD_OPTIONS: { key: ReportPeriod; label: string }[] = [
   { key: 'month', label: 'Tháng' },
   { key: 'year', label: 'Năm' },
 ];
+
+/** "33.3%" as in the coaching texts, and "100%" without a decimal that says nothing. */
+function formatShare(percentage: number): string {
+  return `${percentage.toFixed(1).replace(/\.0$/, '')}%`;
+}
 
 interface SpendingChartsCardProps {
   period: ReportPeriod;
@@ -128,32 +134,15 @@ export function SpendingChartsCard({
 
       <View style={styles.card} testID="category-donut-chart">
         <Text style={styles.cardTitle}>Phân bổ theo danh mục</Text>
-        <View style={styles.donutSummary}>
-          <View style={styles.donutRing}>
-            <View style={styles.donutInner}>
-              <Text style={styles.donutCenterLabel}>Tổng chi</Text>
-              <Text style={styles.donutCenterValue}>{formatVnd(report.total_expense)}</Text>
-            </View>
-          </View>
-          <View style={styles.stackedBar}>
-            {report.categories.length === 0 ? (
-              <View style={[styles.stackedSegment, { flex: 1, backgroundColor: colors.border }]} />
-            ) : (
-              report.categories.map((cat, idx) => (
-                <View
-                  key={cat.category}
-                  style={[
-                    styles.stackedSegment,
-                    {
-                      flex: Math.max(cat.percentage, 1),
-                      backgroundColor: SEGMENT_PALETTE[idx % SEGMENT_PALETTE.length],
-                    },
-                  ]}
-                />
-              ))
-            )}
-          </View>
-        </View>
+        <CategoryDonut
+          trackColor={colors.border}
+          slices={report.categories.map((cat, idx) => ({
+            key: cat.category, value: cat.amount, color: SEGMENT_PALETTE[idx % SEGMENT_PALETTE.length],
+          }))}
+        >
+          <Text style={styles.donutCenterLabel}>Tổng chi</Text>
+          <Text style={styles.donutCenterValue} testID="donut-total">{formatVnd(report.total_expense)}</Text>
+        </CategoryDonut>
 
         <View style={styles.table} testID="category-breakdown-table">
           {report.categories.length === 0 ? (
@@ -164,14 +153,14 @@ export function SpendingChartsCard({
             report.categories.map((cat, idx) => {
               const dotColor = SEGMENT_PALETTE[idx % SEGMENT_PALETTE.length];
               return (
-                <View key={cat.category} style={styles.tableRow} testID={`category-row-${idx}`}>
+                <View key={cat.category} style={[styles.tableRow, idx === report.categories.length - 1 && styles.lastRow]} testID={`category-row-${idx}`}>
                   <View style={styles.catLeft}>
                     <View style={[styles.dot, { backgroundColor: dotColor }]} />
                     <Text style={styles.catName}>{displayCategoryName(cat.category)}</Text>
                   </View>
                   <View style={styles.catRight}>
                     <Text style={styles.catAmount}>{formatVnd(cat.amount)}</Text>
-                    <Text style={styles.catPct}>{cat.percentage.toFixed(1)}%</Text>
+                    <Text style={styles.catPct}>{formatShare(cat.percentage)}</Text>
                   </View>
                 </View>
               );
@@ -249,28 +238,8 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
   barFill: { width: '36%', maxWidth: 16, borderRadius: 4, backgroundColor: colors.danger },
   incomeBar: { backgroundColor: colors.successText },
   barLabel: { ...type.caption, color: colors.muted, fontSize: 11 },
-  donutSummary: { alignItems: 'center', gap: 12 },
-  donutRing: {
-    width: 128,
-    height: 128,
-    borderRadius: 64,
-    borderWidth: 14,
-    borderColor: colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  donutInner: { alignItems: 'center', gap: 2 },
   donutCenterLabel: { ...type.caption, color: colors.muted, fontSize: 11 },
-  donutCenterValue: { ...type.bodyBold, color: colors.text, fontSize: 13, fontWeight: '700' },
-  stackedBar: {
-    flexDirection: 'row',
-    height: 10,
-    width: '100%',
-    borderRadius: 5,
-    overflow: 'hidden',
-    gap: 2,
-  },
-  stackedSegment: { height: '100%' },
+  donutCenterValue: { ...type.bodyBold, color: colors.text, fontSize: 13, fontWeight: '700', textAlign: 'center' },
   table: { gap: 10, paddingTop: 4 },
   tableRow: {
     flexDirection: 'row',
@@ -280,6 +249,7 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
     borderBottomWidth: 1,
     borderBottomColor: colors.borderSubtle,
   },
+  lastRow: { borderBottomWidth: 0 },
   catLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   dot: { width: 10, height: 10, borderRadius: 5 },
   catName: { ...type.body, color: colors.text, fontSize: 14 },

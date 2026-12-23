@@ -27,9 +27,9 @@ export interface FinancialOnboardingScreenProps {
 type OnboardingStep = 1 | 2 | 3;
 
 const STEP_SUBTITLES: Record<OnboardingStep, string> = {
-  1: 'Bước 1/3 — Thu nhập & trợ cấp tháng',
-  2: 'Bước 2/3 — Khoản chi cố định',
-  3: 'Bước 3/3 — Đặt Goal tiết kiệm',
+  1: 'Bước 1/3: Thu nhập và trợ cấp',
+  2: 'Bước 2/3: Khoản chi cố định',
+  3: 'Bước 3/3: Mục tiêu tiết kiệm',
 };
 
 export function FinancialOnboardingScreen({

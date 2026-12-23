@@ -74,6 +74,9 @@ export function HomeAiHubSection({
     }
     if (activeGoal && activeGoal.target_amount > 0) {
       const goalPct = progressPercent(activeGoal.target_amount, piggyBankVnd);
+      if (goalPct >= 100) {
+        return `Bạn đã để dành đủ cho mục tiêu "${activeGoal.title}". Hôm nay còn ${formatVND(dailySpendable)} để chi. Đặt mục tiêu mới để tiếp tục nhé.`;
+      }
       return `Còn ${formatVND(dailySpendable)} cho chi tiêu hôm nay. Giữ nhịp hiện tại giúp bạn tiến gần mục tiêu "${activeGoal.title}" (${goalPct}%).`;
     }
     return `Còn ${formatVND(dailySpendable)} cho chi tiêu hôm nay. Hãy thiết lập mục tiêu Heo đất để AI theo dõi tiến độ tiết kiệm.`;

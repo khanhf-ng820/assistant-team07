@@ -46,7 +46,7 @@ interface ActionOption {
 const ACTION_OPTIONS: ActionOption[] = [
   { id: 'manual', method: 'Nhập thủ công', icon: 'edit', description: 'Ghi khoản thu hoặc khoản chi' },
   { id: 'ocr', method: 'Quét hóa đơn', icon: 'scan', description: 'Chụp hoặc tải ảnh hóa đơn' },
-  { id: 'voice', method: 'Ghi âm', icon: 'mic', description: 'Nói khoản chi bằng giọng nói' },
+  { id: 'voice', method: 'Ghi âm', icon: 'mic', description: 'Nói khoản thu, khoản chi hoặc lịch chi' },
 ];
 
 export function CaptureChooser({
@@ -289,7 +289,7 @@ export function CaptureChooser({
                 <Text accessibilityRole="header" style={styles.heading}>
                   Chọn cách ghi giao dịch
                 </Text>
-                <Text style={styles.body}>Chọn phương thức để ghi nhận khoản chi tiêu mới.</Text>
+                <Text style={styles.body}>Ghi tiền vào hoặc tiền ra.</Text>
               </View>
 
               <View style={styles.optionsList}>
@@ -354,13 +354,15 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
     flexGrow: 1,
     justifyContent: 'flex-end',
     alignItems: 'center',
-    padding: spacing.lg,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.lg,
   },
   sheet: {
     width: '90%',
     maxWidth: 340,
     gap: spacing.md,
-    paddingBottom: spacing.lg,
+    // Puts the close button exactly over the tab bar's plus button: tab row (48) and its gap (8).
+    paddingBottom: 48 + spacing.sm,
   },
   header: {
     alignSelf: 'center',

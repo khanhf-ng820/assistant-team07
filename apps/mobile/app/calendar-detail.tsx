@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import React from 'react';
 import { ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Header } from '../src/components/Header';
 import { MonthCalendar } from '../src/components/calendar/MonthCalendar';
 import { MonthlyBudgetSummaryCard } from '../src/components/dashboard/MonthlyBudgetSummaryCard';
 import { type ComponentColors, useThemedStyles } from '../src/context/ThemeContext';
@@ -12,15 +13,12 @@ export default function CalendarDetailScreen() {
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.container}>
+      <Header title="Lịch chi tiêu tháng" onBack={() => router.back()} backTestID="calendar-back-button" />
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Full Month Calendar with per-day amounts and back button */}
-        <MonthCalendar
-          mode="detailed"
-          onBackPress={() => router.back()}
-        />
+        <MonthCalendar mode="detailed" />
 
         {/* Monthly Budget Summary */}
         <MonthlyBudgetSummaryCard />

@@ -1,7 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { AppIcon } from '../AppIcon';
-import { BackButton } from '../BackButton';
 import { useLedger } from '../../context/LedgerContext';
 import { useOptionalPlanner } from '../../planner/PlannerContext';
 import { todayInVietnam } from '../../savings/goal';
@@ -12,7 +11,6 @@ import { PressableScale } from '../PressableScale';
 
 interface MonthCalendarProps {
   mode?: 'compact' | 'detailed';
-  onBackPress?: () => void;
   onOpenDetailed?: () => void;
 }
 
@@ -106,7 +104,6 @@ export function buildCalendarMatrix(
 
 export function MonthCalendar({
   mode = 'compact',
-  onBackPress,
   onOpenDetailed,
 }: MonthCalendarProps) {
   const styles = useThemedStyles(makeStyles);
@@ -164,20 +161,9 @@ export function MonthCalendar({
 
   return (
     <View
-      style={[styles.container, mode === 'detailed' && styles.detailedContainer]}
+      style={styles.container}
       testID={`month-calendar-${mode}`}
     >
-      {/* Detailed Mode Top Navigation Header */}
-      {mode === 'detailed' ? (
-        <View style={styles.detailedHeaderRow}>
-          <BackButton onPress={onBackPress} testID="calendar-back-button" />
-          <Text accessibilityRole="header" style={styles.detailedHeaderTitle}>
-            Lịch chi tiêu tháng
-          </Text>
-          <View style={styles.headerSpacer} />
-        </View>
-      ) : null}
-
       {/* Month Title & Arrow Controls */}
       <View style={styles.monthSelectorRow}>
         <PressableScale
@@ -336,9 +322,9 @@ export function MonthCalendar({
                 />
               ) : planned !== undefined ? (
                 <View style={[styles.statusDot, styles.dotPlanned, isSelected && styles.dotSelected]} testID={`planned-dot-${cell.dateKey}`} />
-              ) : (
+              ) : mode === 'detailed' || hasIncome ? (
                 <View style={styles.statusDotPlaceholder} />
-              )}
+              ) : null}
             </PressableScale>
           );
         })}
@@ -371,22 +357,6 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   container: {
     paddingHorizontal: 16,
     gap: 6,
-  },
-  detailedContainer: {
-    paddingTop: 8,
-  },
-  detailedHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  headerSpacer: { width: 48 },
-  detailedHeaderTitle: {
-    ...type.heading,
-    flex: 1,
-    textAlign: 'center',
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.text,
   },
   monthSelectorRow: {
     flexDirection: 'row',

@@ -2,7 +2,8 @@ import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { BackButton } from '../../src/components/BackButton';
+import { Header } from '../../src/components/Header';
+import { MarkdownText } from '../../src/components/MarkdownText';
 import type { FareEstimate, TransitLeg, TransportOption } from '../../src/api/contracts';
 import { useLedger } from '../../src/context/LedgerContext';
 import { useTransport } from '../../src/context/TransportContext';
@@ -70,11 +71,7 @@ export default function TransportResultsScreen() {
   if (!recommendation) {
     return (
       <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
-        <View style={styles.topBar}>
-          <BackButton onPress={() => router.back()} testID="transport-results-back" />
-          <Text style={styles.screenTitle}>Gợi ý di chuyển</Text>
-          <View style={styles.spacer} />
-        </View>
+        <Header title="Gợi ý di chuyển" onBack={() => router.back()} backTestID="transport-results-back" />
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyText}>Chưa có dữ liệu tuyến đường.</Text>
           <Pressable
@@ -91,18 +88,14 @@ export default function TransportResultsScreen() {
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
-      <View style={styles.topBar}>
-        <BackButton onPress={() => router.back()} testID="transport-results-back" />
-        <Text style={styles.screenTitle}>Gợi ý di chuyển</Text>
-        <View style={styles.spacer} />
-      </View>
+      <Header title="Gợi ý di chuyển" onBack={() => router.back()} backTestID="transport-results-back" />
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.budgetBanner}>
-          <Text style={styles.budgetLabel}>Safe-to-Spend hiện tại</Text>
+          <Text style={styles.budgetLabel}>Tiền còn lại</Text>
           <Text style={styles.budgetAmount}>
             {formatVnd(recommendation.budget_context.safe_to_spend_vnd)}
           </Text>
@@ -120,9 +113,7 @@ export default function TransportResultsScreen() {
               {recommendation.recommendation.fallback_used ? 'Mẫu chuẩn' : 'Trợ lý AI'}
             </Text>
           </View>
-          <Text style={styles.recommendationSummary}>
-            {recommendation.recommendation.summary}
-          </Text>
+          <MarkdownText text={recommendation.recommendation.summary} />
         </View>
 
         {recommendation.transit_notice ? (
@@ -154,8 +145,8 @@ export default function TransportResultsScreen() {
                 style={styles.optionCard}
                 testID={`transport-option-card-${opt.id}`}
               >
-                <View style={styles.optionHeader}>
-                  <View>
+                <View style={styles.optionHeader} testID={`transport-option-header-${opt.id}`}>
+                  <View style={styles.optionTitleBlock} testID={`transport-option-title-${opt.id}`}>
                     <Text style={styles.optionTitle}>{opt.title}</Text>
                     <Text style={styles.optionMeta}>
                       {opt.distance_meters} m · {opt.duration_minutes} phút
@@ -278,18 +269,6 @@ export default function TransportResultsScreen() {
 
 const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderSubtle,
-    backgroundColor: colors.surface,
-  },
-  screenTitle: { ...typography.heading, color: colors.text, fontSize: 18, fontWeight: '700', flex: 1, textAlign: 'center' },
-  spacer: { width: 48 },
   scrollContent: { padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxl },
   emptyContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, gap: spacing.lg },
   emptyText: { ...typography.body, color: colors.textSecondary },
@@ -310,7 +289,7 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  budgetLabel: { ...typography.bodyBold, color: colors.primaryDark },
+  budgetLabel: { ...typography.bodyBold, color: colors.primaryDark, flex: 1 },
   budgetAmount: { ...typography.heading, color: colors.primary },
   recommendationCard: {
     backgroundColor: colors.surface,
@@ -321,8 +300,8 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     gap: spacing.sm,
     ...shadows.sm,
   },
-  recommendationHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  recommendationTitle: { ...typography.subheading, color: colors.text },
+  recommendationHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  recommendationTitle: { ...typography.subheading, color: colors.text, flex: 1 },
   fallbackTag: {
     ...typography.captionBold,
     color: colors.textSecondary,
@@ -339,7 +318,6 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     paddingVertical: 2,
     borderRadius: radius.sm,
   },
-  recommendationSummary: { ...typography.body, color: colors.text },
   optionCard: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
@@ -349,10 +327,20 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     gap: spacing.md,
     ...shadows.sm,
   },
-  optionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
+  // Route names and price ranges are both long. The name wraps next to a short price; a price range
+  // that no longer fits beside it moves to its own line instead of leaving the card.
+  optionHeader: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    columnGap: spacing.md,
+    rowGap: spacing.xs,
+  },
+  optionTitleBlock: { flexGrow: 1, flexShrink: 1, flexBasis: 150, minWidth: 0 },
   optionTitle: { ...typography.subheading, color: colors.text },
   optionMeta: { ...typography.caption, color: colors.textSecondary, marginTop: 2 },
-  optionFare: { ...typography.heading, color: colors.primary },
+  optionFare: { ...typography.heading, color: colors.primary, maxWidth: '100%' },
   badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   fitBadge: {
     paddingHorizontal: spacing.sm,

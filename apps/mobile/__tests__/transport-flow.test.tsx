@@ -1,5 +1,5 @@
-import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
-import { Linking, Platform } from 'react-native';
+import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
+import { Linking, Platform, StyleSheet } from 'react-native';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
 import MenuScreen from '../app/(tabs)/index';
@@ -81,7 +81,7 @@ const MOCK_RESPONSE: TransportRecommendResponse = {
     },
   ],
   recommendation: {
-    summary: 'Quãng đường ngắn (1739 m, khoảng 23 phút): Đi bộ miễn phí (0 đ), giữ nguyên Safe-to-Spend 500.000 đ.',
+    summary: 'Quãng đường ngắn (1739 m, khoảng 23 phút): **Đi bộ** miễn phí (0 đ), giữ nguyên Safe-to-Spend 500.000 đ.',
     fallback_used: true,
     recommended_option_id: 'walk',
   },
@@ -89,6 +89,11 @@ const MOCK_RESPONSE: TransportRecommendResponse = {
     'Giá ước tính tham khảo theo biểu giá công khai; chưa bao gồm mã giảm giá cá nhân hoặc phụ phí tăng giá (surge) thực tế trên ứng dụng.',
   provider_mode: 'mock',
 };
+
+/** Coordinates are tucked away because places are normally chosen by name. */
+async function showCoordinates(field: 'origin' | 'destination') {
+  await fireEvent.press(await screen.findByTestId(`${field}-coordinates-toggle`));
+}
 
 function makeMockRuntime(
   recommendTransport: jest.Mock,
@@ -230,6 +235,17 @@ describe('Transport Recommendation flow (#128)', () => {
     expect(screen.getByTestId('transport-option-card-walk')).toBeVisible();
     expect(screen.getByText('0 ₫')).toBeVisible();
     expect(screen.getByText('1739 m · 23 phút')).toBeVisible();
+
+    // Gemini may mark words in bold; the marks themselves are never shown.
+    const advice = within(screen.getByTestId('transport-recommendation-card'));
+    expect(StyleSheet.flatten(advice.getByText('Đi bộ').props.style).fontWeight).toBe('700');
+    expect(advice.queryByText(/\*\*/)).toBeNull();
+    // A long route name must give way to the price instead of pushing it out of the card.
+    const header = screen.getByTestId('transport-option-header-walk');
+    expect(StyleSheet.flatten(header.props.style)).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
+    expect(StyleSheet.flatten(screen.getByTestId('transport-option-title-walk').props.style)).toMatchObject({
+      flexShrink: 1, minWidth: 0,
+    });
     expect(screen.getByText('Trong hạn mức')).toBeVisible();
     expect(screen.getByText(/Trời đang mưa/)).toBeVisible();
     expect(screen.getByTestId('transport-pricing-disclaimer')).toBeVisible();
@@ -257,11 +273,16 @@ describe('Transport Recommendation flow (#128)', () => {
   it('fills in the destination the assistant was given, and leaves an unknown place empty', async () => {
     jest.spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime').mockReturnValue(makeMockRuntime(jest.fn(async () => MOCK_RESPONSE)));
     const view = await renderRouter(routes, { initialUrl: '/transport?destination=' + encodeURIComponent('Sân bay Vũ Trụ') });
-    expect((await screen.findByTestId('destination-lat-input')).props.value).toBe('');
+    expect(await screen.findByTestId('destination-selected')).toHaveTextContent('Chưa chọn địa điểm');
+    await showCoordinates('destination');
+    expect(screen.getByTestId('destination-lat-input').props.value).toBe('');
     await act(async () => view.unmount());
 
     await renderRouter(routes, { initialUrl: '/transport' });
-    expect((await screen.findByTestId('destination-lat-input')).props.value).not.toBe('');
+    expect(await screen.findByTestId('destination-selected')).toHaveTextContent(/Đang chọn: Công viên 23\/9/);
+    expect(screen.queryByTestId('destination-lat-input')).toBeNull();
+    await showCoordinates('destination');
+    expect(screen.getByTestId('destination-lat-input').props.value).not.toBe('');
   });
 
   it('rejects empty coordinate input instead of coercing to (0, 0)', async () => {
@@ -272,6 +293,7 @@ describe('Transport Recommendation flow (#128)', () => {
 
     await renderRouter(routes, { initialUrl: '/transport' });
 
+    await showCoordinates('origin');
     await fireEvent.changeText(screen.getByTestId('origin-lat-input'), '   ');
     await fireEvent.press(screen.getByTestId('transport-submit-button'));
 
@@ -340,6 +362,7 @@ describe('Transport Recommendation flow (#128)', () => {
     await waitFor(() => {
       expect(getTransportPlaceDetail).toHaveBeenCalledWith('auto:bt-1');
     });
+    await showCoordinates('origin');
     expect(screen.getByTestId('origin-lat-input').props.value).toBe('10.7725');
     expect(screen.getByTestId('origin-lng-input').props.value).toBe('106.698');
   });
@@ -540,6 +563,7 @@ describe('Transport Recommendation flow (#128)', () => {
 
     await renderRouter(routes, { initialUrl: '/transport' });
 
+    await showCoordinates('origin');
     await fireEvent.press(screen.getByTestId('origin-gps-button'));
     await waitFor(() => {
       expect(screen.getByTestId('origin-lat-input').props.value).toBe('10.7755');
@@ -564,6 +588,8 @@ describe('Transport Recommendation flow (#128)', () => {
 
     await renderRouter(routes, { initialUrl: '/transport' });
 
+    await showCoordinates('origin');
+    await showCoordinates('destination');
     // Save the current origin as "Trường"
     await fireEvent.changeText(screen.getByTestId('saved-place-label-input'), 'Trường');
     await fireEvent.press(screen.getByTestId('saved-place-save-button'));

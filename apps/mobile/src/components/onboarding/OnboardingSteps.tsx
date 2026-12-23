@@ -58,7 +58,7 @@ export function AllowanceStep({
             accessibilityRole="button"
             accessibilityLabel={`Chọn nhanh ${formatVnd(amount)}`}
             onPress={() => onChangeAllowance(String(amount))}
-            style={({ pressed }) => [styles.chip, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.chip, styles.amountChip, pressed && styles.pressed]}
           >
             <Text style={styles.chipText}>{formatVnd(amount)}</Text>
           </Pressable>
@@ -504,6 +504,7 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
     backgroundColor: colors.surfaceAlt,
     justifyContent: 'center',
   },
+  amountChip: { flexGrow: 1, alignItems: 'center', paddingHorizontal: spacing.sm },
   chipText: {
     ...typography.captionBold,
     color: colors.text,

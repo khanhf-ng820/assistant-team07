@@ -49,7 +49,6 @@ describe('MonthCalendar', () => {
       </LedgerProvider>
     );
 
-    expect(screen.getByText('Lịch chi tiêu tháng')).toBeTruthy();
     // Day 10 total in fixture is 290k
     expect(screen.getByText('−290k')).toBeTruthy();
     expect(screen.getByTestId('status-dot-2024-07-10')).toBeTruthy();
@@ -150,21 +149,15 @@ describe('MonthCalendar', () => {
     expect(screen.getByText('Tháng 12 năm 2024')).toBeTruthy();
   });
 
-  it('handles selecting a date cell and calling back button in detailed mode', async () => {
-    const onBackPress = jest.fn();
-
+  it('opens the day sheet for the selected date in detailed mode', async () => {
     await render(
       <LedgerProvider initialDate="2024-07-10">
-        <MonthCalendar mode="detailed" onBackPress={onBackPress} />
+        <MonthCalendar mode="detailed" />
       </LedgerProvider>
     );
 
-    const backButton = screen.getByTestId('calendar-back-button');
-    await fireEvent.press(backButton);
-    expect(onBackPress).toHaveBeenCalledTimes(1);
-
-    const day10Cell = screen.getByTestId('calendar-cell-2024-07-10');
-    await fireEvent.press(day10Cell);
+    await fireEvent.press(screen.getByTestId('calendar-cell-2024-07-12'));
+    expect(screen.getByTestId('calendar-cell-2024-07-12')).toBeSelected();
   });
 
   it('defaults to todayInVietnam and lets user jump back via the Hôm nay button', async () => {

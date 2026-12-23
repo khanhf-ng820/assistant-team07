@@ -19,12 +19,14 @@ import { givenName, useOptionalSession } from '../../src/session/SessionContext'
 import { type } from '../../src/theme';
 
 function SessionStatusBar() {
-  const { status, student, error, signOut } = useAuth();
+  const { status, student, error, isApiConfigured, signOut: signOutOfServer } = useAuth();
+  // The session remembers the sign-out, so the setup page opens at the next entry.
+  const signOut = useOptionalSession()?.signOut ?? signOutOfServer;
   const { palette } = useThemeMode();
   if (status === 'local_dev') {
     return (
       <Text style={[styles.localNote, { color: palette.muted }]}>
-        Dữ liệu đang được lưu trên máy này.
+        {isApiConfigured ? 'Dữ liệu đang được lưu trên máy chủ, không cần đăng nhập.' : 'Dữ liệu đang được lưu trên máy này.'}
       </Text>
     );
   }

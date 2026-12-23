@@ -90,7 +90,7 @@ Run [`scripts/setup-carenta-env.sh`](scripts/setup-carenta-env.sh) from the repo
 | Group | Variables | Purpose |
 |---|---|---|
 | **Auth & Supabase** | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_JWT_SECRET`, `SUPABASE_JWT_AUDIENCE` (`authenticated`), `CARENTA_LOCAL_DEV_AUTH` (`false`) | Supabase JWT verification, RLS/Storage access, or explicit Local Dev Mode (`CARENTA_LOCAL_DEV_AUTH=true` with `SUPABASE_URL` & `SUPABASE_JWT_SECRET` unset). |
-| **Gemini AI** | `GEMINI_API_KEY`, `CARENTA_GEMINI_MODEL` (`gemini-3.5-flash-lite`), `GEMINI_RECEIPT_MODEL` (`gemini-3.5-flash-lite`) | Backend-only keys/models for Voice Capture and Receipt OCR. |
+| **Gemini AI** | `GEMINI_API_KEY`, `CARENTA_GEMINI_MODEL` (`gemini-3.5-flash-lite`), `GEMINI_RECEIPT_MODEL` (`gemini-3.5-flash-lite`), `GEMINI_REPORT_COACH_ENABLED` (off) | Backend-only keys/models for Voice Capture, Receipt OCR, and chat. Set `GEMINI_REPORT_COACH_ENABLED=true` to let Gemini also write the report advice; otherwise reports show the automatic analysis. |
 | **Scheduler (optional)** | `CARENTA_SCHEDULER_ENABLED` (`false`), `CARENTA_SCHEDULER_POLL_SECONDS` (`60`), `CARENTA_EVENING_REMINDER_TIME` (`20:00`), `CARENTA_HABIT_ANALYSIS_TIME` (`07:30`), `CARENTA_SCHEDULER_SECRET` | Opt-in in-process scheduler (`Asia/Ho_Chi_Minh`) and `X-Scheduler-Secret` guard for `/api/v1/internal/jobs/{job_name}/run`. |
 
 ## Run Locally

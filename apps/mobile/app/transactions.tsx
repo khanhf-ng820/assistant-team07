@@ -10,7 +10,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppIcon, CATEGORY_ICONS, StyledIcon } from '../src/components/AppIcon';
-import { BackButton } from '../src/components/BackButton';
+import { FilterChip } from '../src/components/FilterChip';
+import { Header } from '../src/components/Header';
 import { PressableScale } from '../src/components/PressableScale';
 import { useLedger } from '../src/context/LedgerContext';
 import { useThemeMode } from '../src/context/ThemeContext';
@@ -122,21 +123,7 @@ export default function TransactionsHistoryScreen() {
       style={[styles.safeArea, { backgroundColor: palette.background }]}
       testID="transactions-safe-area"
     >
-      <View
-        style={[
-          styles.topBar,
-          {
-            backgroundColor: palette.surface,
-            borderBottomColor: palette.borderSubtle,
-          },
-        ]}
-      >
-        <BackButton onPress={() => router.back()} testID="transactions-back-button" />
-        <Text accessibilityRole="header" style={[styles.screenTitle, { color: palette.text }]}>
-          Lịch sử giao dịch
-        </Text>
-        <View style={styles.spacer} />
-      </View>
+      <Header title="Lịch sử giao dịch" onBack={() => router.back()} backTestID="transactions-back-button" />
 
       <View
         style={[
@@ -190,34 +177,15 @@ export default function TransactionsHistoryScreen() {
               label: cat.name,
               testID: `filter-category-${cat.id}`,
             })),
-          ].map((chip) => {
-            const active = selectedCategory === chip.id;
-            return (
-              <PressableScale
-                key={chip.id}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                onPress={() => setSelectedCategory(chip.id)}
-                style={[
-                  styles.filterChip,
-                  {
-                    backgroundColor: active ? palette.primaryTint : palette.surfaceAlt,
-                    borderColor: active ? palette.primary : palette.borderSubtle,
-                  },
-                ]}
-                testID={chip.testID}
-              >
-                <Text
-                  style={[
-                    styles.filterChipText,
-                    { color: active ? palette.primaryDark : palette.muted },
-                  ]}
-                >
-                  {chip.label}
-                </Text>
-              </PressableScale>
-            );
-          })}
+          ].map((chip) => (
+            <FilterChip
+              key={chip.id}
+              label={chip.label}
+              selected={selectedCategory === chip.id}
+              onPress={() => setSelectedCategory(chip.id)}
+              testID={chip.testID}
+            />
+          ))}
         </ScrollView>
 
         <View style={styles.summaryBar} testID="transactions-summary-bar">
@@ -298,12 +266,13 @@ export default function TransactionsHistoryScreen() {
                               Thu nhập
                             </Text>
                           </View>
-                        ) : null}
-                        <View style={[styles.badgePill, { backgroundColor: palette.primaryTint }]}>
-                          <Text style={[styles.badgeText, { color: palette.primaryDark }]}>
-                            {category.badgeLabel}
-                          </Text>
-                        </View>
+                        ) : (
+                          <View style={[styles.badgePill, { backgroundColor: palette.primaryTint }]}>
+                            <Text style={[styles.badgeText, { color: palette.primaryDark }]}>
+                              {category.badgeLabel}
+                            </Text>
+                          </View>
+                        )}
                         <Text style={[styles.txTimeText, { color: palette.subtle }]}>
                           {tx.time}
                         </Text>
@@ -344,16 +313,6 @@ export default function TransactionsHistoryScreen() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1 },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-  },
-  screenTitle: { ...type.heading, fontSize: 18, fontWeight: '700', flex: 1, textAlign: 'center' },
-  spacer: { width: 48 },
   controlsSection: {
     paddingHorizontal: 16,
     paddingTop: 12,
@@ -383,15 +342,6 @@ const styles = StyleSheet.create({
   },
   clearSearchText: { fontSize: 14, fontWeight: '700' },
   filterRow: { gap: 8, paddingVertical: 2 },
-  filterChip: {
-    minHeight: 38,
-    paddingHorizontal: 12,
-    borderRadius: 18,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  filterChipText: { ...type.captionBold, fontSize: 12 },
   summaryBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -402,8 +352,11 @@ const styles = StyleSheet.create({
   summaryTotal: { ...type.bodyBold, fontSize: 14 },
   listContent: { padding: 16, gap: 18, paddingBottom: 36 },
   dateGroup: { gap: 8 },
+  // A day with both income and spending has a long total, which moves below the date when needed.
   dateHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: 12,
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 4,

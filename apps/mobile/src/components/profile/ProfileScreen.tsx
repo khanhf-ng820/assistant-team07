@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StyledIcon } from '../AppIcon';
-import { BackButton } from '../BackButton';
+import { Header } from '../Header';
 import { useOptionalAuth } from '../../auth/AuthContext';
 import { useOptionalLedger } from '../../context/LedgerContext';
 import { useOptionalNotifications } from '../../context/NotificationContext';
@@ -95,24 +95,22 @@ export function ProfileScreen({
   return (
     <SafeAreaView testID="profile-screen" edges={['top', 'bottom']} style={styles.safeArea}>
       {/* Top Bar */}
-      <View style={styles.header}>
-        <BackButton onPress={onBack} testID="profile-back-button" />
-
-        <Text accessibilityRole="header" style={styles.headerTitle}>
-          Thông tin cá nhân
-        </Text>
-
-        <PressableScale
-          testID="profile-edit-button"
-          accessibilityRole="button"
-          accessibilityLabel="Sửa thông tin cá nhân"
-          onPress={() => setIsEditModalOpen(true)}
-          hitSlop={8}
-          style={({ pressed }) => [styles.editButton, pressed && styles.pressed]}
-        >
-          <Text style={styles.editButtonText}>Sửa</Text>
-        </PressableScale>
-      </View>
+      <Header
+        title="Thông tin cá nhân"
+        onBack={onBack}
+        backTestID="profile-back-button"
+        rightAction={
+          <PressableScale
+            testID="profile-edit-button"
+            accessibilityRole="button"
+            accessibilityLabel="Sửa thông tin cá nhân"
+            onPress={() => setIsEditModalOpen(true)}
+            style={styles.editButton}
+          >
+            <Text style={styles.editButtonText}>Sửa</Text>
+          </PressableScale>
+        }
+      />
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
@@ -311,20 +309,6 @@ const createStyles = (palette: ThemePalette) => StyleSheet.create({
     flex: 1,
     backgroundColor: palette.background,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: palette.border,
-  },
-  headerTitle: {
-    ...typography.heading,
-    color: palette.text,
-    fontWeight: '700',
-  },
   editButton: {
     minWidth: 48,
     minHeight: 48,
@@ -366,9 +350,14 @@ const createStyles = (palette: ThemePalette) => StyleSheet.create({
     ...typography.heading,
     color: palette.text,
     fontWeight: '700',
+    // Some Android fonts measure hugging text too narrow and drop its last word; full width avoids that.
+    alignSelf: 'stretch',
+    textAlign: 'center',
   },
   schoolSubtitle: {
     ...typography.caption,
+    alignSelf: 'stretch',
+    textAlign: 'center',
     color: palette.textSecondary,
   },
   sectionTitle: {

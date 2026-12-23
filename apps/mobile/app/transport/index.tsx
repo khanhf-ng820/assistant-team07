@@ -11,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { BackButton } from '../../src/components/BackButton';
+import { Header } from '../../src/components/Header';
 import type { TransportPlaceSuggestion } from '../../src/api/contracts';
 import { ApiError } from '../../src/api/errors';
 import { useAuth } from '../../src/auth/AuthContext';
@@ -77,6 +77,7 @@ function PlaceInputSection({
   const [searchError, setSearchError] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
   const skipNextSearchRef = useRef(false);
+  const [showCoordinates, setShowCoordinates] = useState(false);
 
   const runSearch = useCallback(
     async (query: string) => {
@@ -286,32 +287,54 @@ function PlaceInputSection({
         })}
       </View>
 
-      <View style={styles.coordRow}>
-        <View style={styles.coordField}>
-          <Text style={styles.inputLabel}>Vĩ độ</Text>
-          <TextInput
-            value={pointState.latText}
-            onChangeText={(text) =>
-              onChangePointState({ ...pointState, latText: text, label: '' })
-            }
-            keyboardType="numeric"
-            style={styles.input}
-            testID={`${testIdPrefix}-lat-input`}
-          />
-        </View>
-        <View style={styles.coordField}>
-          <Text style={styles.inputLabel}>Kinh độ</Text>
-          <TextInput
-            value={pointState.lngText}
-            onChangeText={(text) =>
-              onChangePointState({ ...pointState, lngText: text, label: '' })
-            }
-            keyboardType="numeric"
-            style={styles.input}
-            testID={`${testIdPrefix}-lng-input`}
-          />
-        </View>
+      <View style={styles.selectedRow}>
+        <Text style={styles.selectedText} testID={`${testIdPrefix}-selected`}>
+          {pointState.label ? (
+            <>Đang chọn: <Text style={styles.selectedName}>{pointState.label}</Text></>
+          ) : pointState.latText.trim() && pointState.lngText.trim() ? (
+            'Đang dùng tọa độ tự nhập'
+          ) : (
+            'Chưa chọn địa điểm'
+          )}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: showCoordinates }}
+          onPress={() => setShowCoordinates((shown) => !shown)}
+          style={styles.coordToggle}
+          testID={`${testIdPrefix}-coordinates-toggle`}
+        >
+          <Text style={styles.coordToggleText}>{showCoordinates ? 'Ẩn tọa độ' : 'Nhập tọa độ'}</Text>
+        </Pressable>
       </View>
+      {showCoordinates ? (
+        <View style={styles.coordRow}>
+          <View style={styles.coordField}>
+            <Text style={styles.inputLabel}>Vĩ độ</Text>
+            <TextInput
+              value={pointState.latText}
+              onChangeText={(text) =>
+                onChangePointState({ ...pointState, latText: text, label: '' })
+              }
+              keyboardType="numeric"
+              style={styles.input}
+              testID={`${testIdPrefix}-lat-input`}
+            />
+          </View>
+          <View style={styles.coordField}>
+            <Text style={styles.inputLabel}>Kinh độ</Text>
+            <TextInput
+              value={pointState.lngText}
+              onChangeText={(text) =>
+                onChangePointState({ ...pointState, lngText: text, label: '' })
+              }
+              keyboardType="numeric"
+              style={styles.input}
+              testID={`${testIdPrefix}-lng-input`}
+            />
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -377,7 +400,7 @@ export default function TransportInputScreen() {
       ? { lat: existing.lat, lng: existing.lng }
       : parseCoordinateInput(originState.latText, originState.lngText, null);
     if (!coords) {
-      setPlaceNotice('Nhập tọa độ điểm đi hợp lệ trước khi lưu địa điểm.');
+      setPlaceNotice('Hãy chọn điểm đi trước khi lưu địa điểm.');
       return;
     }
     const result = savePlace(
@@ -416,7 +439,7 @@ export default function TransportInputScreen() {
       destState.label
     );
     if (!origin || !destination) {
-      setValidationError('Vui lòng nhập tọa độ hợp lệ (vĩ độ -90..90, kinh độ -180..180).');
+      setValidationError('Hãy chọn điểm đi và điểm đến. Nếu tự nhập tọa độ, vĩ độ từ -90 đến 90, kinh độ từ -180 đến 180.');
       return;
     }
 
@@ -441,11 +464,7 @@ export default function TransportInputScreen() {
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
-      <View style={styles.topBar}>
-        <BackButton onPress={() => router.back()} testID="transport-input-back" />
-        <Text style={styles.screenTitle}>Tìm đường tiết kiệm</Text>
-        <View style={styles.spacer} />
-      </View>
+      <Header title="Tìm đường tiết kiệm" onBack={() => router.back()} backTestID="transport-input-back" />
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
@@ -571,7 +590,7 @@ export default function TransportInputScreen() {
               value={commuterPreferences.isStudent}
               onValueChange={(value) => updateCommuterPreferences({ isStudent: value })}
               trackColor={{ false: colors.borderStrong, true: colors.primary }}
-              thumbColor={colors.surface}
+              thumbColor="#FFFFFF"
               testID="transport-student-toggle"
             />
           </View>
@@ -584,7 +603,7 @@ export default function TransportInputScreen() {
               value={commuterPreferences.hasBusMonthlyPass}
               onValueChange={(value) => updateCommuterPreferences({ hasBusMonthlyPass: value })}
               trackColor={{ false: colors.borderStrong, true: colors.primary }}
-              thumbColor={colors.surface}
+              thumbColor="#FFFFFF"
               testID="transport-bus-pass-toggle"
             />
           </View>
@@ -597,42 +616,44 @@ export default function TransportInputScreen() {
               value={commuterPreferences.hasMetroMonthlyPass}
               onValueChange={(value) => updateCommuterPreferences({ hasMetroMonthlyPass: value })}
               trackColor={{ false: colors.borderStrong, true: colors.primary }}
-              thumbColor={colors.surface}
+              thumbColor="#FFFFFF"
               testID="transport-metro-pass-toggle"
             />
           </View>
         </View>
 
-        <View style={[styles.card, styles.toggleRow]}>
-          <View style={styles.toggleTextGroup}>
-            <Text style={styles.toggleTitle}>Trời đang mưa</Text>
-            <Text style={styles.toggleSubtitle}>
-              Thêm cảnh báo thời tiết khi gợi ý đi bộ
-            </Text>
+        <View style={styles.card}>
+          <Text style={styles.sectionLabel}>Chuyến đi này</Text>
+          <View style={styles.toggleRow}>
+            <View style={styles.toggleTextGroup}>
+              <Text style={styles.toggleTitle}>Trời đang mưa</Text>
+              <Text style={styles.toggleSubtitle}>
+                Thêm cảnh báo thời tiết khi gợi ý đi bộ
+              </Text>
+            </View>
+            <Switch
+              value={isRaining}
+              onValueChange={setIsRaining}
+              trackColor={{ false: colors.borderStrong, true: colors.primary }}
+              thumbColor="#FFFFFF"
+              testID="transport-rain-toggle"
+            />
           </View>
-          <Switch
-            value={isRaining}
-            onValueChange={setIsRaining}
-            trackColor={{ false: colors.borderStrong, true: colors.primary }}
-            thumbColor={colors.surface}
-            testID="transport-rain-toggle"
-          />
-        </View>
-
-        <View style={[styles.card, styles.toggleRow]}>
-          <View style={styles.toggleTextGroup}>
-            <Text style={styles.toggleTitle}>Cần đi gấp</Text>
-            <Text style={styles.toggleSubtitle}>
-              Ưu tiên phương án nhanh nhất trong hạn mức
-            </Text>
+          <View style={styles.toggleRow}>
+            <View style={styles.toggleTextGroup}>
+              <Text style={styles.toggleTitle}>Cần đi gấp</Text>
+              <Text style={styles.toggleSubtitle}>
+                Ưu tiên phương án nhanh nhất trong hạn mức
+              </Text>
+            </View>
+            <Switch
+              value={isUrgent}
+              onValueChange={setIsUrgent}
+              trackColor={{ false: colors.borderStrong, true: colors.primary }}
+              thumbColor="#FFFFFF"
+              testID="transport-urgent-toggle"
+            />
           </View>
-          <Switch
-            value={isUrgent}
-            onValueChange={setIsUrgent}
-            trackColor={{ false: colors.borderStrong, true: colors.primary }}
-            thumbColor={colors.surface}
-            testID="transport-urgent-toggle"
-          />
         </View>
 
         {displayError ? (
@@ -668,18 +689,6 @@ export default function TransportInputScreen() {
 
 const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderSubtle,
-    backgroundColor: colors.surface,
-  },
-  screenTitle: { ...typography.heading, color: colors.text, fontSize: 18, fontWeight: '700', flex: 1, textAlign: 'center' },
-  spacer: { width: 48 },
   scrollContent: { padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxl },
   card: {
     backgroundColor: colors.surface,
@@ -754,6 +763,11 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
   },
   chipText: { ...typography.captionBold, color: colors.textSecondary },
   chipTextActive: { color: colors.primary },
+  selectedRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  selectedText: { ...typography.caption, color: colors.textSecondary, flex: 1 },
+  selectedName: { ...typography.captionBold, color: colors.text },
+  coordToggle: { minHeight: 48, justifyContent: 'center' },
+  coordToggleText: { ...typography.captionBold, color: colors.primary },
   coordRow: { flexDirection: 'row', gap: spacing.md },
   coordField: { flex: 1, gap: spacing.xs },
   inputLabel: { ...typography.caption, color: colors.textSecondary },

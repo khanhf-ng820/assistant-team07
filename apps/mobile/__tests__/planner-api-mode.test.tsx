@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import { Text } from 'react-native';
 import type { BudgetSummaryResponse, ChatAction, GoalResponse, TransactionCreate } from '../src/api/contracts';
 import { ApiError } from '../src/api/errors';
+import StatsScreen from '../app/(tabs)/stats';
 import { AuthProvider } from '../src/auth/AuthContext';
 import { AiChatboxScreen } from '../src/components/ai-chat/AiChatboxScreen';
 import { NotificationInboxScreen } from '../src/components/notifications/NotificationInboxScreen';
@@ -9,6 +10,7 @@ import { HabitSuggestionList } from '../src/components/planner/HabitSuggestionLi
 import { PlanPostingNotice } from '../src/components/planner/PlanPostingNotice';
 import { WelcomeSetupScreen } from '../src/components/session/WelcomeSetupScreen';
 import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
+import { useVoiceCapture, VoiceCaptureProvider } from '../src/context/VoiceCaptureContext';
 import { PlannerProvider, usePlanner } from '../src/planner/PlannerContext';
 import { cancelPlannerReminders } from '../src/planner/reminders';
 import { EMPTY_PLANNER_DATA, type Habit, type PlannedEntry, type PlannerData } from '../src/planner/types';
@@ -21,7 +23,11 @@ import { useSession } from './helpers/session';
 
 const mockPush = jest.fn();
 const mockRouter = { push: mockPush };
-jest.mock('expo-router', () => ({ useRouter: () => mockRouter }));
+jest.mock('expo-router', () => ({
+  useRouter: () => mockRouter,
+  usePathname: () => '/stats',
+  useFocusEffect: (effect: () => void | (() => void)) => jest.requireActual<typeof import('react')>('react').useEffect(effect, [effect]),
+}));
 
 jest.mock('../src/planner/reminders', () => ({
   ...jest.requireActual<object>('../src/planner/reminders'),
@@ -349,6 +355,21 @@ describe('session changes', () => {
     expect(session().profile.fullName).toBe(DEFAULT_STUDENT_PROFILE.fullName);
   });
 
+  it('remembers a sign-out made on Thống kê as well', async () => {
+    save();
+    const client = makeClient({
+      getHabitSuggestion: jest.fn(async () => ({ suggestion: null })),
+      listPendingCaptures: jest.fn(async () => ({ items: [], total_count: 0, total_amount: 0 })),
+    } as unknown as Partial<CarentaApiClient>);
+    const { runtime, signOut, signIn } = makeRuntime(client);
+    await render(app(runtime, <PlannerProvider><StatsScreen /></PlannerProvider>));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Đăng xuất' }));
+    expect(await screen.findByTestId('sign-in-gate')).toBeVisible();
+    expect(signOut).toHaveBeenCalledTimes(1);
+    await act(async () => signIn());
+    expect(await screen.findByTestId('needs-setup')).toHaveTextContent('true');
+  });
+
   it('stays in the app when the server session could not be cleared', async () => {
     save();
     const { runtime, signOut } = makeRuntime(makeClient());
@@ -412,6 +433,36 @@ describe('actions proposed by Gemini', () => {
     await chat([{ type: 'navigate', route: '/transport', destination: 'Bến Thành' }]);
     expect(mockPush).toHaveBeenCalledTimes(1);
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/transport', params: { destination: 'Bến Thành' } });
+  });
+
+  it('records by voice over the chat instead of leaving it', async () => {
+    save();
+    function VoiceState() {
+      return <Text testID="voice-open">{String(useVoiceCapture().isVoiceCaptureOpen)}</Text>;
+    }
+    await render(
+      app(makeRuntime(makeClient()).runtime, (
+        <PlannerProvider><VoiceCaptureProvider><VoiceState /><AiChatboxScreen onBack={jest.fn()} /></VoiceCaptureProvider></PlannerProvider>
+      ))
+    );
+    expect(await screen.findByTestId('ai-chat-header')).toHaveTextContent(/Trợ lý tài chính AI.*Gemini/);
+    await fireEvent.changeText(screen.getByTestId('ai-chat-input'), 'mở ghi âm');
+    await fireEvent.press(screen.getByTestId('ai-chat-send-button'));
+    await waitFor(() => expect(screen.getByTestId('voice-open')).toHaveTextContent('true'));
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('sends a message once when Android reports the Enter key twice', async () => {
+    await chat([]);
+    const input = screen.getByTestId('ai-chat-input');
+    await fireEvent.changeText(input, 'ăn phở 45k');
+    const { onSubmitEditing } = input.props;
+    await act(async () => {
+      onSubmitEditing();
+      onSubmitEditing();
+    });
+    expect(screen.getAllByText('ăn phở 45k')).toHaveLength(1);
+    expect(screen.getAllByTestId('action-card-record')).toHaveLength(1);
   });
 
   it('waits for confirmation before changing a habit', async () => {

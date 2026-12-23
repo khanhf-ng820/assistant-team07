@@ -47,7 +47,7 @@ function expectPaletteStyles(palette: ThemePalette) {
     palette.background
   );
   expect(StyleSheet.flatten(screen.getByTestId('notifications-filter-all').props.style).backgroundColor).toBe(
-    palette.primary
+    palette.primaryTint
   );
   expect(StyleSheet.flatten(screen.getByTestId('notifications-filter-unread').props.style).backgroundColor).toBe(
     palette.surface
@@ -192,7 +192,7 @@ describe('NotificationInboxScreen (Issue #158)', () => {
 
     await render(
       <LedgerProvider>
-        <NotificationInboxScreen />
+        <NotificationInboxScreen onBack={jest.fn()} />
       </LedgerProvider>
     );
 

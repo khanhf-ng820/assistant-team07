@@ -11,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { BackButton } from '../src/components/BackButton';
+import { Header } from '../src/components/Header';
 import type {
   ForwardingAliasResponse,
   PendingCaptureResponse,
@@ -173,18 +173,13 @@ export default function AutoCaptureSettingsScreen() {
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea} testID="auto-capture-safe-area">
-      <View style={styles.headerRow} testID="auto-capture-header">
-        <BackButton onPress={() => router.back()} testID="auto-capture-back-button" />
-        <Text
-          accessibilityRole="header"
-          ellipsizeMode="tail"
-          numberOfLines={2}
-          style={styles.headerTitle}
-        >
-          Tự động ghi nhận đơn Shopee
-        </Text>
-        <View style={styles.headerSpacer} />
-      </View>
+      <Header
+        title="Tự động ghi nhận đơn Shopee"
+        titleLines={2}
+        onBack={() => router.back()}
+        backTestID="auto-capture-back-button"
+        testID="auto-capture-header"
+      />
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
@@ -361,30 +356,6 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  headerTitle: {
-    ...type.subheading,
-    fontWeight: '700',
-    color: colors.text,
-    flex: 1,
-    flexShrink: 1,
-    minWidth: 0,
-    textAlign: 'center',
-  },
-  headerSpacer: {
-    width: 48,
-    flexShrink: 0,
   },
   scrollContent: {
     padding: spacing.md,

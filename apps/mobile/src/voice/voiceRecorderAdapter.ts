@@ -145,6 +145,15 @@ function getVoiceRecordingOptions() {
 /**
  * Wraps `expo-audio` recording hooks and SDK 58 `File` cleanup behind `VoiceRecorderAdapter`.
  */
+/** Reads from a native recorder that may already be released; undefined then. */
+function whileAlive<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
+}
+
 export function useExpoVoiceRecorderAdapter(): VoiceRecorderAdapter {
   const {
     getRecordingPermissionsAsync,
@@ -224,21 +233,22 @@ export function useExpoVoiceRecorderAdapter(): VoiceRecorderAdapter {
 
   const cancel = useCallback(async () => {
     const currentRecorder = recorderRef.current;
+    // Closing the sheet releases the native recorder, and a released one throws on every access.
+    const uriBeforeStop = whileAlive(() => currentRecorder.uri) ?? recorderStateRef.current.url;
     const isActive =
       activeSessionRef.current ||
-      currentRecorder.isRecording ||
+      whileAlive(() => currentRecorder.isRecording) ||
       recorderStateRef.current.isRecording;
 
     try {
-      if (isActive) {
-        await currentRecorder.stop().catch(() => {});
-      }
+      if (isActive) await currentRecorder.stop();
+    } catch {
+      // Already stopped by the release; the file below still has to go.
     } finally {
       activeSessionRef.current = false;
       startedAtMsRef.current = null;
       await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
-      const uri = currentRecorder.uri ?? recorderStateRef.current.url;
-      deleteTempRecording(uri);
+      deleteTempRecording(whileAlive(() => currentRecorder.uri) ?? uriBeforeStop);
     }
   }, [setAudioModeAsync]);
 
@@ -247,7 +257,7 @@ export function useExpoVoiceRecorderAdapter(): VoiceRecorderAdapter {
       const currentRecorder = recorderRef.current;
       const isActive =
         activeSessionRef.current ||
-        currentRecorder.isRecording ||
+        whileAlive(() => currentRecorder.isRecording) ||
         recorderStateRef.current.isRecording;
 
       if (!isActive) {
@@ -256,8 +266,9 @@ export function useExpoVoiceRecorderAdapter(): VoiceRecorderAdapter {
 
       activeSessionRef.current = false;
       startedAtMsRef.current = null;
-      const uri = currentRecorder.uri ?? recorderStateRef.current.url;
-      void Promise.resolve(currentRecorder.stop())
+      const uri = whileAlive(() => currentRecorder.uri) ?? recorderStateRef.current.url;
+      void Promise.resolve()
+        .then(() => currentRecorder.stop())
         .catch(() => {})
         .finally(() => {
           void setAudioModeAsync({ allowsRecording: false }).catch(() => {});

@@ -2,7 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { type AppIconName, StyledIcon } from '../AppIcon';
-import { BackButton } from '../BackButton';
+import { FilterChip } from '../FilterChip';
+import { Header } from '../Header';
 import { useOptionalLedger } from '../../context/LedgerContext';
 import { useThemeMode } from '../../context/ThemeContext';
 import {
@@ -123,37 +124,24 @@ export function NotificationInboxScreen({
   return (
     <SafeAreaView testID="notifications-screen" edges={['top', 'bottom']} style={styles.safeArea}>
       {/* Top Bar */}
-      <View style={styles.header}>
-        <BackButton onPress={onBack} testID="notifications-back-button" />
-
-        <Text accessibilityRole="header" style={styles.headerTitle}>
-          Thông báo
-        </Text>
-
-        <PressableScale
-          testID="notifications-mark-all-read"
-          accessibilityRole="button"
-          accessibilityLabel="Đánh dấu tất cả thông báo đã đọc"
-          accessibilityState={{ disabled: unreadCount === 0 }}
-          disabled={unreadCount === 0}
-          onPress={handleMarkAllRead}
-          hitSlop={8}
-          style={({ pressed }) => [
-            styles.markReadButton,
-            unreadCount === 0 && styles.markReadDisabled,
-            pressed && styles.pressed,
-          ]}
-        >
-          <Text
-            style={[
-              styles.markReadText,
-              unreadCount === 0 && styles.markReadTextDisabled,
-            ]}
+      <Header
+        title="Thông báo"
+        onBack={onBack}
+        backTestID="notifications-back-button"
+        rightAction={
+          <PressableScale
+            testID="notifications-mark-all-read"
+            accessibilityRole="button"
+            accessibilityLabel="Đánh dấu tất cả thông báo đã đọc"
+            accessibilityState={{ disabled: unreadCount === 0 }}
+            disabled={unreadCount === 0}
+            onPress={handleMarkAllRead}
+            style={[styles.markReadButton, unreadCount === 0 && styles.markReadDisabled]}
           >
-            Đánh dấu đã đọc
-          </Text>
-        </PressableScale>
-      </View>
+            <Text style={[styles.markReadText, unreadCount === 0 && styles.markReadTextDisabled]}>Đã đọc</Text>
+          </PressableScale>
+        }
+      />
 
       {/* Filter Tabs */}
       <View accessibilityRole="tablist" style={styles.filterBar}>
@@ -162,33 +150,17 @@ export function NotificationInboxScreen({
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.filterScrollContent}
         >
-          {FILTER_TABS.map((tab) => {
-            const isSelected = selectedFilter === tab.key;
-            return (
-              <PressableScale
-                key={tab.key}
-                testID={`notifications-filter-${tab.key}`}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: isSelected }}
-                accessibilityLabel={
-                  tab.key === 'unread' ? `Chưa đọc (${unreadCount})` : tab.label
-                }
-                onPress={() => setSelectedFilter(tab.key)}
-                style={[styles.filterPill, isSelected && styles.filterPillActive]}
-              >
-                <Text
-                  style={[
-                    styles.filterPillText,
-                    isSelected && styles.filterPillTextActive,
-                  ]}
-                >
-                  {tab.key === 'unread' && unreadCount > 0
-                    ? `${tab.label} (${unreadCount})`
-                    : tab.label}
-                </Text>
-              </PressableScale>
-            );
-          })}
+          {FILTER_TABS.map((tab) => (
+            <FilterChip
+              key={tab.key}
+              testID={`notifications-filter-${tab.key}`}
+              role="tab"
+              label={tab.key === 'unread' && unreadCount > 0 ? `${tab.label} (${unreadCount})` : tab.label}
+              accessibilityLabel={tab.key === 'unread' ? `Chưa đọc (${unreadCount})` : tab.label}
+              selected={selectedFilter === tab.key}
+              onPress={() => setSelectedFilter(tab.key)}
+            />
+          ))}
         </ScrollView>
       </View>
 
@@ -269,20 +241,6 @@ function createStyles(palette: ThemePalette) {
       flex: 1,
       backgroundColor: palette.background,
     },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: spacing.lg,
-      paddingVertical: spacing.sm,
-      borderBottomWidth: 1,
-      borderBottomColor: palette.border,
-    },
-    headerTitle: {
-      ...typography.heading,
-      color: palette.text,
-      fontWeight: '700',
-    },
     markReadButton: {
       minWidth: 48,
       minHeight: 48,
@@ -308,28 +266,6 @@ function createStyles(palette: ThemePalette) {
     filterScrollContent: {
       paddingHorizontal: spacing.lg,
       gap: spacing.sm,
-    },
-    filterPill: {
-      minWidth: 48,
-      minHeight: 48,
-      paddingHorizontal: spacing.lg,
-      borderRadius: radius.full,
-      backgroundColor: palette.surface,
-      borderWidth: 1,
-      borderColor: palette.border,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    filterPillActive: {
-      backgroundColor: palette.primary,
-      borderColor: palette.primary,
-    },
-    filterPillText: {
-      ...typography.bodyBold,
-      color: palette.textSecondary,
-    },
-    filterPillTextActive: {
-      color: palette.onPrimary,
     },
     scrollContent: {
       padding: spacing.lg,

@@ -75,8 +75,8 @@ export function ApiHealthCheck({ checkHealth }: ApiHealthCheckProps = {}) {
 }
 
 const makeStyles = (colors: ComponentColors) => StyleSheet.create({
-  panel: { backgroundColor: colors.surface, borderRadius: 16, padding: 20, gap: 16, borderWidth: 1, borderColor: colors.border },
-  heading: { ...type.heading, color: colors.text },
+  panel: { backgroundColor: colors.surface, borderRadius: 16, padding: 16, gap: 12, borderWidth: 1, borderColor: colors.border },
+  heading: { ...type.bodyBold, fontSize: 16, color: colors.text },
   body: { ...type.body, color: colors.muted },
   button: { minHeight: 48, backgroundColor: colors.primary, borderRadius: 12, alignItems: 'center', justifyContent: 'center', padding: 12 },
   disabled: { opacity: 0.5 },

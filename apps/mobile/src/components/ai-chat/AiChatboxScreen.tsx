@@ -11,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { BackButton } from '../BackButton';
+import { Header } from '../Header';
 import {
   ACTION_CHAT_PROMPTS,
   type AiChatMessage,
@@ -72,6 +72,12 @@ export function AiChatboxScreen({
     buildWelcomeMessage(userName),
   ]);
   const [draftInput, setDraftInput] = useState('');
+  // Android can report one Enter press twice before the next render, so sending reads and clears this.
+  const draftRef = useRef('');
+  const changeDraft = (text: string) => {
+    draftRef.current = text;
+    setDraftInput(text);
+  };
   const [pending, setPending] = useState<ChatConsentPrompt | null>(null);
   const [grants, setGrants] = useState<ChatScope[]>([]);
   const [busy, setBusy] = useState(false);
@@ -190,7 +196,7 @@ export function AiChatboxScreen({
       statusLabel: 'Đã gửi',
     };
     setMessages((prev) => [...prev, userMessage]);
-    setDraftInput('');
+    changeDraft('');
     setError(null);
     if (actOn(trimmed)) return;
     if (!client) {
@@ -216,7 +222,7 @@ export function AiChatboxScreen({
       } catch (err) {
         if (!signal.aborted) {
           setMessages((prev) => prev.filter((message) => message.id !== userMessage.id));
-          setDraftInput(trimmed);
+          changeDraft(trimmed);
         }
         throw err;
       }
@@ -236,7 +242,7 @@ export function AiChatboxScreen({
     setOpenRequest(null);
     if (!client) {
       setMessages([buildWelcomeMessage(userName)]);
-      setDraftInput('');
+      changeDraft('');
       return;
     }
     await runRequest(async (signal) => {
@@ -246,7 +252,7 @@ export function AiChatboxScreen({
       setPending(null);
       setGrants([]);
       setMessages([buildWelcomeMessage(userName)]);
-      setDraftInput('');
+      changeDraft('');
     });
   };
 
@@ -255,24 +261,23 @@ export function AiChatboxScreen({
 
   return (
     <SafeAreaView testID="ai-chat-screen" edges={['top', 'bottom']} style={styles.safeArea}>
-      {/* Top Bar */}
-      <View style={styles.header}>
-        <BackButton onPress={onBack} testID="ai-chat-back-button" />
-
-        <View style={styles.headerCenter}>
-          <Text accessibilityRole="header" style={styles.headerTitle}>
-            Trợ lý tài chính AI
-          </Text>
+      <Header
+        title="Trợ lý tài chính AI"
+        subtitle={
           <View style={styles.statusRow}>
             <View style={styles.onlineDot} />
             <Text style={styles.onlineLabel}>{client ? 'Gemini' : isAvailable ? 'Trợ lý trên máy' : 'Chưa kết nối'}</Text>
           </View>
-        </View>
-
-        <PressableScale testID="ai-chat-reset" accessibilityRole="button" accessibilityLabel="Thu hồi quyền và tạo cuộc trò chuyện mới" disabled={!isAvailable || busy} onPress={() => void resetChat()} style={styles.resetButton}>
-          <Text style={styles.resetLabel}>Mới</Text>
-        </PressableScale>
-      </View>
+        }
+        onBack={onBack}
+        backTestID="ai-chat-back-button"
+        testID="ai-chat-header"
+        rightAction={
+          <PressableScale testID="ai-chat-reset" accessibilityRole="button" accessibilityLabel="Thu hồi quyền và tạo cuộc trò chuyện mới" disabled={!isAvailable || busy} onPress={() => void resetChat()} style={styles.resetButton}>
+            <Text style={styles.resetLabel}>Mới</Text>
+          </PressableScale>
+        }
+      />
 
       {grants.length > 0 && (
         <View style={styles.permissionBanner}>
@@ -374,11 +379,13 @@ export function AiChatboxScreen({
                 value={draftInput}
                 editable={canInteract}
                 maxLength={2000}
-                onChangeText={setDraftInput}
+                multiline
+                submitBehavior="submit"
+                onChangeText={changeDraft}
                 placeholder="Nhắn cho trợ lý..."
                 placeholderTextColor={palette.textSecondary}
                 returnKeyType="send"
-                onSubmitEditing={() => void submitQuestion(draftInput)}
+                onSubmitEditing={() => void submitQuestion(draftRef.current)}
                 style={styles.input}
               />
               <PressableScale
@@ -387,7 +394,7 @@ export function AiChatboxScreen({
                 accessibilityLabel="Gửi câu hỏi"
                 accessibilityState={{ disabled: !canSend }}
                 disabled={!canSend}
-                onPress={() => void submitQuestion(draftInput)}
+                onPress={() => void submitQuestion(draftRef.current)}
                 style={({ pressed }) => [
                   styles.sendButton,
                   !canSend && styles.sendButtonDisabled,
@@ -420,27 +427,10 @@ const createStyles = (palette: ThemePalette) => StyleSheet.create({
   flexContainer: {
     flex: 1,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: palette.border,
-  },
-  headerCenter: {
-    alignItems: 'center',
-    gap: 2,
-  },
-  headerTitle: {
-    ...typography.heading,
-    color: palette.text,
-    fontWeight: '700',
-  },
   statusRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: spacing.xs,
   },
   onlineDot: {
@@ -535,7 +525,8 @@ const createStyles = (palette: ThemePalette) => StyleSheet.create({
   input: {
     flex: 1,
     minHeight: 48,
-    borderRadius: radius.full,
+    maxHeight: 120,
+    borderRadius: 24,
     backgroundColor: palette.background,
     borderWidth: 1,
     borderColor: palette.border,

@@ -296,7 +296,8 @@ it('adapts habit suggestion card, buttons, and preference switch to dark mode an
   expect(StyleSheet.flatten(screen.getByText('Bỏ qua').props.style).color).toBe(darkColors.muted);
   expect(reminderSwitch.props.tintColor).toBe(darkColors.borderStrong);
   expect(reminderSwitch.props.onTintColor).toBe(darkColors.primary);
-  expect(reminderSwitch.props.thumbTintColor).toBe(darkColors.surface);
+  // The knob stays white: in the card's own dark color it would disappear.
+  expect(reminderSwitch.props.thumbTintColor).toBe('#FFFFFF');
 
   // Switch to light mode at runtime without remounting
   await fireEvent.press(screen.getByTestId('theme-toggle-button'));

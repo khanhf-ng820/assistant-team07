@@ -99,7 +99,7 @@ it('previews and saves a manual expense on the selected date', async () => {
   await fireEvent.press(screen.getByTestId('calendar-cell-2024-06-12'));
   expect(screen.getByTestId('selected-day-label')).toHaveTextContent('Thứ Tư, 12 tháng 6, 2024');
   expect(screen.getByText('Vở bài tập')).toBeVisible();
-  expect(screen.getByText('Học tập')).toBeVisible();
+  expect(screen.getByText(/^Học tập · /)).toBeVisible();
   expect(screen.getByText('1 khoản chi')).toBeVisible();
   expect(screen.getByTestId('day-total-amount')).toHaveTextContent('37.000 ₫');
 });
