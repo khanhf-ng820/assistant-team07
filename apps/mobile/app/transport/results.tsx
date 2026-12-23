@@ -154,8 +154,8 @@ export default function TransportResultsScreen() {
                 style={styles.optionCard}
                 testID={`transport-option-card-${opt.id}`}
               >
-                <View style={styles.optionHeader}>
-                  <View>
+                <View style={styles.optionHeader} testID={`transport-option-header-${opt.id}`}>
+                  <View style={styles.optionTitleBlock} testID={`transport-option-title-${opt.id}`}>
                     <Text style={styles.optionTitle}>{opt.title}</Text>
                     <Text style={styles.optionMeta}>
                       {opt.distance_meters} m · {opt.duration_minutes} phút
@@ -310,7 +310,7 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  budgetLabel: { ...typography.bodyBold, color: colors.primaryDark },
+  budgetLabel: { ...typography.bodyBold, color: colors.primaryDark, flex: 1 },
   budgetAmount: { ...typography.heading, color: colors.primary },
   recommendationCard: {
     backgroundColor: colors.surface,
@@ -321,8 +321,8 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     gap: spacing.sm,
     ...shadows.sm,
   },
-  recommendationHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  recommendationTitle: { ...typography.subheading, color: colors.text },
+  recommendationHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  recommendationTitle: { ...typography.subheading, color: colors.text, flex: 1 },
   fallbackTag: {
     ...typography.captionBold,
     color: colors.textSecondary,
@@ -349,10 +349,20 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     gap: spacing.md,
     ...shadows.sm,
   },
-  optionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
+  // Route names and price ranges are both long. The name wraps next to a short price; a price range
+  // that no longer fits beside it moves to its own line instead of leaving the card.
+  optionHeader: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    columnGap: spacing.md,
+    rowGap: spacing.xs,
+  },
+  optionTitleBlock: { flexGrow: 1, flexShrink: 1, flexBasis: 150, minWidth: 0 },
   optionTitle: { ...typography.subheading, color: colors.text },
   optionMeta: { ...typography.caption, color: colors.textSecondary, marginTop: 2 },
-  optionFare: { ...typography.heading, color: colors.primary },
+  optionFare: { ...typography.heading, color: colors.primary, maxWidth: '100%' },
   badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   fitBadge: {
     paddingHorizontal: spacing.sm,

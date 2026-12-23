@@ -402,8 +402,11 @@ const styles = StyleSheet.create({
   summaryTotal: { ...type.bodyBold, fontSize: 14 },
   listContent: { padding: 16, gap: 18, paddingBottom: 36 },
   dateGroup: { gap: 8 },
+  // A day with both income and spending has a long total, which moves below the date when needed.
   dateHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: 12,
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 4,

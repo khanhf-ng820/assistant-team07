@@ -1,5 +1,5 @@
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
-import { Linking, Platform } from 'react-native';
+import { Linking, Platform, StyleSheet } from 'react-native';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
 import MenuScreen from '../app/(tabs)/index';
@@ -230,6 +230,13 @@ describe('Transport Recommendation flow (#128)', () => {
     expect(screen.getByTestId('transport-option-card-walk')).toBeVisible();
     expect(screen.getByText('0 ₫')).toBeVisible();
     expect(screen.getByText('1739 m · 23 phút')).toBeVisible();
+
+    // A long route name must give way to the price instead of pushing it out of the card.
+    const header = screen.getByTestId('transport-option-header-walk');
+    expect(StyleSheet.flatten(header.props.style)).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
+    expect(StyleSheet.flatten(screen.getByTestId('transport-option-title-walk').props.style)).toMatchObject({
+      flexShrink: 1, minWidth: 0,
+    });
     expect(screen.getByText('Trong hạn mức')).toBeVisible();
     expect(screen.getByText(/Trời đang mưa/)).toBeVisible();
     expect(screen.getByTestId('transport-pricing-disclaimer')).toBeVisible();
