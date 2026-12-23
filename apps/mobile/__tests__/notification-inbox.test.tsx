@@ -7,6 +7,7 @@ import { NotificationInboxScreen } from '../src/components/notifications/Notific
 import { LedgerProvider } from '../src/context/LedgerContext';
 import { ThemeProvider, useThemeMode } from '../src/context/ThemeContext';
 import {
+  buildLiveInboxItems,
   buildNotificationInboxItems,
   countUnreadNotifications,
   filterNotificationItems,
@@ -44,9 +45,6 @@ function ThemeToggleHelper() {
 function expectPaletteStyles(palette: ThemePalette) {
   expect(StyleSheet.flatten(screen.getByTestId('notifications-screen').props.style).backgroundColor).toBe(
     palette.background
-  );
-  expect(StyleSheet.flatten(screen.getByTestId('notifications-back-button').props.style).backgroundColor).toBe(
-    palette.surface
   );
   expect(StyleSheet.flatten(screen.getByTestId('notifications-filter-all').props.style).backgroundColor).toBe(
     palette.primary
@@ -272,6 +270,30 @@ describe('NotificationInboxScreen (Issue #158)', () => {
     };
     const grouped = groupNotificationItems([...items, extraEarlier]);
     expect(grouped.map((section) => section.label)).toEqual(['HÔM NAY', 'HÔM QUA', 'TRƯỚC ĐÓ']);
+  });
+
+  it('builds live items only from real ledger, goal and planner data', () => {
+    const base = {
+      today: '2026-12-23', isBudgetAvailable: true, availableBalance: 5_000_000, dailyLimitVnd: 100_000, goal: null, suggestions: [], upcoming: [], transactions: [],
+    };
+    const tx = (id: string, date: string, amount: number) => ({
+      id, date, amount, categoryId: 'food' as const, note: 'Cơm', time: '12:00', createdAt: `${date}T12:00:00Z`,
+    });
+
+    const quiet = buildLiveInboxItems(base);
+    expect(quiet.map((item) => item.id)).toEqual(['live-summary-2026-12-23', 'live-missing-2026-12-23']);
+    expect(buildLiveInboxItems({ ...base, isBudgetAvailable: false })).toEqual([]);
+    expect(countUnreadNotifications(quiet)).toBe(0);
+
+    const busy = buildLiveInboxItems({
+      ...base,
+      transactions: [tx('a', '2026-12-23', 130_000), tx('b', '2026-12-22', 35_000), tx('c', '2026-12-22', 2_000)],
+      goal: { title: 'Mua laptop', targetVnd: 15_000_000, savedVnd: 1_200_000 },
+    });
+    const body = (id: string) => busy.find((item) => item.id === id)?.body;
+    expect(body('live-over-2026-12-23')).toContain('30.000 ₫');
+    expect(body('live-goal')).toBe('Heo đất đã đạt 8% mục tiêu "Mua laptop", còn 13.800.000 ₫.');
+    expect(body('live-yesterday-2026-12-23')).toBe('Bạn đã chi 37.000 ₫ cho 2 khoản.');
   });
 
   it('adapts surfaces, text, badges, and filter pills to light mode and toggles from dark to light', async () => {

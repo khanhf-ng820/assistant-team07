@@ -61,7 +61,7 @@ describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
     expect(screen.getByText('Hôm nay')).toBeVisible();
     expect(
       screen.getByText(
-        'Chào Minh Anh! Mình có thể giúp bạn xem chi tiêu, nhắc ngân sách hoặc gợi ý tiết kiệm. Bạn cần gì hôm nay?'
+        'Chào Minh Anh! Bạn có thể nhờ mình mở tính năng, đặt lịch chi, đổi mục tiêu, ghi nhớ thói quen hoặc hỏi về chi tiêu.'
       )
     ).toBeVisible();
   });
@@ -291,7 +291,7 @@ describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
       buildAiChatReply('Chi tiêu hôm nay', { ...baseSnapshot, todaySpentVnd: 250_000 }).text
     ).toContain('vượt hạn mức ngày 50.000 ₫');
     expect(buildAiChatReply('Còn bao nhiêu ngân sách?', baseSnapshot).text).toContain(
-      'Safe-to-Spend hiện tại là 1.200.000 ₫'
+      'Số tiền bạn còn chi được là 1.200.000 ₫'
     );
     expect(buildAiChatReply('Gợi ý tiết kiệm', baseSnapshot).text).toContain('Mục tiêu "Laptop"');
     expect(

@@ -7,7 +7,9 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
-import { colors, radius, shadows, spacing, typography } from '../theme';
+import { type AppIconName, StyledIcon } from './AppIcon';
+import { type ComponentColors, useComponentColors, useThemedStyles } from '../context/ThemeContext';
+import { colors as lightColors, radius, shadows, spacing, typography } from '../theme';
 
 export type ToastType = 'success' | 'warning' | 'error' | 'info';
 
@@ -21,35 +23,35 @@ export interface ToastProps {
   testID?: string;
 }
 
-export const TOAST_BADGE_CONFIG: Record<
+export const getToastBadges = (colors: ComponentColors): Record<
   ToastType,
-  { bg: string; fg: string; icon: string; label: string }
-> = {
+  { bg: string; fg: string; icon?: AppIconName; label: string }
+> => ({
   success: {
     bg: colors.successSoft,
     fg: colors.text,
-    icon: '✓',
+    icon: 'check',
     label: 'Thành công',
   },
   warning: {
     bg: colors.warningSoft,
     fg: colors.text,
-    icon: '!',
     label: 'Cảnh báo',
   },
   error: {
     bg: colors.dangerSoft,
     fg: colors.text,
-    icon: '✕',
+    icon: 'close',
     label: 'Lỗi',
   },
   info: {
     bg: colors.primaryLight,
     fg: colors.text,
-    icon: 'ℹ',
     label: 'Thông báo',
   },
-};
+});
+
+export const TOAST_BADGE_CONFIG = getToastBadges(lightColors);
 
 export function Toast({
   visible,
@@ -60,6 +62,8 @@ export function Toast({
   style,
   testID = 'toast',
 }: ToastProps) {
+  const colors = useComponentColors();
+  const styles = useThemedStyles(makeStyles);
   useEffect(() => {
     if (visible && duration > 0 && onDismiss) {
       const timer = setTimeout(() => {
@@ -71,7 +75,7 @@ export function Toast({
 
   if (!visible) return null;
 
-  const typeConfig = TOAST_BADGE_CONFIG[type];
+  const typeConfig = getToastBadges(colors)[type];
 
   return (
     <View
@@ -85,9 +89,11 @@ export function Toast({
         testID={`${testID}-badge`}
         style={[styles.badge, { backgroundColor: typeConfig.bg }]}
       >
-        <Text style={[styles.badgeText, { color: typeConfig.fg }]}>
-          {typeConfig.icon}
-        </Text>
+        {typeConfig.icon ? (
+          <StyledIcon name={typeConfig.icon} style={[styles.badgeText, { color: typeConfig.fg }]} />
+        ) : (
+          <Text style={[styles.badgeText, { color: typeConfig.fg }]}>{type === 'warning' ? '!' : 'i'}</Text>
+        )}
       </View>
       <Text style={styles.message} numberOfLines={2}>
         {message}
@@ -107,7 +113,7 @@ export function Toast({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   container: {
     position: 'absolute',
     top: 50,

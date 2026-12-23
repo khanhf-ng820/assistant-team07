@@ -6,6 +6,7 @@ import { useThemeMode } from '../context/ThemeContext';
 import { formatVndDigits } from '../format';
 import { formatVnd, parseVnd, progressPercent, todayInVietnam } from '../savings/goal';
 import { type, type ThemePalette } from '../theme';
+import { formatShortDate } from '../types/transaction';
 import { AppIcon, type AppIconName } from './AppIcon';
 import type { GoalSaveResult } from './GoalEditorModal';
 import { PiggyIllustration, PiggyMascot } from './PiggyIllustration';
@@ -135,7 +136,7 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
                 <View style={[styles.fill, { width: `${percent}%` }]} />
               </View>
               <Text style={styles.body}>
-                trên mục tiêu {formatVnd(activeGoal.target_amount)} · hạn {activeGoal.deadline}
+                trên mục tiêu {formatVnd(activeGoal.target_amount)} · hạn {formatShortDate(activeGoal.deadline)}
               </Text>
             </View>
 
@@ -179,7 +180,7 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
           <Metric label="Hạn mức trong ngày" shortLabel="Hạn mức" value={shown(dailyBudgetLimit)} icon="target" tone={palette.accentPurple} />
         </View>
 
-        <Text accessibilityRole="header" style={styles.heading}>Quỹ được bảo vệ (Protected Funds)</Text>
+        <Text accessibilityRole="header" style={styles.heading}>Quỹ được bảo vệ</Text>
         <View testID="protected-funds-card" style={styles.protectedCard}>
           <BreakdownRow label="Đã đút heo" value={shown(savingsAllocated)} />
           <BreakdownRow label="Dự phòng tiết kiệm kỳ này" value={shown(savingsReserved)} />

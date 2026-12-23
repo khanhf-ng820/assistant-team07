@@ -1,34 +1,51 @@
 import { useEffect, useId } from 'react';
 import {
-  cancelAnimation, createAnimatedComponent, Easing, useAnimatedProps, useReducedMotion, useSharedValue, withRepeat, withTiming,
+  cancelAnimation, createAnimatedComponent, Easing, useAnimatedProps, useReducedMotion, useSharedValue, withRepeat, withSpring, withTiming,
 } from 'react-native-reanimated';
-import Svg, { Circle, ClipPath, Defs, Ellipse, G, Path, Rect } from 'react-native-svg';
+import Svg, { Circle, ClipPath, Defs, Ellipse, G, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import { useThemeMode } from '../context/ThemeContext';
+import { subscribeToTilt } from '../sensors/tilt';
 
 const PIG_BODY = 'M26 43C24 25 38 16 61 16c11 0 20 3 28 10l10-9 1 15 10 7v18l-13 4-3 11H82l-2-10H48l-3 10H33l-2-12c-4-5-5-10-5-17Z';
 const AnimatedPath = createAnimatedComponent(Path);
 
-export function pigWaterPath(level: number, phase: number): string {
+/** Body, outline and water per theme, so the pig stays readable on both card surfaces. */
+export const PIGGY_COLORS = {
+  light: { body: '#EAF7F3', outline: '#17544C', waterTop: '#4CC9B4', waterBottom: '#0F8F82', waterBack: '#9FE3D6', shadow: '#BFE0D9' },
+  dark: { body: '#34403C', outline: '#D5F2E8', waterTop: '#4FE3B8', waterBottom: '#1C9C78', waterBack: '#2C7A63', shadow: '#101412' },
+} as const;
+
+/** `slope` tips the surface (rise over run) so the water stays level while the phone is tilted. */
+export function pigWaterPath(level: number, phase: number, slope = 0): string {
   'worklet';
   const clamped = Math.max(0, Math.min(100, level));
-  const surface = 74 - (clamped / 100) * 60;
+  // The first percent fills the legs, so even early progress shows as water in the belly.
+  const surface = 74 - Math.min(1, clamped / 4) * 14 - (clamped / 100) * 46;
+  const edge = Math.min(1, clamped / 12, (100 - clamped) / 12);
   const amplitude = Math.min(2.1, clamped / 6, (100 - clamped) / 6);
   let path = '';
   for (let x = 20; x <= 120; x += 5) {
-    const y = surface + Math.sin(x / 12 + phase) * amplitude;
+    const y = surface + Math.sin(x / 12 + phase) * amplitude + (x - 68) * slope * edge;
     path += `${x === 20 ? 'M' : 'L'}${x} ${y} `;
   }
   return `${path}L120 84 L20 84 Z`;
 }
 
-/** Small side-view piggy bank inspired by the CARENTA savings frame. */
+/** Small side-view piggy bank whose water level is the savings progress. */
 export function PiggyIllustration({ width = 118, height = 82, progress = 0, animate = true }: {
   width?: number; height?: number; progress?: number; animate?: boolean;
 }) {
+  const { palette } = useThemeMode();
+  const pig = PIGGY_COLORS[palette.mode];
   const safeProgress = Number.isFinite(progress) ? Math.max(0, Math.min(100, progress)) : 0;
-  const clipId = `pig${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
+  const id = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const clipId = `pig${id}`;
+  const waterId = `water${id}`;
   const reducedMotion = useReducedMotion();
   const level = useSharedValue(safeProgress);
   const wave = useSharedValue(0);
+  const slope = useSharedValue(0);
+  const isMoving = animate && !reducedMotion && safeProgress > 0 && safeProgress < 100;
 
   useEffect(() => {
     level.value = reducedMotion || !animate ? safeProgress : withTiming(safeProgress, { duration: 400 });
@@ -37,28 +54,54 @@ export function PiggyIllustration({ width = 118, height = 82, progress = 0, anim
 
   useEffect(() => {
     wave.value = 0;
-    if (animate && !reducedMotion && safeProgress > 0 && safeProgress < 100) {
+    if (isMoving) {
       wave.value = withRepeat(withTiming(Math.PI * 2, { duration: 2600, easing: Easing.linear }), -1);
     }
     return () => cancelAnimation(wave);
-  }, [animate, reducedMotion, safeProgress, wave]);
+  }, [isMoving, wave]);
 
-  const waterProps = useAnimatedProps(() => ({ d: pigWaterPath(level.value, wave.value) }));
+  useEffect(() => {
+    if (!isMoving) {
+      slope.value = 0;
+      return;
+    }
+    // A loose spring lets the water overshoot and settle, like a real slosh.
+    const unsubscribe = subscribeToTilt((next) => {
+      slope.value = withSpring(next, { damping: 7, stiffness: 60, mass: 1 });
+    });
+    return () => {
+      unsubscribe();
+      cancelAnimation(slope);
+    };
+  }, [isMoving, slope]);
+
+  const waterProps = useAnimatedProps(() => ({ d: pigWaterPath(level.value, wave.value, slope.value) }));
+  const backWaterProps = useAnimatedProps(() => ({
+    d: pigWaterPath(Math.min(100, level.value + 3), wave.value + 2.4, slope.value * 0.8),
+  }));
 
   return (
     <Svg width={width} height={height} viewBox="0 0 120 84" accessibilityElementsHidden importantForAccessibility="no">
-      <Defs><ClipPath id={clipId}><Path d={PIG_BODY} /></ClipPath></Defs>
-      <Ellipse cx="60" cy="73" rx="43" ry="5" fill="#B5D8D2" opacity={0.45} />
-      <Path d="M24 36c-5-8-15-4-13 2 1 4 7 5 11 1" fill="none" stroke="#26383D" strokeWidth={2.4} strokeLinecap="round" />
-      <Path d={PIG_BODY} fill="#F6F6EB" />
-      <G clipPath={`url(#${clipId})`}>
-        <AnimatedPath d={pigWaterPath(safeProgress, 0)} animatedProps={waterProps} fill="#EC4B65" />
-      </G>
-      <Path d={PIG_BODY} fill="none" stroke="#26383D" strokeWidth={2.1} strokeLinejoin="round" />
-      <Path d="M53 21h15" fill="none" stroke="#26383D" strokeWidth={3.2} strokeLinecap="round" />
-      <Ellipse cx="94" cy="42" rx="2.6" ry="2.8" fill="#26383D" />
-      <Ellipse cx="107" cy="47" rx="1.5" ry="2" fill="#26383D" />
-      <Path d="M72 61h8M39 61l2 8" fill="none" stroke="#B72B48" strokeWidth={1.8} strokeLinecap="round" />
+      <Defs>
+        <ClipPath id={clipId}><Path d={PIG_BODY} /></ClipPath>
+        <LinearGradient id={waterId} x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor={pig.waterTop} />
+          <Stop offset="1" stopColor={pig.waterBottom} />
+        </LinearGradient>
+      </Defs>
+      <Ellipse cx="64" cy="75" rx="42" ry="4" fill={pig.shadow} opacity={0.6} />
+      <Path d="M26 38c-5-8-15-5-13 1 1 4 7 5 11 1" fill="none" stroke={pig.outline} strokeWidth={2.2} strokeLinecap="round" />
+      <Path d={PIG_BODY} fill={pig.body} />
+      {safeProgress > 0 ? (
+        <G clipPath={`url(#${clipId})`}>
+          <AnimatedPath d={pigWaterPath(Math.min(100, safeProgress + 3), 2.4)} animatedProps={backWaterProps} fill={pig.waterBack} />
+          <AnimatedPath d={pigWaterPath(safeProgress, 0)} animatedProps={waterProps} fill={`url(#${waterId})`} />
+        </G>
+      ) : null}
+      <Path d={PIG_BODY} fill="none" stroke={pig.outline} strokeWidth={2.2} strokeLinejoin="round" />
+      <Path d="M53 21.5h15" fill="none" stroke={pig.outline} strokeWidth={3} strokeLinecap="round" />
+      <Circle cx="93" cy="41" r="2.5" fill={pig.outline} />
+      <Circle cx="106" cy="46" r="1.5" fill={pig.outline} />
     </Svg>
   );
 }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -31,7 +31,11 @@ import type { RequestOptions } from '../../runtime/carentaRuntime';
 import { todayInVietnam } from '../../savings/goal';
 import { radius, shadows, spacing, typography } from '../../theme';
 import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
-import { CATEGORIES, todayIsoDate, type CategoryId } from '../../types/transaction';
+import type { AppAction } from '../../planner/commands';
+import { interpretCommand } from '../../planner/commands';
+import { ALL_WEEKDAYS } from '../../planner/types';
+import { useAppActions } from '../../planner/useAppActions';
+import { CATEGORIES, todayIsoDate, type CategoryId, type TransactionKind } from '../../types/transaction';
 import {
   clampRecordingDurationMs,
   useExpoVoiceRecorderAdapter,
@@ -46,6 +50,7 @@ import {
   savePendingVoiceBatch,
 } from '../../voice/pendingVoiceBatchStore';
 import { Button } from '../Button';
+import { ActionCard } from '../planner/ActionCard';
 import { hasValidConfirmableDraft, VoiceDraftReviewSheet } from './VoiceDraftReviewSheet';
 import { VoiceRecordingBar } from './VoiceRecordingBar';
 
@@ -149,6 +154,7 @@ function buildAttemptDisplayItem(
     (f) => f !== 'amount' && f !== 'category'
   );
   return {
+    kind: attempt.payload.kind,
     amount: attempt.payload.amount,
     currency: 'VND',
     category: payloadCat,
@@ -175,6 +181,8 @@ function buildPendingDisplayItems(
   }
   return result;
 }
+
+class PlanError extends Error {}
 
 class BatchItemError {
   constructor(
@@ -241,21 +249,24 @@ function draftToTransactionInput(
   draft: VoiceDraftLike,
   fallbackDate: string
 ): {
+  kind: TransactionKind;
   amount: number;
   categoryId: CategoryId;
   note: string;
   date: string;
   time: string;
 } {
-  const categoryId = draft.category ?? 'other';
+  const kind = draft.kind ?? 'expense';
+  const categoryId = kind === 'income' ? 'other' : (draft.category ?? 'other');
   const categoryInfo = CATEGORIES[categoryId] ?? CATEGORIES.other;
   const resolvedNote =
     draft.description?.trim() ||
     draft.merchant?.trim() ||
     draft.recognized_text?.trim() ||
-    categoryInfo.name;
+    (kind === 'income' ? 'Khoản thu' : categoryInfo.name);
 
   return {
+    kind,
     amount: draft.amount as number,
     categoryId,
     note: resolvedNote,
@@ -278,6 +289,37 @@ function VoiceCaptureModalBody({
   const auth = useOptionalAuth();
   const ledger = useOptionalLedger();
   const voiceContext = useOptionalVoiceCapture();
+  const appActions = useAppActions();
+  const planner = appActions?.planner;
+  const addPlan = planner?.addPlan;
+  const planEntry = useMemo(
+    () =>
+      addPlan
+        ? (entry: ReturnType<typeof draftToTransactionInput>) =>
+            addPlan(
+              {
+                title: entry.note, kind: entry.kind, categoryId: entry.categoryId, amountVnd: entry.amount,
+                startDate: entry.date, endDate: entry.date, weekdays: ALL_WEEKDAYS,
+              },
+              'voice'
+            )
+        : null,
+    [addPlan]
+  );
+  /** A spoken schedule or habit ("3 tuần tới mỗi ngày 6k xe bus") to confirm instead of one entry. */
+  const [spokenAction, setSpokenAction] = useState<{ readonly id: string; readonly action: AppAction } | null>(null);
+  const interpretRef = useRef<(text: string | null) => AppAction | null>(() => null);
+  const planToday = planner?.today;
+  const planHabits = planner?.habits;
+  useEffect(() => {
+    interpretRef.current = (text) => {
+      if (!text || !planToday || !planHabits) return null;
+      const result = interpretCommand(text, { today: planToday, habits: planHabits });
+      return result?.type === 'action' && (result.action.type === 'add_plan' || result.action.type === 'add_habit')
+        ? result.action
+        : null;
+    };
+  }, [planHabits, planToday]);
   const manualEntryHandler = onOpenManualEntry ?? ledger?.openManualEntry;
   const effectiveParseVoiceCapture = parseVoiceCapture ?? auth?.apiClient.parseVoiceCapture;
 
@@ -438,6 +480,7 @@ function VoiceCaptureModalBody({
     pendingSingleAttemptRef.current = null;
     setPendingSingleDate(null);
     setRevealedText('');
+    setSpokenAction(null);
     setActiveDraft(null);
     setActiveError(null);
     setFlowState('idle');
@@ -561,6 +604,11 @@ function VoiceCaptureModalBody({
           externalDraftHandler(parsedDraft);
           return;
         }
+        const action =
+          (parsedDraft.items?.length ?? 0) > 1 ? null : interpretRef.current(parsedDraft.recognized_text);
+        setSpokenAction(
+          action ? { id: `voice-${Date.now()}-${Math.random().toString(36).slice(2)}`, action } : null
+        );
         setActiveDraft(parsedDraft);
         setFlowState('review');
       };
@@ -720,6 +768,7 @@ function VoiceCaptureModalBody({
     setIsCapturedFallback(false);
     setIsOfflineError(false);
     setRevealedText('');
+    setSpokenAction(null);
     setActiveDraft(null);
     setFlowState('requesting_permission');
     setActiveError(null);
@@ -760,11 +809,18 @@ function VoiceCaptureModalBody({
       setIsSavingDraft(true);
       setSaveError(null);
       try {
-        if (auth?.isApiConfigured) {
+        // Money for a day that has not come yet is scheduled, not recorded.
+        if (!existingAttempt && planEntry && entry.date > todayInVietnam()) {
+          const planned = await planEntry(entry);
+          if (!planned.ok) {
+            if (isMountedRef.current) setSaveError(planned.error);
+            return;
+          }
+        } else if (auth?.isApiConfigured) {
           if (!activePayload) {
             draftSaveKey.current ??= `voice-${Date.now()}-${Math.random().toString(36).slice(2)}`;
             activePayload = {
-              kind: 'expense',
+              kind: entry.kind,
               amount: entry.amount,
               category: entry.categoryId,
               note: entry.note,
@@ -790,6 +846,7 @@ function VoiceCaptureModalBody({
           } else {
             ledger?.addTransaction(entry);
           }
+          if (entry.kind === 'income') void ledger?.refreshBudgetAndGoal();
         } else {
           if (!isMountedRef.current) return;
           ledger?.addTransaction(entry);
@@ -814,7 +871,7 @@ function VoiceCaptureModalBody({
           } else if (activePayload) {
             setPendingSingleDate(activePayload.date);
           }
-          setSaveError(isApiError(error) ? error.userMessage : 'Không thể lưu khoản chi. Vui lòng thử lại.');
+          setSaveError(isApiError(error) ? error.userMessage : 'Không thể lưu khoản này. Vui lòng thử lại.');
         }
         return;
       } finally {
@@ -823,7 +880,7 @@ function VoiceCaptureModalBody({
       }
       handleClose();
     },
-    [auth, handleClose, isSingleDraftDeleted, ledger, pendingLargeSingleAmount, savingDraftRef]
+    [auth, handleClose, isSingleDraftDeleted, ledger, pendingLargeSingleAmount, planEntry, savingDraftRef]
   );
 
   const handleConfirmMultiple = useCallback(
@@ -853,6 +910,7 @@ function VoiceCaptureModalBody({
           }
           const entry = draftToTransactionInput(
             {
+              kind: item.kind,
               amount: item.amount,
               currency: item.currency,
               category: item.category,
@@ -867,7 +925,14 @@ function VoiceCaptureModalBody({
             fallbackDate
           );
 
-          if (auth?.isApiConfigured) {
+          if (
+            planEntry &&
+            entry.date > todayInVietnam() &&
+            !pendingMultiAttemptsRef.current.has(origIdx)
+          ) {
+            const planned = await planEntry(entry);
+            if (!planned.ok) throw new PlanError(planned.error);
+          } else if (auth?.isApiConfigured) {
             const existingAttempt = pendingMultiAttemptsRef.current.get(origIdx);
             const spokenTime = existingAttempt
               ? existingAttempt.spokenTime
@@ -880,7 +945,7 @@ function VoiceCaptureModalBody({
             const payload: TransactionCreate = existingAttempt
               ? existingAttempt.payload
               : {
-                  kind: 'expense',
+                  kind: entry.kind,
                   amount: entry.amount,
                   category: entry.categoryId,
                   note: entry.note,
@@ -947,6 +1012,7 @@ function VoiceCaptureModalBody({
               } else {
                 ledger?.addTransaction(entry);
               }
+              if (entry.kind === 'income') void ledger?.refreshBudgetAndGoal();
             }
           } else {
             if (!isMountedRef.current) return;
@@ -967,7 +1033,11 @@ function VoiceCaptureModalBody({
         setSavedMultiItems({});
         setInitialExcludedMultiIndices([]);
         setInitialEditedMultiItems({});
-        ledger?.showSuccessToast(`Đã lưu ${savedCount} khoản chi vào sổ chi tiêu`);
+        ledger?.showSuccessToast(
+          pairs.some(({ item }) => item.kind === 'income')
+            ? `Đã lưu ${savedCount} khoản thu chi`
+            : `Đã lưu ${savedCount} khoản chi vào sổ chi tiêu`
+        );
       } catch (caught) {
         const itemFailure = caught instanceof BatchItemError ? caught : null;
         const actualError = itemFailure ? itemFailure.error : caught;
@@ -1006,7 +1076,9 @@ function VoiceCaptureModalBody({
           setSaveError(
             isApiError(actualError)
               ? actualError.userMessage
-              : 'Không thể lưu các khoản chi. Vui lòng thử lại.'
+              : actualError instanceof PlanError
+                ? actualError.message
+                : 'Không thể lưu các khoản này. Vui lòng thử lại.'
           );
         }
         return;
@@ -1016,7 +1088,7 @@ function VoiceCaptureModalBody({
       }
       handleClose();
     },
-    [accountKey, auth, handleClose, ledger, pendingLargeItem, savingDraftRef]
+    [accountKey, auth, handleClose, ledger, pendingLargeItem, planEntry, savingDraftRef]
   );
 
   const handleBatchStateChange = useCallback(
@@ -1080,7 +1152,7 @@ function VoiceCaptureModalBody({
         {flowState === 'recording' && !isCapturedFallback ? (
           <View style={[styles.recordingContainer, shadows.lg]}>
             <Text style={styles.recordingHint}>
-              Nói khoản chi của bạn (tối đa 30 giây)
+              Nói khoản chi, khoản thu hoặc lịch chi (tối đa 30 giây)
             </Text>
             <VoiceRecordingBar
               adapter={adapter}
@@ -1125,7 +1197,7 @@ function VoiceCaptureModalBody({
                   <ActivityIndicator size="small" color={colors.primary} />
                   <Text style={styles.title}>Đang kiểm tra quyền micro…</Text>
                   <Text style={styles.body}>
-                    Vui lòng cho phép CARENTA sử dụng micro để ghi âm khoản chi.
+                    Vui lòng cho phép CARENTA sử dụng micro để ghi khoản thu chi bằng giọng nói.
                   </Text>
                   <Button title="Hủy" variant="outline" onPress={handleClose} />
                 </View>
@@ -1138,7 +1210,7 @@ function VoiceCaptureModalBody({
                     Đang xử lý giọng nói…
                   </Text>
                   <Text style={styles.body}>
-                    CARENTA đang chuyển giọng nói thành bản nháp khoản chi. Âm thanh sẽ được xóa ngay sau khi xử lý.
+                    CARENTA đang chuyển giọng nói thành bản nháp. Âm thanh sẽ được xóa ngay sau khi xử lý.
                   </Text>
                   <Button title="Hủy" variant="outline" onPress={handleClose} />
                 </View>
@@ -1158,7 +1230,43 @@ function VoiceCaptureModalBody({
                 </View>
               )}
 
-              {!isCapturedFallback && !onDraftReady && flowState === 'review' && activeDraft && (
+              {!isCapturedFallback && !onDraftReady && flowState === 'review' && activeDraft && spokenAction && appActions ? (
+                <View testID="voice-spoken-plan" style={styles.planSection}>
+                  <Text accessibilityRole="header" style={styles.title}>
+                    {spokenAction.action.type === 'add_plan' ? 'Đặt lịch thu chi' : 'Lưu thói quen'}
+                  </Text>
+                  <View style={styles.revealBox}>
+                    <Text style={styles.revealText}>{activeDraft.recognized_text}</Text>
+                  </View>
+                  <ActionCard
+                    key={spokenAction.id}
+                    action={spokenAction.action}
+                    actionId={spokenAction.id}
+                    actions={appActions}
+                    source="voice"
+                    onDone={() => {
+                      ledger?.showSuccessToast(
+                        spokenAction.action.type === 'add_plan' ? 'Đã đặt lịch thu chi' : 'Đã lưu thói quen'
+                      );
+                      handleClose();
+                    }}
+                    onCancel={handleClose}
+                  />
+                  {activeDraft.amount !== null ? (
+                    <Button
+                      testID="voice-single-entry"
+                      title="Chỉ ghi một khoản hôm nay"
+                      variant="ghost"
+                      onPress={() => {
+                        setActiveDraft({ ...activeDraft, occurred_on: planner?.today ?? activeDraft.occurred_on });
+                        setSpokenAction(null);
+                      }}
+                    />
+                  ) : null}
+                </View>
+              ) : null}
+
+              {!isCapturedFallback && !onDraftReady && flowState === 'review' && activeDraft && !(spokenAction && appActions) && (
                 <VoiceDraftReviewSheet
                   key={`review-${draftVersion}`}
                   draft={activeDraft}
@@ -1198,7 +1306,7 @@ function VoiceCaptureModalBody({
                       Cần quyền truy cập micro
                     </Text>
                     <Text style={styles.body}>
-                      CARENTA cần quyền micro để ghi âm khoản chi bằng giọng nói. Bạn có thể thử lại hoặc nhập thủ công.
+                      CARENTA cần quyền micro để ghi khoản thu chi bằng giọng nói. Bạn có thể thử lại hoặc nhập thủ công.
                     </Text>
                     <View style={styles.actions}>
                       <Button title="Thử lại" variant="primary" onPress={handleRetryRecording} />
@@ -1376,6 +1484,9 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
   body: {
     ...typography.body,
     color: colors.muted,
+  },
+  planSection: {
+    gap: spacing.md,
   },
   revealBox: {
     backgroundColor: colors.primaryTint,

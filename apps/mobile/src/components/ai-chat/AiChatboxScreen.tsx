@@ -11,14 +11,28 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { buildWelcomeMessage, formatShortVnd, QUICK_CHAT_PROMPTS, type AiChatMessage } from '../../ai-chat/chatAssistant';
+import { BackButton } from '../BackButton';
+import {
+  ACTION_CHAT_PROMPTS,
+  type AiChatMessage,
+  buildAiChatReply,
+  buildWelcomeMessage,
+  formatShortVnd,
+  QUICK_CHAT_PROMPTS,
+} from '../../ai-chat/chatAssistant';
 import { type ChatConsentDecision, type ChatConsentPrompt, type ChatScope, type ChatTurnResponse } from '../../api/contracts';
 import { formatApiError } from '../../api/errors';
 import { useOptionalAuth } from '../../auth/AuthContext';
+import { useOptionalLedger } from '../../context/LedgerContext';
 import { useThemeMode } from '../../context/ThemeContext';
+import { fromChatAction, introduceAction } from '../../planner/appActions';
+import { type AppAction, interpretCommand } from '../../planner/commands';
+import { useAppActions } from '../../planner/useAppActions';
 import { type CarentaApiClient } from '../../runtime/carentaRuntime';
+import { givenName, useOptionalSession } from '../../session/SessionContext';
 import { CATEGORIES, type CategoryId } from '../../types/transaction';
 import { type ThemePalette, radius, spacing, typography } from '../../theme';
+import { ActionCard } from '../planner/ActionCard';
 import { PressableScale } from '../PressableScale';
 import { AiChatMessageBubble } from './AiChatMessageBubble';
 import { ChatConsentModal, CHAT_SCOPE_LABELS } from './ChatConsentModal';
@@ -30,18 +44,29 @@ export interface AiChatboxScreenProps {
 }
 
 export function AiChatboxScreen({
-  userName = 'Minh Anh',
+  userName: givenUserName,
   onBack,
   client: injectedClient,
 }: AiChatboxScreenProps) {
   const { palette } = useThemeMode();
   const styles = useMemo(() => createStyles(palette), [palette]);
   const auth = useOptionalAuth();
+  const session = useOptionalSession();
+  const ledger = useOptionalLedger();
+  const appActions = useAppActions();
+  const userName = givenUserName ?? givenName(session?.profile?.fullName);
   const client = injectedClient ?? (auth?.isApiConfigured && (auth.status === 'authenticated' || auth.status === 'local_dev') ? auth.apiClient : undefined);
   const nextIdRef = useRef(1);
+  // Makes the write key of each proposal unique across chats, and stable within this one.
+  const [chatId] = useState(() => `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`);
   const conversationRef = useRef<string | undefined>(undefined);
   const activeRequest = useRef<AbortController | null>(null);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+
+  // Without a server the assistant still answers from the ledger on this device.
+  const isAvailable = Boolean(client || ledger);
+  /** A request that is missing one detail, completed by the next message. */
+  const [openRequest, setOpenRequest] = useState<string | null>(null);
 
   const [messages, setMessages] = useState<readonly AiChatMessage[]>(() => [
     buildWelcomeMessage(userName),
@@ -66,6 +91,14 @@ export function AiChatboxScreen({
     if (conversationId && client) void client.closeChat(conversationId).catch(() => {});
   }, [client]);
 
+  /** Opening a screen changes nothing, so it happens at once; every other action waits on its card. */
+  const openRequested = (actions: readonly AppAction[]) => {
+    const target = actions.find((action) => action.type === 'navigate');
+    if (!target || !appActions) return;
+    Keyboard.dismiss();
+    appActions.open(target);
+  };
+
   const applyResponse = (result: ChatTurnResponse) => {
     conversationRef.current = result.conversation_id;
     setGrants(result.granted_scopes);
@@ -75,11 +108,18 @@ export function AiChatboxScreen({
       const text = result.text;
       if (text === null) throw new Error('Gemini chưa trả về câu trả lời.');
       setPending(null);
+      const context = appActions?.context;
+      const actions = context
+        ? (result.actions ?? [])
+            .map((action) => fromChatAction(action, context))
+            .filter((action): action is AppAction => action !== null)
+        : [];
       setMessages((prev) => [...prev, {
         id: `ai-reply-${nextIdRef.current++}`,
         sender: 'assistant',
         text,
         timestampLabel: 'Vừa xong',
+        ...(actions.length > 0 ? { actions } : {}),
         breakdown: result.category_breakdown.map((item) => ({
           categoryId: item.category,
           label: CATEGORIES[item.category as CategoryId]?.name ?? item.category,
@@ -89,6 +129,7 @@ export function AiChatboxScreen({
           shortAmount: formatShortVnd(item.amount),
         })),
       }]);
+      openRequested(actions);
     }
   };
 
@@ -110,9 +151,33 @@ export function AiChatboxScreen({
     }
   };
 
+  const say = (text: string, extra?: Pick<AiChatMessage, 'actions'>) =>
+    setMessages((prev) => [
+      ...prev,
+      { id: `ai-reply-${nextIdRef.current++}`, sender: 'assistant', text, timestampLabel: 'Vừa xong', ...extra },
+    ]);
+
+  /** Handles a request to do something in the app. Returns false when it is a question to answer. */
+  const actOn = (text: string): boolean => {
+    if (!appActions) return false;
+    const { context } = appActions;
+    const joined = openRequest ? interpretCommand(`${openRequest} ${text}`, context) : null;
+    const result = joined?.type === 'action' ? joined : interpretCommand(text, context);
+    setOpenRequest(result?.type === 'ask' ? result.text : null);
+    if (!result) return false;
+    if (result.type === 'ask') {
+      say(result.question);
+      return true;
+    }
+    const { action } = result;
+    say(introduceAction(action), { actions: [action] });
+    openRequested([action]);
+    return true;
+  };
+
   const submitQuestion = async (rawQuestion: string) => {
     const trimmed = rawQuestion.trim();
-    if (!trimmed || !client || pending || activeRequest.current) {
+    if (!trimmed || !isAvailable || pending || activeRequest.current) {
       return;
     }
 
@@ -126,6 +191,24 @@ export function AiChatboxScreen({
     };
     setMessages((prev) => [...prev, userMessage]);
     setDraftInput('');
+    setError(null);
+    if (actOn(trimmed)) return;
+    if (!client) {
+      if (!ledger) return;
+      const reply = buildAiChatReply(
+        trimmed,
+        {
+          transactions: ledger.transactions,
+          availableBalance: ledger.safeToSpend,
+          dailyBudgetLimit: ledger.dailyBudgetLimit,
+          todaySpentVnd: ledger.spentToday,
+          onboardingProfile: ledger.onboardingProfile,
+        },
+        `ai-reply-${nextIdRef.current++}`
+      );
+      setMessages((prev) => [...prev, reply]);
+      return;
+    }
     await runRequest(async (signal) => {
       try {
         const result = await client.sendChatMessage({ conversation_id: conversationRef.current, message: trimmed }, { signal });
@@ -150,7 +233,12 @@ export function AiChatboxScreen({
   };
 
   const resetChat = async () => {
-    if (!client) return;
+    setOpenRequest(null);
+    if (!client) {
+      setMessages([buildWelcomeMessage(userName)]);
+      setDraftInput('');
+      return;
+    }
     await runRequest(async (signal) => {
       if (conversationRef.current) await client.closeChat(conversationRef.current, { signal });
       if (signal.aborted) return;
@@ -162,23 +250,14 @@ export function AiChatboxScreen({
     });
   };
 
-  const canInteract = Boolean(client) && !busy && !pending;
+  const canInteract = isAvailable && !busy && !pending;
   const canSend = canInteract && draftInput.trim().length > 0;
 
   return (
     <SafeAreaView testID="ai-chat-screen" edges={['top', 'bottom']} style={styles.safeArea}>
       {/* Top Bar */}
       <View style={styles.header}>
-        <PressableScale
-          testID="ai-chat-back-button"
-          accessibilityRole="button"
-          accessibilityLabel="Quay lại"
-          onPress={onBack}
-          hitSlop={8}
-          style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-        >
-          <Text style={styles.backIcon}>←</Text>
-        </PressableScale>
+        <BackButton onPress={onBack} testID="ai-chat-back-button" />
 
         <View style={styles.headerCenter}>
           <Text accessibilityRole="header" style={styles.headerTitle}>
@@ -186,11 +265,11 @@ export function AiChatboxScreen({
           </Text>
           <View style={styles.statusRow}>
             <View style={styles.onlineDot} />
-            <Text style={styles.onlineLabel}>{client ? 'Gemini' : 'Chưa kết nối'}</Text>
+            <Text style={styles.onlineLabel}>{client ? 'Gemini' : isAvailable ? 'Trợ lý trên máy' : 'Chưa kết nối'}</Text>
           </View>
         </View>
 
-        <PressableScale testID="ai-chat-reset" accessibilityRole="button" accessibilityLabel="Thu hồi quyền và tạo cuộc trò chuyện mới" disabled={!client || busy} onPress={() => void resetChat()} style={styles.resetButton}>
+        <PressableScale testID="ai-chat-reset" accessibilityRole="button" accessibilityLabel="Thu hồi quyền và tạo cuộc trò chuyện mới" disabled={!isAvailable || busy} onPress={() => void resetChat()} style={styles.resetButton}>
           <Text style={styles.resetLabel}>Mới</Text>
         </PressableScale>
       </View>
@@ -206,7 +285,7 @@ export function AiChatboxScreen({
         behavior="padding"
         style={styles.flexContainer}
       >
-        {!client ? (
+        {!isAvailable ? (
           <View style={styles.unavailableContainer} testID="ai-chat-unavailable">
             <Text style={styles.unavailableTitle}>Chưa kết nối trợ lý Gemini</Text>
             <Text style={styles.unavailableSubtitle}>
@@ -228,7 +307,20 @@ export function AiChatboxScreen({
               </View>
 
               {messages.map((msg) => (
-                <AiChatMessageBubble key={msg.id} message={msg} />
+                <React.Fragment key={msg.id}>
+                  <AiChatMessageBubble message={msg} />
+                  {appActions
+                    ? msg.actions?.map((action, index) => (
+                        <ActionCard
+                          key={`${msg.id}-${index}`}
+                          action={action}
+                          actionId={`${chatId}-${msg.id}-${index}`}
+                          actions={appActions}
+                          source="chat"
+                        />
+                      ))
+                    : null}
+                </React.Fragment>
               ))}
               {busy && !pending && <View style={styles.loadingRow}><ActivityIndicator color={palette.primary} /><Text style={styles.permissionNotice}>Gemini đang xử lý...</Text></View>}
               {error && !pending && <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>}
@@ -243,6 +335,21 @@ export function AiChatboxScreen({
                 keyboardShouldPersistTaps="handled"
                 contentContainerStyle={styles.quickPromptsContent}
               >
+                {appActions
+                  ? ACTION_CHAT_PROMPTS.map((prompt, index) => (
+                      <PressableScale
+                        key={prompt}
+                        testID={`ai-chat-action-prompt-${index}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={prompt}
+                        disabled={!canInteract}
+                        onPress={() => void submitQuestion(prompt)}
+                        style={styles.promptChip}
+                      >
+                        <Text style={styles.promptChipText}>{prompt}</Text>
+                      </PressableScale>
+                    ))
+                  : null}
                 {QUICK_CHAT_PROMPTS.map((prompt, index) => (
                   <PressableScale
                     key={prompt}
@@ -268,7 +375,7 @@ export function AiChatboxScreen({
                 editable={canInteract}
                 maxLength={2000}
                 onChangeText={setDraftInput}
-                placeholder="Nhập câu hỏi cho AI..."
+                placeholder="Nhắn cho trợ lý..."
                 placeholderTextColor={palette.textSecondary}
                 returnKeyType="send"
                 onSubmitEditing={() => void submitQuestion(draftInput)}
@@ -321,19 +428,6 @@ const createStyles = (palette: ThemePalette) => StyleSheet.create({
     paddingVertical: spacing.sm,
     borderBottomWidth: 1,
     borderBottomColor: palette.border,
-  },
-  backButton: {
-    minWidth: 48,
-    minHeight: 48,
-    borderRadius: radius.full,
-    backgroundColor: palette.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  backIcon: {
-    color: palette.text,
-    fontSize: 20,
-    fontWeight: '700',
   },
   headerCenter: {
     alignItems: 'center',

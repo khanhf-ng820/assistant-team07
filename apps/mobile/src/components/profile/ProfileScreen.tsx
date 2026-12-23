@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { StyledIcon } from '../AppIcon';
+import { BackButton } from '../BackButton';
 import { useOptionalAuth } from '../../auth/AuthContext';
 import { useOptionalLedger } from '../../context/LedgerContext';
 import { useOptionalNotifications } from '../../context/NotificationContext';
@@ -12,6 +14,7 @@ import {
   type StudentProfileData,
 } from '../../profile/studentProfile';
 import { useThemeMode } from '../../context/ThemeContext';
+import { useOptionalSession } from '../../session/SessionContext';
 import { type ThemePalette, radius, spacing, typography } from '../../theme';
 import { formatVND } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
@@ -42,18 +45,22 @@ export function ProfileScreen({
   const ledger = useOptionalLedger();
   const notifications = useOptionalNotifications();
 
-  const [profile, setProfile] = useState<StudentProfileData>(
+  const session = useOptionalSession();
+  const [localProfile, setLocalProfile] = useState<StudentProfileData>(
     initialProfile ?? DEFAULT_STUDENT_PROFILE
   );
+  const profile = session?.profile ?? localProfile;
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
 
   const initials = useMemo(() => deriveProfileInitials(profile.fullName), [profile.fullName]);
 
-  const goalTitle = ledger?.onboardingProfile?.goal.title ?? DEFAULT_GOAL_TITLE;
-  const goalTargetVnd = ledger?.onboardingProfile?.goal.targetVnd ?? DEFAULT_GOAL_TARGET_VND;
+  const activeGoal = ledger?.activeGoal;
+  const goalTitle = activeGoal?.title ?? ledger?.onboardingProfile?.goal.title ?? DEFAULT_GOAL_TITLE;
+  const goalTargetVnd =
+    activeGoal?.target_amount ?? ledger?.onboardingProfile?.goal.targetVnd ?? DEFAULT_GOAL_TARGET_VND;
   const goalSavedVnd =
-    ledger?.onboardingProfile?.goal.initialSavedVnd ?? DEFAULT_GOAL_SAVED_VND;
+    activeGoal?.allocated_amount ?? ledger?.onboardingProfile?.goal.initialSavedVnd ?? DEFAULT_GOAL_SAVED_VND;
   const monthlyBudgetVnd =
     ledger?.onboardingProfile?.monthlyAllowanceVnd ??
     ledger?.monthlySummary?.budgetLimit ??
@@ -65,15 +72,16 @@ export function ProfileScreen({
   const budgetProgressPct = computeGoalProgressPercent(monthlySpentVnd, monthlyBudgetVnd);
   const budgetProgressText =
     monthlyBudgetVnd > 0
-      ? `Đã chi ${formatVND(monthlySpentVnd)} / ${formatVND(monthlyBudgetVnd)} (${budgetProgressPct}%)`
+      ? `${budgetProgressPct}% · đã chi ${formatVND(monthlySpentVnd)} trên ${formatVND(monthlyBudgetVnd)}`
       : 'Chưa thiết lập ngân sách tháng';
 
   const handleSignOut = () => {
-    if (!auth) {
+    const signOut = session?.signOut ?? auth?.signOut;
+    if (!signOut) {
       return;
     }
     setSignOutError(null);
-    void auth.signOut().catch((err: unknown) => {
+    void signOut().catch((err: unknown) => {
       const message =
         err instanceof Error && err.message
           ? err.message
@@ -88,16 +96,7 @@ export function ProfileScreen({
     <SafeAreaView testID="profile-screen" edges={['top', 'bottom']} style={styles.safeArea}>
       {/* Top Bar */}
       <View style={styles.header}>
-        <PressableScale
-          testID="profile-back-button"
-          accessibilityRole="button"
-          accessibilityLabel="Quay lại"
-          onPress={onBack}
-          hitSlop={8}
-          style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-        >
-          <Text style={styles.backIcon}>←</Text>
-        </PressableScale>
+        <BackButton onPress={onBack} testID="profile-back-button" />
 
         <Text accessibilityRole="header" style={styles.headerTitle}>
           Thông tin cá nhân
@@ -172,7 +171,7 @@ export function ProfileScreen({
             accent
           />
           <View style={styles.progressBlock}>
-            <View style={styles.progressHeader}>
+            <View style={styles.budgetHeader}>
               <Text style={styles.rowLabel}>Tiến độ ngân sách</Text>
               <Text testID="profile-budget-progress-text" style={styles.progressValue}>
                 {budgetProgressText}
@@ -189,7 +188,7 @@ export function ProfileScreen({
         <View style={styles.card}>
           <SettingsRow
             testID="profile-settings-bank-link"
-            label="Liên kết ngân hàng"
+            label="Đơn Shopee tự động"
             onPress={() => onNavigate?.('/auto-capture')}
           />
           <View style={styles.divider} />
@@ -241,8 +240,16 @@ export function ProfileScreen({
         visible={isEditModalOpen}
         profile={profile}
         onSave={(updated) => {
-          setProfile(updated);
-          setIsEditModalOpen(false);
+          if (!session) {
+            setLocalProfile(updated);
+            setIsEditModalOpen(false);
+            return;
+          }
+          void session.saveProfile(updated).then(
+            () => setIsEditModalOpen(false),
+            (error: unknown) =>
+              Alert.alert('Chưa lưu được hồ sơ', error instanceof Error ? error.message : 'Vui lòng thử lại.')
+          );
         }}
         onClose={() => setIsEditModalOpen(false)}
       />
@@ -289,7 +296,7 @@ function SettingsRow({
       style={({ pressed }) => [styles.settingsRow, pressed && styles.pressed]}
     >
       <Text style={styles.settingsLabel}>{label}</Text>
-      <Text style={styles.chevron}>›</Text>
+      <StyledIcon name="chevronRight" style={styles.chevron} />
     </PressableScale>
   );
 }
@@ -312,19 +319,6 @@ const createStyles = (palette: ThemePalette) => StyleSheet.create({
     paddingVertical: spacing.sm,
     borderBottomWidth: 1,
     borderBottomColor: palette.border,
-  },
-  backButton: {
-    minWidth: 48,
-    minHeight: 48,
-    borderRadius: radius.full,
-    backgroundColor: palette.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  backIcon: {
-    color: palette.text,
-    fontSize: 20,
-    fontWeight: '700',
   },
   headerTitle: {
     ...typography.heading,
@@ -418,6 +412,7 @@ const createStyles = (palette: ThemePalette) => StyleSheet.create({
     paddingVertical: spacing.md,
     gap: spacing.sm,
   },
+  budgetHeader: { gap: 2 },
   progressHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',

@@ -278,7 +278,7 @@ def test_gemini_adapter_sends_declarations_then_authorized_results():
         assert len(model_requests) == 1
         config = model_requests[0]["config"]
         assert config.automatic_function_calling.disable is True
-        assert len(config.tools[0].function_declarations) == 20
+        assert len(config.tools[0].function_declarations) == 21
         assert len(model_requests[0]["contents"]) == 1
         result = _resolve(http, "student-a", pending, "once")
         assert result.status_code == 200
@@ -293,3 +293,74 @@ def test_gemini_adapter_sends_declarations_then_authorized_results():
             "budget-call",
         ]
         assert contents[-1].parts[0].function_response.response["total"] == 35000
+
+
+def _send(client, message="hãy giúp mình"):
+    return client.post(
+        "/api/v1/assistant/chat", headers=_headers("student-a"), json={"message": message}
+    )
+
+
+def test_proposed_actions_are_returned_without_touching_the_ledger(monkeypatch):
+    monkeypatch.setattr("app.chat_gemini.get_current_date", lambda: dt.date(2026, 1, 4))
+    repo = RecordingRepository()
+    plan = {
+        "type": "add_plan",
+        "title": "Xe bus",
+        "amount": 6000,
+        "kind": "expense",
+        "category": "transport",
+        "start_date": "2026-01-05",
+        "end_date": "2026-01-25",
+    }
+    model = ScriptedModel(call("propose_app_action", plan), answer("Bạn xác nhận nhé."))
+    app = create_app(auth_config=strict_auth_config(), repository=repo, chat_model=model)
+    with TestClient(app) as client:
+        body = _send(client).json()
+    assert body["status"] == "answer"
+    assert [(a["type"], a["title"], a["amount"]) for a in body["actions"]] == [
+        ("add_plan", "Xe bus", 6000)
+    ]
+    assert model.requests[1][-1].parts[0].function_response.response == {
+        "status": "waiting_for_user_confirmation"
+    }
+    assert repo.read_owners == []
+    assert repo.list_transactions("student-a") == []
+
+
+def test_invalid_actions_are_rejected_and_never_shown(monkeypatch):
+    monkeypatch.setattr("app.chat_gemini.get_current_date", lambda: dt.date(2026, 1, 4))
+    future = {"type": "record", "title": "Phở", "amount": 40000, "kind": "expense", "start_date": "2026-01-05"}
+    model = ScriptedModel(
+        call("propose_app_action", future),
+        call("propose_app_action", {"type": "add_plan", "title": "Xe bus", "amount": -5}),
+        call("propose_app_action", {"type": "navigate", "route": "https://evil.example"}),
+        answer("Mỗi lần hết bao nhiêu?"),
+    )
+    app = create_app(
+        auth_config=strict_auth_config(), repository=RecordingRepository(), chat_model=model
+    )
+    with TestClient(app) as client:
+        body = _send(client).json()
+    assert body["actions"] == []
+    assert model.requests[1][-1].parts[0].function_response.response == {
+        "error": "invalid_function_or_arguments"
+    }
+
+
+def test_navigation_is_reported_as_opening_and_other_actions_as_waiting():
+    model = ScriptedModel(
+        call("propose_app_action", {"type": "navigate", "route": "/transport", "destination": "Bến Thành"}),
+        call("propose_app_action", {"type": "set_daily_limit", "clear_limit": True}),
+        answer("Mình mở tìm đường cho bạn."),
+    )
+    app = create_app(
+        auth_config=strict_auth_config(), repository=RecordingRepository(), chat_model=model
+    )
+    with TestClient(app) as client:
+        body = _send(client).json()
+    assert [action["type"] for action in body["actions"]] == ["navigate", "set_daily_limit"]
+    statuses = [
+        request[-1].parts[0].function_response.response["status"] for request in model.requests[1:]
+    ]
+    assert statuses == ["opening_in_app", "waiting_for_user_confirmation"]

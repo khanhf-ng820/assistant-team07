@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { StyledIcon } from '../AppIcon';
 import { parseLocalDate } from '../../savings/goal';
 import { radius, shadows, spacing, typography } from '../../theme';
 import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
@@ -13,6 +14,7 @@ export interface GoalDeadlinePickerModalProps {
   today: string;
   onConfirm: (date: string) => void;
   onCancel: () => void;
+  title?: string;
 }
 
 const WEEKDAY_HEADERS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'] as const;
@@ -35,6 +37,7 @@ export function GoalDeadlinePickerModal({
   today,
   onConfirm,
   onCancel,
+  title = 'Chọn hạn mục tiêu',
 }: GoalDeadlinePickerModalProps) {
   const styles = useThemedStyles(makeStyles);
   const initialYm = extractYearMonth(selectedDate);
@@ -100,7 +103,7 @@ export function GoalDeadlinePickerModal({
 
         <View style={[styles.sheet, shadows.lg]}>
           <Text accessibilityRole="header" style={styles.title}>
-            Chọn hạn mục tiêu
+            {title}
           </Text>
           <Text testID="deadline-picker-selected-label" style={styles.selectedPreview}>
             Đang chọn: {formatVietnameseDate(draftDate)}
@@ -114,7 +117,7 @@ export function GoalDeadlinePickerModal({
               onPress={() => shiftMonth(-1)}
               style={({ pressed }) => [styles.monthArrow, pressed && styles.pressed]}
             >
-              <Text style={styles.monthArrowText}>‹</Text>
+              <StyledIcon name="chevronLeft" style={styles.monthArrowText} />
             </Pressable>
 
             <Text testID="deadline-picker-month-label" style={styles.monthLabel}>
@@ -128,7 +131,7 @@ export function GoalDeadlinePickerModal({
               onPress={() => shiftMonth(1)}
               style={({ pressed }) => [styles.monthArrow, pressed && styles.pressed]}
             >
-              <Text style={styles.monthArrowText}>›</Text>
+              <StyledIcon name="chevronRight" style={styles.monthArrowText} />
             </Pressable>
           </View>
 

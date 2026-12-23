@@ -1,6 +1,7 @@
 import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { StyledIcon } from '../AppIcon';
 import { useNotifications } from '../../context/NotificationContext';
 import {
   formatReminderTime,
@@ -91,7 +92,7 @@ export function NotificationSettingsModal() {
               style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
               testID="notification-settings-close"
             >
-              <Text style={styles.closeIcon}>✕</Text>
+              <StyledIcon name="close" style={styles.closeIcon} />
             </Pressable>
           </View>
 

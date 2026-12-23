@@ -1,0 +1,13 @@
+# On-device Planner and Local Persistence Boundary
+
+Status: proposed (needs team review)
+
+CARENTA keeps the student's Habits, Planned Entries, and profile on the phone as versioned JSON documents in the app's private directory, one set per signed-in account (`src/storage/jsonStore.ts`, `src/session/SessionContext.tsx`). Without a server, the ledger is stored the same way so the app survives a restart; with a server, FastAPI stays the only writer of money (ADR-0001), and confirmed suggestions and due Planned Entries are sent to it with stable idempotency keys. Each write goes to a second file that is read back before it replaces the committed one, and a read recovers that checked copy if the app stopped in between. A document that cannot be read, or whose fields are not what this version expects, stops the app with a retry instead of opening an empty account, because an empty account would overwrite the old data. Changes to one document run one at a time, and each is saved before it is shown.
+
+The planner, chat, and spoken actions share one writer (`src/planner/useRecordEntry.ts`), so they follow the same rules: nothing is written while the server budget is read-only, and an amount the server calls unusually large needs a second confirmation. A Planned Entry that is due waits for that confirmation without holding back the others. Signing out stops the writer after the entry in flight and removes the reminders.
+
+Hourly habit analysis is a deterministic algorithm on the phone (`src/planner/engine.ts`), not an LLM call: it costs nothing, works offline, sends no spending history anywhere, and is testable. It runs while the app is open and again when the app returns to the foreground, because Android and iOS do not promise hourly background work; opt-in local reminders cover the time in between and show no amounts. Analysis only proposes. The student confirms, edits, or declines each suggestion, habits the student edited are never rewritten, and deleted habits do not come back.
+
+Chat and Voice Capture turn a sentence into one typed `AppAction`. Clear Vietnamese commands are read on the device first; other messages go to Gemini, whose proposed actions are validated by FastAPI (`app/chat_actions.py`) and again on the phone (`fromChatAction`). Opening a screen happens at once; anything that changes data shows a card and waits for confirmation.
+
+Consequences: Habits and Planned Entries do not follow the student to another phone until a server table and endpoints exist, and the documents are protected by the operating system's app sandbox but are not separately encrypted.

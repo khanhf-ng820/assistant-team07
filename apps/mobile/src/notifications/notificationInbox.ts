@@ -1,4 +1,5 @@
-import { formatVND, Transaction } from '../types/transaction';
+import type { HabitSuggestionItem, PlannedOccurrence } from '../planner/types';
+import { formatVND, shiftIsoDate, Transaction } from '../types/transaction';
 
 export type NotificationInboxCategory = 'ai' | 'transaction' | 'alert' | 'goal' | 'reminder';
 
@@ -14,7 +15,7 @@ export interface NotificationInboxItem {
   readonly body: string;
   readonly group: NotificationGroup;
   readonly isUnread: boolean;
-  readonly targetRoute?: '/reports' | '/transactions' | '/savings' | '/capture/manual';
+  readonly targetRoute?: '/reports' | '/transactions' | '/savings' | '/capture/manual' | '/' | '/plans';
 }
 
 export interface NotificationInboxGroupSection {
@@ -92,6 +93,77 @@ export function buildNotificationInboxItems(params: {
       targetRoute: '/capture/manual',
     },
   ];
+}
+
+/** Inbox built only from what the ledger, goal and planner really contain. */
+export function buildLiveInboxItems(params: {
+  today: string;
+  /** False while a server budget has not been read; money from the ledger is left out until then. */
+  isBudgetAvailable: boolean;
+  availableBalance: number;
+  dailyLimitVnd: number;
+  transactions: readonly Transaction[];
+  goal: { readonly title: string; readonly targetVnd: number; readonly savedVnd: number } | null;
+  suggestions: readonly HabitSuggestionItem[];
+  /** Scheduled entries for tomorrow. */
+  upcoming: readonly PlannedOccurrence[];
+}): NotificationInboxItem[] {
+  const expensesOn = (date: string) =>
+    params.transactions.filter((tx) => tx.date === date && tx.kind !== 'income');
+  const sum = (items: readonly Transaction[]) => items.reduce((total, tx) => total + tx.amount, 0);
+  const spentToday = sum(expensesOn(params.today));
+  const yesterdayExpenses = expensesOn(shiftIsoDate(params.today, -1));
+  const items: NotificationInboxItem[] = [];
+  const add = (item: Omit<NotificationInboxItem, 'timestampLabel' | 'group'>, group: NotificationGroup = 'today') =>
+    items.push({ ...item, group, timestampLabel: '' });
+
+  if (params.isBudgetAvailable && params.dailyLimitVnd > 0 && spentToday > params.dailyLimitVnd) {
+    add({
+      id: `live-over-${params.today}`, category: 'alert', title: 'Vượt hạn mức hôm nay', isUnread: true, targetRoute: '/reports',
+      body: `Bạn đã chi ${formatVND(spentToday)}, vượt hạn mức ngày ${formatVND(spentToday - params.dailyLimitVnd)}.`,
+    });
+  }
+  const dueToday = params.suggestions.filter((item) => item.when === 'today');
+  if (dueToday.length > 0) {
+    add({
+      id: `live-habits-${params.today}`, category: 'ai', title: 'Khoản thường có hôm nay', isUnread: true, targetRoute: '/',
+      body: `${dueToday.map((item) => item.habit.title).join(', ')}. Mở Menu để xác nhận, sửa hoặc bỏ qua.`,
+    });
+  }
+  if (params.isBudgetAvailable) {
+    add({
+      id: `live-summary-${params.today}`, category: 'ai', title: 'Tổng kết hôm nay', isUnread: false, targetRoute: '/reports',
+      body: `Bạn đã chi ${formatVND(spentToday)} hôm nay. Số dư còn lại trong tháng là ${formatVND(params.availableBalance)}.`,
+    });
+  }
+  if (params.upcoming.length > 0) {
+    add({
+      id: `live-plans-${params.today}`, category: 'reminder', title: 'Đã lên lịch cho ngày mai', isUnread: false, targetRoute: '/plans',
+      body: params.upcoming.map(({ plan }) => `${plan.title} ${plan.kind === 'income' ? '+' : '−'}${formatVND(plan.amountVnd)}`).join(', '),
+    });
+  }
+  if (!params.isBudgetAvailable) return items;
+  if (params.goal && params.goal.targetVnd > 0) {
+    const { title, savedVnd, targetVnd } = params.goal;
+    add({
+      id: 'live-goal', category: 'goal', title: 'Mục tiêu heo đất', isUnread: false, targetRoute: '/savings',
+      body: savedVnd >= targetVnd
+        ? `Bạn đã đủ tiền cho mục tiêu "${title}".`
+        : `Heo đất đã đạt ${Math.floor((savedVnd / targetVnd) * 100)}% mục tiêu "${title}", còn ${formatVND(targetVnd - savedVnd)}.`,
+    });
+  }
+  if (yesterdayExpenses.length > 0) {
+    add({
+      id: `live-yesterday-${params.today}`, category: 'transaction', title: 'Chi tiêu hôm qua', isUnread: false, targetRoute: '/transactions',
+      body: `Bạn đã chi ${formatVND(sum(yesterdayExpenses))} cho ${yesterdayExpenses.length} khoản.`,
+    }, 'yesterday');
+  } else {
+    add({
+      id: `live-missing-${params.today}`, category: 'reminder', title: 'Hôm qua chưa ghi khoản nào', isUnread: false, targetRoute: '/capture/manual',
+      body: 'Nếu có chi tiêu, bạn bổ sung để số liệu đúng hơn nhé.',
+    }, 'yesterday');
+  }
+  return items;
 }
 
 /** Filters inbox items by tab: `'transaction'` includes alerts; `'ai'` includes goal updates and reminders. */

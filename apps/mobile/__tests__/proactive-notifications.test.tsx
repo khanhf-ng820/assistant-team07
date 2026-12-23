@@ -826,7 +826,6 @@ describe('Phase 3 proactive push notifications & overspending alert UI', () => {
     );
     expect(settingsTitleStyle.color).toBe(darkColors.text);
     expect(settingsSummaryStyle.color).toBe(darkColors.muted);
-    expect(StyleSheet.flatten(screen.getByText('›').props.style).color).toBe(darkColors.muted);
 
     expect(StyleSheet.flatten(banner.props.style)).toMatchObject({
       backgroundColor: darkColors.dangerLight,

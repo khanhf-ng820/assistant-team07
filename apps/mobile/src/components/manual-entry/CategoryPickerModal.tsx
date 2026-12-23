@@ -1,5 +1,6 @@
 import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyledIcon } from '../AppIcon';
 import { type } from '../../theme';
 import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { CATEGORIES, Category, CategoryId } from '../../types/transaction';
@@ -66,7 +67,7 @@ export function CategoryPickerModal({
                   <Text style={[styles.categoryName, isSelected && styles.categoryNameSelected]}>
                     {cat.name}
                   </Text>
-                  {isSelected ? <Text style={styles.checkIcon}>✓</Text> : null}
+                  {isSelected ? <StyledIcon name="check" style={styles.checkIcon} /> : null}
                 </Pressable>
               );
             })}

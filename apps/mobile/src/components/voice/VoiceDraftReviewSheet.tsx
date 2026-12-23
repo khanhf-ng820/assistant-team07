@@ -10,9 +10,10 @@ import {
   CATEGORIES,
   type CategoryId,
   formatVietnameseDate,
-  todayIsoDate,
+  type TransactionKind,
 } from '../../types/transaction';
 import { Button } from '../Button';
+import { ChoiceRow } from '../planner/PlannerForm';
 import { VndAmountInput } from '../VndAmountInput';
 
 export interface VoiceDraftReviewSheetProps {
@@ -41,6 +42,11 @@ export interface VoiceDraftReviewSheetProps {
   onEditManual?: (prefill: ManualEntryPrefill) => void;
   onCancel: () => void;
 }
+
+const KIND_OPTIONS: readonly { value: TransactionKind; label: string }[] = [
+  { value: 'expense', label: 'Tiền ra' },
+  { value: 'income', label: 'Tiền vào' },
+];
 
 const EMPTY_PENDING_ITEMS: Record<number, VoiceCaptureDraftItem> = {};
 
@@ -99,13 +105,13 @@ const UNCERTAIN_FIELD_LABELS: Record<string, string> = {
 };
 
 export function hasValidConfirmableDraft(
-  draft: Pick<VoiceDraftLike, 'amount' | 'category'>
+  draft: Pick<VoiceDraftLike, 'amount' | 'category' | 'kind'>
 ): boolean {
   return (
     draft.amount !== null &&
     Number.isSafeInteger(draft.amount) &&
     draft.amount > 0 &&
-    draft.category !== null
+    (draft.category !== null || draft.kind === 'income')
   );
 }
 
@@ -198,6 +204,8 @@ export function VoiceDraftReviewSheet({
   const [editCategory, setEditCategory] = useState<CategoryId>('other');
   const [editAmountError, setEditAmountError] = useState<string | null>(null);
   const [editDateError, setEditDateError] = useState<string | null>(null);
+  const [editKind, setEditKind] = useState<TransactionKind>('expense');
+  const [singleKind, setSingleKind] = useState<TransactionKind>(draft.kind ?? 'expense');
 
   const draftItems = useMemo(() => draft.items ?? [], [draft.items]);
   const isMultiItem = draftItems.length > 1;
@@ -225,8 +233,13 @@ export function VoiceDraftReviewSheet({
     () => unsavedSelectedPairs.map((pair) => pair.item),
     [unsavedSelectedPairs]
   );
+  const hasIncome = resolvedItems.some((item) => item.kind === 'income');
   const totalUnsavedSelectedAmount = useMemo(
-    () => unsavedSelectedItems.reduce((sum, item) => sum + (item.amount ?? 0), 0),
+    () =>
+      unsavedSelectedItems.reduce(
+        (sum, item) => sum + (item.kind === 'income' ? -1 : 1) * (item.amount ?? 0),
+        0
+      ),
     [unsavedSelectedItems]
   );
   const activeLargeItem = useMemo(
@@ -281,6 +294,7 @@ export function VoiceDraftReviewSheet({
     setEditDateText(item.occurred_on ?? '');
     setEditDateTouched(false);
     setEditCategory(item.category ?? 'other');
+    setEditKind(item.kind ?? 'expense');
     setEditAmountError(null);
     setEditDateError(null);
   };
@@ -325,9 +339,10 @@ export function VoiceDraftReviewSheet({
       ...editedItems,
       [idx]: {
         ...original,
+        ...(editKind !== (original.kind ?? 'expense') ? { kind: editKind } : {}),
         amount: nextAmount,
         currency: 'VND',
-        category: editCategory,
+        category: editKind === 'income' ? 'other' : editCategory,
         description: trimmedNote || null,
         merchant: trimmedNote ? original.merchant : null,
         occurred_on: nextOccurredOn,
@@ -346,7 +361,7 @@ export function VoiceDraftReviewSheet({
     return (
       <View testID="voice-draft-review-sheet" style={styles.container}>
         <Text accessibilityRole="header" style={styles.title}>
-          Xác nhận {draftItems.length} khoản chi
+          Xác nhận {draftItems.length} khoản {hasIncome ? 'thu chi' : 'chi'}
         </Text>
 
         <View style={styles.transcriptBox}>
@@ -440,6 +455,12 @@ export function VoiceDraftReviewSheet({
 
                 {isEditing ? (
                   <View style={styles.inlineEditor} testID={`voice-draft-item-editor-${idx}`}>
+                    <ChoiceRow
+                      testID={`voice-draft-item-kind-${idx}`}
+                      options={KIND_OPTIONS}
+                      value={editKind}
+                      onChange={setEditKind}
+                    />
                     <VndAmountInput
                       value={editAmountText}
                       onChangeText={(text) => {
@@ -526,6 +547,7 @@ export function VoiceDraftReviewSheet({
                         {editDateError}
                       </Text>
                     ) : null}
+                    {editKind === 'income' ? null : (
                     <ScrollView
                       horizontal
                       showsHorizontalScrollIndicator={false}
@@ -554,6 +576,7 @@ export function VoiceDraftReviewSheet({
                         );
                       })}
                     </ScrollView>
+                    )}
                     <Pressable
                       accessibilityRole="button"
                       disabled={saving}
@@ -568,11 +591,13 @@ export function VoiceDraftReviewSheet({
                   <>
                     <View style={styles.detailRow}>
                       <Text style={styles.detailLabel}>
-                        {catInfo ? `${catInfo.iconSymbol} ${catInfo.name}` : 'Chưa rõ danh mục'}
+                        {item.kind === 'income'
+                          ? 'Tiền vào'
+                          : catInfo ? `${catInfo.iconSymbol} ${catInfo.name}` : 'Chưa rõ danh mục'}
                       </Text>
-                      <Text style={[styles.multiItemAmount, !itemValid && styles.missingValue]}>
+                      <Text style={[styles.multiItemAmount, item.kind === 'income' && styles.incomeValue, !itemValid && styles.missingValue]}>
                         {item.amount !== null && Number.isSafeInteger(item.amount) && item.amount > 0
-                          ? formatVnd(item.amount)
+                          ? `${item.kind === 'income' ? '+' : ''}${formatVnd(item.amount)}`
                           : 'Chưa rõ số tiền'}
                       </Text>
                     </View>
@@ -616,7 +641,10 @@ export function VoiceDraftReviewSheet({
               ? `Còn ${unsavedSelectedItems.length} khoản chưa lưu`
               : `Đã chọn ${unsavedSelectedItems.length}/${draftItems.length} khoản hợp lệ`}
           </Text>
-          <Text style={styles.amountValue}>{formatVnd(totalUnsavedSelectedAmount)}</Text>
+          <Text style={[styles.amountValue, totalUnsavedSelectedAmount < 0 && styles.incomeValue]}>
+            {totalUnsavedSelectedAmount < 0 ? '+' : ''}
+            {formatVnd(Math.abs(totalUnsavedSelectedAmount))}
+          </Text>
         </View>
 
         {saveError ? <Text accessibilityRole="alert" style={styles.warningBody}>{saveError}</Text> : null}
@@ -666,7 +694,13 @@ export function VoiceDraftReviewSheet({
     );
   }
 
-  const canConfirm = hasValidConfirmableDraft(draft);
+  const isIncome = singleKind === 'income';
+  const canConfirm = hasValidConfirmableDraft({ ...draft, kind: singleKind });
+  // Switching a draft the parser read as income back to an expense keeps "other" as its category.
+  const singleDraft: VoiceDraftLike =
+    singleKind === (draft.kind ?? 'expense')
+      ? draft
+      : { ...draft, kind: singleKind, category: isIncome ? 'other' : draft.category };
   const categoryInfo = draft.category ? CATEGORIES[draft.category] : null;
   const noteText = draft.description?.trim() || draft.merchant?.trim() || 'Chưa có ghi chú';
   const showWarning = draft.has_low_confidence || draft.uncertain_fields.length > 0 || !canConfirm;
@@ -674,8 +708,10 @@ export function VoiceDraftReviewSheet({
   return (
     <View testID="voice-draft-review-sheet" style={styles.container}>
       <Text accessibilityRole="header" style={styles.title}>
-        Xác nhận khoản chi
+        {isIncome ? 'Xác nhận khoản thu' : 'Xác nhận khoản chi'}
       </Text>
+
+      <ChoiceRow testID="voice-draft-kind" options={KIND_OPTIONS} value={singleKind} onChange={setSingleKind} />
 
       <View style={styles.transcriptBox}>
         <Text style={styles.transcriptLabel}>Nội dung nhận diện</Text>
@@ -702,14 +738,15 @@ export function VoiceDraftReviewSheet({
           <Text style={styles.detailLabel}>Số tiền</Text>
           <Text
             testID="voice-draft-amount"
-            style={[styles.amountValue, !canConfirm && draft.amount === null && styles.missingValue]}
+            style={[styles.amountValue, isIncome && styles.incomeValue, !canConfirm && draft.amount === null && styles.missingValue]}
           >
             {draft.amount !== null && Number.isSafeInteger(draft.amount) && draft.amount > 0
-              ? formatVnd(draft.amount)
+              ? `${isIncome ? '+' : ''}${formatVnd(draft.amount)}`
               : 'Chưa rõ số tiền'}
           </Text>
         </View>
 
+        {isIncome ? null : (
         <View style={styles.detailRow}>
           <Text style={styles.detailLabel}>Danh mục</Text>
           <Text
@@ -719,6 +756,7 @@ export function VoiceDraftReviewSheet({
             {categoryInfo ? `${categoryInfo.iconSymbol} ${categoryInfo.name}` : 'Chưa rõ danh mục'}
           </Text>
         </View>
+        )}
 
         {draft.merchant?.trim() ? (
           <View style={styles.detailRow}>
@@ -764,7 +802,7 @@ export function VoiceDraftReviewSheet({
               setLiveFallbackDate(currentFallback);
             }
             onConfirm({
-              ...draft,
+              ...singleDraft,
               occurred_on: draft.occurred_on ?? currentFallback,
             });
           }}
@@ -781,7 +819,8 @@ export function VoiceDraftReviewSheet({
                 amount: draft.amount !== null && Number.isSafeInteger(draft.amount) && draft.amount > 0
                   ? String(draft.amount)
                   : '',
-                categoryId: draft.category ?? 'other',
+                ...(isIncome ? { kind: 'income' as const } : {}),
+                categoryId: singleDraft.category ?? 'other',
                 note: draft.description ?? '',
                 date: draft.occurred_on ?? currentFallback,
               });
@@ -866,6 +905,9 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
     ...typography.subheading,
     color: colors.primaryDark,
     fontVariant: ['tabular-nums'],
+  },
+  incomeValue: {
+    color: colors.primary,
   },
   missingValue: {
     color: colors.dangerText,

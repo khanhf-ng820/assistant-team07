@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { BackButton } from '../src/components/BackButton';
 import type {
   ForwardingAliasResponse,
   PendingCaptureResponse,
@@ -173,16 +174,7 @@ export default function AutoCaptureSettingsScreen() {
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea} testID="auto-capture-safe-area">
       <View style={styles.headerRow} testID="auto-capture-header">
-        <PressableScale
-          accessibilityRole="button"
-          accessibilityLabel="Quay lại"
-          onPress={() => router.back()}
-          hitSlop={8}
-          style={styles.backButton}
-          testID="auto-capture-back-button"
-        >
-          <Text style={styles.backText}>‹ Quay lại</Text>
-        </PressableScale>
+        <BackButton onPress={() => router.back()} testID="auto-capture-back-button" />
         <Text
           accessibilityRole="header"
           ellipsizeMode="tail"
@@ -380,17 +372,6 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
     backgroundColor: colors.surface,
-  },
-  backButton: {
-    flexShrink: 0,
-    minHeight: 44,
-    justifyContent: 'center',
-    paddingVertical: spacing.xs,
-    paddingRight: spacing.xs,
-  },
-  backText: {
-    ...type.bodyBold,
-    color: colors.primary,
   },
   headerTitle: {
     ...type.subheading,

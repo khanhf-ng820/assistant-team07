@@ -45,8 +45,20 @@ An unsaved, user-editable expense proposal produced by OCR or Voice Capture that
 _Avoid_: AI transaction, Parsed transaction, Auto-saved expense
 
 **Voice Capture**:
-A bounded, single-purchase Vietnamese audio recording (at most 30 seconds) converted into a recognized transcript and Capture Draft.
+A bounded Vietnamese audio recording (at most 30 seconds) about money spent or received, converted into a recognized transcript and Capture Draft, or into a proposed Planned Entry or Habit when the student describes a schedule.
 _Avoid_: Voice note, Voice transaction, Itemized voice split
+
+**Habit**:
+A spending routine of one Student Identity (what, which weekdays, part of day, and an amount when known), learned from the ledger or stated by the student, and always editable by them.
+_Avoid_: Recurring transaction, Subscription, AI rule
+
+**Habit Suggestion**:
+A proposed expense for today or tomorrow derived from a Habit; it changes no balance until the student confirms it.
+_Avoid_: Auto expense, AI transaction
+
+**Planned Entry**:
+Income or expense the student scheduled for one future day or a repeating range; each day is written to the ledger once, when that day arrives.
+_Avoid_: Future transaction, Pending Capture
 
 **Transport Recommendation**:
 A budget-aware comparison of travel options (public transit, ride-hail estimates, and walking) between an origin and destination for one Student Identity, paired with optional AI phrasing against Safe-to-Spend.

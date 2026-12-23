@@ -8,9 +8,10 @@ import {
   View,
 } from 'react-native';
 import { useOptionalNotifications } from '../../context/NotificationContext';
-import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
+import { type ComponentColors, useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { formatReminderTime, ProactiveAlert } from '../../notifications/alertEngine';
 import { type } from '../../theme';
+import { AppIcon, StyledIcon } from '../AppIcon';
 
 const AlertBannerCard = React.memo(function AlertBannerCard({
   alert,
@@ -81,7 +82,7 @@ const AlertBannerCard = React.memo(function AlertBannerCard({
             isDanger ? styles.dangerIconCircle : styles.warningIconCircle,
           ]}
         >
-          <Text style={styles.badgeIconText}>{isDanger ? '⚠️' : '🌙'}</Text>
+          <StyledIcon name={isDanger ? 'alert' : 'moon'} style={[styles.badgeIconText, isDanger ? styles.dangerTitle : styles.warningTitle]} />
         </View>
         <View style={styles.bannerCopy}>
           <Text
@@ -129,6 +130,7 @@ const AlertBannerCard = React.memo(function AlertBannerCard({
 
 export function ProactiveAlertBannerList() {
   const styles = useThemedStyles(makeStyles);
+  const colors = useComponentColors();
   const notifications = useOptionalNotifications();
 
   if (!notifications) {
@@ -147,12 +149,12 @@ export function ProactiveAlertBannerList() {
 
   const reminderSummary =
     preferencesLoadStatus === 'error'
-      ? 'Lỗi đọc cài đặt — Nhấn để kiểm tra'
+      ? 'Lỗi đọc cài đặt. Nhấn để kiểm tra'
       : preferences.enabled && permissionStatus === 'granted'
         ? `Đang bật • Nhắc ${formatReminderTime(preferences.eveningHour, preferences.eveningMinute)}`
         : preferences.enabled
           ? 'Cần cấp quyền thông báo'
-          : 'Chưa bật — Nhấn để cài đặt';
+          : 'Chưa bật. Nhấn để cài đặt';
 
   return (
     <View style={styles.container} testID="proactive-alert-banner-list">
@@ -173,7 +175,7 @@ export function ProactiveAlertBannerList() {
         testID="open-notification-settings-button"
       >
         <View style={styles.settingsBarLeft}>
-          <Text style={styles.settingsBellIcon}>🔔</Text>
+          <AppIcon name="bell" size={21} color={colors.primary} />
           <View style={styles.settingsBarTextGroup}>
             <Text style={styles.settingsBarTitle}>Nhắc nhở thông minh</Text>
             <Text style={styles.settingsBarSubtitle} testID="notification-settings-summary">
@@ -181,7 +183,7 @@ export function ProactiveAlertBannerList() {
             </Text>
           </View>
         </View>
-        <Text style={styles.settingsChevron}>›</Text>
+        <StyledIcon name="chevronRight" style={styles.settingsChevron} />
       </Pressable>
     </View>
   );
@@ -189,7 +191,7 @@ export function ProactiveAlertBannerList() {
 
 const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   container: {
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     gap: 10,
   },
   bannerCard: {
@@ -304,9 +306,6 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-  },
-  settingsBellIcon: {
-    fontSize: 18,
   },
   settingsBarTextGroup: {
     flex: 1,

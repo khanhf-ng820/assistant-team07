@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { BackButton } from '../../src/components/BackButton';
 import type { FareEstimate, TransitLeg, TransportOption } from '../../src/api/contracts';
 import { useLedger } from '../../src/context/LedgerContext';
 import { useTransport } from '../../src/context/TransportContext';
@@ -70,15 +71,7 @@ export default function TransportResultsScreen() {
     return (
       <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
         <View style={styles.topBar}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Quay lại"
-            onPress={() => router.back()}
-            style={styles.backButton}
-            testID="transport-results-back"
-          >
-            <Text style={styles.backText}>‹ Quay lại</Text>
-          </Pressable>
+          <BackButton onPress={() => router.back()} testID="transport-results-back" />
           <Text style={styles.screenTitle}>Gợi ý di chuyển</Text>
           <View style={styles.spacer} />
         </View>
@@ -99,15 +92,7 @@ export default function TransportResultsScreen() {
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
       <View style={styles.topBar}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Quay lại"
-          onPress={() => router.back()}
-          style={styles.backButton}
-          testID="transport-results-back"
-        >
-          <Text style={styles.backText}>‹ Quay lại</Text>
-        </Pressable>
+        <BackButton onPress={() => router.back()} testID="transport-results-back" />
         <Text style={styles.screenTitle}>Gợi ý di chuyển</Text>
         <View style={styles.spacer} />
       </View>
@@ -303,10 +288,8 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     borderBottomColor: colors.borderSubtle,
     backgroundColor: colors.surface,
   },
-  backButton: { minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.xs },
-  backText: { ...typography.bodyBold, color: colors.primary, fontSize: 15 },
-  screenTitle: { ...typography.subheading, color: colors.text },
-  spacer: { width: 64 },
+  screenTitle: { ...typography.heading, color: colors.text, fontSize: 18, fontWeight: '700', flex: 1, textAlign: 'center' },
+  spacer: { width: 48 },
   scrollContent: { padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxl },
   emptyContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, gap: spacing.lg },
   emptyText: { ...typography.body, color: colors.textSecondary },

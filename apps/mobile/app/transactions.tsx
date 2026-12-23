@@ -9,6 +9,8 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AppIcon, CATEGORY_ICONS, StyledIcon } from '../src/components/AppIcon';
+import { BackButton } from '../src/components/BackButton';
 import { PressableScale } from '../src/components/PressableScale';
 import { useLedger } from '../src/context/LedgerContext';
 import { useThemeMode } from '../src/context/ThemeContext';
@@ -129,15 +131,7 @@ export default function TransactionsHistoryScreen() {
           },
         ]}
       >
-        <PressableScale
-          accessibilityRole="button"
-          accessibilityLabel="Quay lại"
-          onPress={() => router.back()}
-          style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-          testID="transactions-back-button"
-        >
-          <Text style={[styles.backText, { color: palette.primary }]}>‹ Quay lại</Text>
-        </PressableScale>
+        <BackButton onPress={() => router.back()} testID="transactions-back-button" />
         <Text accessibilityRole="header" style={[styles.screenTitle, { color: palette.text }]}>
           Lịch sử giao dịch
         </Text>
@@ -179,7 +173,7 @@ export default function TransactionsHistoryScreen() {
               style={styles.clearSearchBtn}
               testID="transactions-clear-search"
             >
-              <Text style={[styles.clearSearchText, { color: palette.muted }]}>✕</Text>
+              <StyledIcon name="close" style={[styles.clearSearchText, { color: palette.muted }]} />
             </PressableScale>
           ) : null}
         </View>
@@ -193,7 +187,7 @@ export default function TransactionsHistoryScreen() {
             { id: 'all' as const, label: 'Tất cả', testID: 'filter-category-all' },
             ...Object.values(CATEGORIES).map((cat) => ({
               id: cat.id,
-              label: `${cat.iconSymbol} ${cat.name}`,
+              label: cat.name,
               testID: `filter-category-${cat.id}`,
             })),
           ].map((chip) => {
@@ -285,10 +279,10 @@ export default function TransactionsHistoryScreen() {
                     <View
                       style={[
                         styles.categoryIconBox,
-                        { backgroundColor: category.backgroundColor },
+                        { backgroundColor: palette.primaryTint },
                       ]}
                     >
-                      <Text style={styles.categoryIconSymbol}>{category.iconSymbol}</Text>
+                      <AppIcon name={isIncome ? 'wallet' : CATEGORY_ICONS[tx.categoryId] ?? 'receipt'} size={21} color={palette.primary} />
                     </View>
                     <View style={styles.txInfoCol}>
                       <Text style={[styles.txTitle, { color: palette.text }]}>
@@ -330,14 +324,11 @@ export default function TransactionsHistoryScreen() {
                         onPress={() => handleConfirmDelete(tx)}
                         style={({ pressed }) => [
                           styles.deleteButton,
-                          { backgroundColor: palette.dangerSoft },
                           pressed && styles.pressed,
                         ]}
                         testID={`history-delete-${tx.id}`}
                       >
-                        <Text style={[styles.deleteButtonText, { color: palette.dangerText }]}>
-                          Xóa
-                        </Text>
+                        <AppIcon name="trash" size={19} color={palette.muted} />
                       </PressableScale>
                     </View>
                   </View>
@@ -361,10 +352,8 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderBottomWidth: 1,
   },
-  backButton: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 4 },
-  backText: { ...type.bodyBold, fontSize: 15 },
-  screenTitle: { ...type.bodyBold, fontSize: 16, fontWeight: '700' },
-  spacer: { width: 64 },
+  screenTitle: { ...type.heading, fontSize: 18, fontWeight: '700', flex: 1, textAlign: 'center' },
+  spacer: { width: 48 },
   controlsSection: {
     paddingHorizontal: 16,
     paddingTop: 12,
@@ -436,7 +425,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  categoryIconSymbol: { fontSize: 19 },
   txInfoCol: { flex: 1, gap: 4 },
   txTitle: { ...type.bodyBold, fontSize: 14 },
   txMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -453,20 +441,15 @@ const styles = StyleSheet.create({
   },
   incomePillText: { ...type.captionBold, fontSize: 11 },
   txTimeText: { ...type.caption, fontSize: 12 },
-  txRightCol: { alignItems: 'flex-end', gap: 6 },
+  txRightCol: { flexDirection: 'row', alignItems: 'center' },
   txAmountText: { ...type.bodyBold, fontSize: 14, fontWeight: '700' },
   deleteButton: {
-    minWidth: 48,
-    minHeight: 36,
-    paddingHorizontal: 10,
-    borderRadius: 10,
+    width: 48,
+    height: 48,
+    marginRight: -14,
+    marginLeft: -8,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  deleteButtonText: {
-    ...type.captionBold,
-    fontSize: 12,
-    fontWeight: '700',
   },
   emptyState: {
     paddingVertical: 48,

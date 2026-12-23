@@ -45,6 +45,27 @@ export interface ChatCategorySummary {
   share_pct: number;
 }
 
+export type ChatActionType =
+  | 'navigate' | 'set_goal' | 'set_daily_limit' | 'add_plan' | 'add_habit' | 'update_habit' | 'remove_habit' | 'record';
+
+/** Something Gemini proposes; the student confirms it in the app before anything changes. */
+export interface ChatAction {
+  type: ChatActionType;
+  title?: string | null;
+  amount?: number | null;
+  /** set_daily_limit only: go back to the calculated allowance. */
+  clear_limit?: boolean | null;
+  kind?: TransactionKind | null;
+  category?: CategoryId | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  deadline?: string | null;
+  weekdays?: number[] | null;
+  part_of_day?: string | null;
+  route?: string | null;
+  destination?: string | null;
+}
+
 export interface ChatTurnResponse {
   conversation_id: string;
   granted_scopes: ChatScope[];
@@ -52,6 +73,7 @@ export interface ChatTurnResponse {
   text: string | null;
   consent: ChatConsentPrompt | null;
   category_breakdown: ChatCategorySummary[];
+  actions?: ChatAction[];
 }
 
 function parseChatScope(value: unknown): ChatScope {
@@ -61,6 +83,49 @@ function parseChatScope(value: unknown): ChatScope {
     default:
       return unexpected('Unknown chat data permission');
   }
+}
+
+const CHAT_ACTION_TYPES: ReadonlySet<string> = new Set<ChatActionType>([
+  'navigate', 'set_goal', 'set_daily_limit', 'add_plan', 'add_habit', 'update_habit', 'remove_habit', 'record',
+]);
+
+function parseChatAction(value: unknown): ChatAction {
+  const label = 'ChatAction';
+  const row = asRecord(value, label);
+  const type = asString(row, 'type', label);
+  if (!CHAT_ACTION_TYPES.has(type)) unexpected('Unknown chat action');
+  if (row.amount !== null && row.amount !== undefined) {
+    const amount = asSafeInteger(row, 'amount', label);
+    if (amount < 1 || amount > MAX_VND_AMOUNT) unexpected('Invalid chat action amount');
+  }
+  if (row.kind !== null && row.kind !== undefined && row.kind !== 'expense' && row.kind !== 'income') {
+    unexpected('Invalid chat action kind');
+  }
+  if (row.category !== null && row.category !== undefined && !VALID_VOICE_CATEGORIES.has(String(row.category))) {
+    unexpected('Invalid chat action category');
+  }
+  if (row.clear_limit !== null && row.clear_limit !== undefined && typeof row.clear_limit !== 'boolean') {
+    unexpected('Invalid chat action clear_limit');
+  }
+  const weekdays = row.weekdays ?? null;
+  if (weekdays !== null && !(Array.isArray(weekdays) && weekdays.every((day) => Number.isInteger(day) && day >= 0 && day <= 6))) {
+    unexpected('Invalid chat action weekdays');
+  }
+  return {
+    type: type as ChatActionType,
+    title: asNullableString(row, 'title', label) ?? null,
+    amount: (row.amount ?? null) as number | null,
+    clear_limit: (row.clear_limit ?? null) as boolean | null,
+    kind: (row.kind ?? null) as TransactionKind | null,
+    category: (row.category ?? null) as CategoryId | null,
+    start_date: asNullableString(row, 'start_date', label) ?? null,
+    end_date: asNullableString(row, 'end_date', label) ?? null,
+    deadline: asNullableString(row, 'deadline', label) ?? null,
+    weekdays: weekdays as number[] | null,
+    part_of_day: asNullableString(row, 'part_of_day', label) ?? null,
+    route: asNullableString(row, 'route', label) ?? null,
+    destination: asNullableString(row, 'destination', label) ?? null,
+  };
 }
 
 export function parseChatTurn(body: unknown): ChatTurnResponse {
@@ -77,6 +142,7 @@ export function parseChatTurn(body: unknown): ChatTurnResponse {
       if (amount <= 0 || share_pct < 0 || share_pct > 100) unexpected('Invalid chat category breakdown');
       return { category: asString(row, 'category', 'ChatCategorySummary'), amount, share_pct };
     }),
+    ...(Array.isArray(obj.actions) ? { actions: obj.actions.map(parseChatAction) } : {}),
   };
   if (obj.status === 'answer') {
     return { ...common, status: 'answer', text: asString(obj, 'text', 'ChatTurnResponse'), consent: null };
@@ -391,6 +457,8 @@ export interface VoiceCaptureRequest {
 }
 
 export interface VoiceCaptureDraftItem {
+  /** Missing means an expense, as drafts were before income could be spoken. */
+  kind?: TransactionKind;
   amount: number | null;
   currency: 'VND' | null;
   category: VoiceCaptureCategory | null;
@@ -403,6 +471,7 @@ export interface VoiceCaptureDraftItem {
 }
 
 export interface VoiceCaptureDraft {
+  kind?: TransactionKind;
   amount: number | null;
   currency: 'VND' | null;
   category: VoiceCaptureCategory | null;
@@ -1032,7 +1101,12 @@ function parseVoiceDraftItemFields(
     return item;
   });
 
+  if (obj.kind !== undefined && obj.kind !== 'expense' && obj.kind !== 'income') {
+    unexpected(`Expected expense or income for ${label}.kind`);
+  }
+
   return {
+    ...(obj.kind !== undefined ? { kind: obj.kind as TransactionKind } : {}),
     amount,
     currency,
     category,

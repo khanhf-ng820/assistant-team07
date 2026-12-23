@@ -802,7 +802,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
         code: 'CONFIG_MISSING',
         message: 'API base URL is not configured.',
         retryable: false,
-        userMessage: 'Chưa cấu hình EXPO_PUBLIC_API_URL.',
+        userMessage: 'Tính năng này cần máy chủ CARENTA, nhưng app chưa được kết nối với máy chủ.',
       });
     }
 

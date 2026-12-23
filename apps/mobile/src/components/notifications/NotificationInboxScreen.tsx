@@ -1,9 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { type AppIconName, StyledIcon } from '../AppIcon';
+import { BackButton } from '../BackButton';
 import { useOptionalLedger } from '../../context/LedgerContext';
 import { useThemeMode } from '../../context/ThemeContext';
 import {
+  buildLiveInboxItems,
   buildNotificationInboxItems,
   countUnreadNotifications,
   filterNotificationItems,
@@ -12,7 +15,9 @@ import {
   type NotificationInboxCategory,
   type NotificationInboxItem,
 } from '../../notifications/notificationInbox';
+import { useOptionalPlanner } from '../../planner/PlannerContext';
 import { radius, spacing, type ThemePalette, typography } from '../../theme';
+import { shiftIsoDate } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
 
 export interface NotificationInboxScreenProps {
@@ -30,13 +35,13 @@ const FILTER_TABS: readonly { key: NotificationFilterTab; label: string }[] = [
 
 function getCategoryBadges(
   palette: ThemePalette
-): Record<NotificationInboxCategory, { icon: string; bg: string; tint: string }> {
+): Record<NotificationInboxCategory, { icon: AppIconName; bg: string; tint: string }> {
   return {
-    ai: { icon: '✨', bg: palette.primarySoft, tint: palette.primary },
-    alert: { icon: '⚠️', bg: palette.dangerSoft, tint: palette.dangerText },
-    goal: { icon: '🐷', bg: palette.warningSoft, tint: palette.warningText },
-    transaction: { icon: '🧾', bg: palette.infoSoft, tint: palette.info },
-    reminder: { icon: '🔔', bg: palette.surfaceAlt, tint: palette.text },
+    ai: { icon: 'spark', bg: palette.primarySoft, tint: palette.primary },
+    alert: { icon: 'alert', bg: palette.dangerSoft, tint: palette.dangerText },
+    goal: { icon: 'piggy', bg: palette.warningSoft, tint: palette.warningText },
+    transaction: { icon: 'receipt', bg: palette.infoSoft, tint: palette.info },
+    reminder: { icon: 'bell', bg: palette.surfaceAlt, tint: palette.text },
   };
 }
 
@@ -49,17 +54,32 @@ export function NotificationInboxScreen({
   const styles = useMemo(() => createStyles(palette), [palette]);
   const categoryBadges = useMemo(() => getCategoryBadges(palette), [palette]);
   const ledger = useOptionalLedger();
+  const planner = useOptionalPlanner();
 
   const seededItems = useMemo(() => {
     if (initialItems) {
       return initialItems;
+    }
+    if (ledger && planner) {
+      const tomorrow = shiftIsoDate(planner.today, 1);
+      const goal = ledger.activeGoal;
+      return buildLiveInboxItems({
+        today: planner.today,
+        isBudgetAvailable: ledger.isBudgetAvailable,
+        availableBalance: ledger.availableBalance,
+        dailyLimitVnd: ledger.dailyBudgetLimit,
+        transactions: ledger.transactions,
+        goal: goal && { title: goal.title, targetVnd: goal.target_amount, savedVnd: goal.allocated_amount },
+        suggestions: planner.suggestions,
+        upcoming: planner.occurrences(tomorrow, tomorrow),
+      });
     }
     return buildNotificationInboxItems({
       availableBalance: ledger?.availableBalance ?? 4_500_000,
       todaySpentVnd: ledger ? ledger.getSummaryForDate(ledger.selectedDate).totalSpent : 45_000,
       transactions: ledger?.transactions ?? [],
     });
-  }, [initialItems, ledger]);
+  }, [initialItems, ledger, planner]);
 
   const [readIds, setReadIds] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedFilter, setSelectedFilter] = useState<NotificationFilterTab>('all');
@@ -104,16 +124,7 @@ export function NotificationInboxScreen({
     <SafeAreaView testID="notifications-screen" edges={['top', 'bottom']} style={styles.safeArea}>
       {/* Top Bar */}
       <View style={styles.header}>
-        <PressableScale
-          testID="notifications-back-button"
-          accessibilityRole="button"
-          accessibilityLabel="Quay lại"
-          onPress={onBack}
-          hitSlop={8}
-          style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-        >
-          <Text style={styles.backIcon}>←</Text>
-        </PressableScale>
+        <BackButton onPress={onBack} testID="notifications-back-button" />
 
         <Text accessibilityRole="header" style={styles.headerTitle}>
           Thông báo
@@ -188,7 +199,7 @@ export function NotificationInboxScreen({
       >
         {sections.length === 0 ? (
           <View testID="notifications-empty-state" style={styles.emptyCard}>
-            <Text style={styles.emptyIcon}>📭</Text>
+            <StyledIcon name="bell" style={styles.emptyIcon} />
             <Text style={styles.emptyTitle}>Không có thông báo phù hợp</Text>
             <Text style={styles.emptyBody}>
               Mọi nhắc nhở và cập nhật chi tiêu trong mục này đều đã được xử lý.
@@ -206,7 +217,7 @@ export function NotificationInboxScreen({
                       key={item.id}
                       testID={`notification-item-${item.id}`}
                       accessibilityRole="button"
-                      accessibilityLabel={`${item.title}, ${item.timestampLabel}. ${item.body}${item.isUnread ? '. Chưa đọc' : ''}`}
+                      accessibilityLabel={`${item.title}${item.timestampLabel ? `, ${item.timestampLabel}` : ''}. ${item.body}${item.isUnread ? '. Chưa đọc' : ''}`}
                       onPress={() => handlePressItem(item)}
                       style={({ pressed }) => [
                         styles.itemCard,
@@ -218,9 +229,7 @@ export function NotificationInboxScreen({
                         testID={`notification-badge-${item.id}`}
                         style={[styles.badgeCircle, { backgroundColor: badge.bg }]}
                       >
-                        <Text style={[styles.badgeIcon, { color: badge.tint }]}>
-                          {badge.icon}
-                        </Text>
+                        <StyledIcon name={badge.icon} style={[styles.badgeIcon, { color: badge.tint }]} />
                       </View>
 
                       <View style={styles.itemContent}>
@@ -268,21 +277,6 @@ function createStyles(palette: ThemePalette) {
       paddingVertical: spacing.sm,
       borderBottomWidth: 1,
       borderBottomColor: palette.border,
-    },
-    backButton: {
-      minWidth: 48,
-      minHeight: 48,
-      borderRadius: radius.full,
-      backgroundColor: palette.surface,
-      borderWidth: 1,
-      borderColor: palette.border,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    backIcon: {
-      color: palette.text,
-      fontSize: 20,
-      fontWeight: '700',
     },
     headerTitle: {
       ...typography.heading,
@@ -424,6 +418,7 @@ function createStyles(palette: ThemePalette) {
       gap: spacing.sm,
     },
     emptyIcon: {
+      color: palette.muted,
       fontSize: 32,
     },
     emptyTitle: {

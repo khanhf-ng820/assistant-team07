@@ -6,6 +6,7 @@ import { useAuth } from '../../src/auth/AuthContext';
 import { ApiHealthCheck } from '../../src/components/ApiHealthCheck';
 import { PressableScale } from '../../src/components/PressableScale';
 import { MonthCalendar } from '../../src/components/calendar/MonthCalendar';
+import { FeatureGrid } from '../../src/components/dashboard/FeatureGrid';
 import { GreetingHeader } from '../../src/components/dashboard/GreetingHeader';
 import { ItemizedStatsCard } from '../../src/components/dashboard/ItemizedStatsCard';
 import { MonthlyBudgetSummaryCard } from '../../src/components/dashboard/MonthlyBudgetSummaryCard';
@@ -13,6 +14,8 @@ import { PendingCaptureBanner } from '../../src/components/ingest/PendingCapture
 import { HabitPrompt } from '../../src/habits/HabitPrompt';
 import { ProactiveAlertBannerList } from '../../src/components/notifications/ProactiveAlertBannerList';
 import { useThemeMode } from '../../src/context/ThemeContext';
+import { useOptionalPlanner } from '../../src/planner/PlannerContext';
+import { givenName, useOptionalSession } from '../../src/session/SessionContext';
 import { type } from '../../src/theme';
 
 function SessionStatusBar() {
@@ -21,7 +24,7 @@ function SessionStatusBar() {
   if (status === 'local_dev') {
     return (
       <Text style={[styles.localNote, { color: palette.muted }]}>
-        Chế độ LAN cục bộ (chưa cấu hình Supabase)
+        Dữ liệu đang được lưu trên máy này.
       </Text>
     );
   }
@@ -62,36 +65,11 @@ function SessionStatusBar() {
 export default function StatsScreen() {
   const router = useRouter();
   const { palette } = useThemeMode();
+  const { isApiConfigured } = useAuth();
+  const planner = useOptionalPlanner();
+  const session = useOptionalSession();
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const hasMountedRef = useRef(false);
-  const secondaryActionSurface = {
-    backgroundColor: palette.surface,
-    borderColor: palette.border,
-  };
-  const renderSecondaryAction = (params: {
-    label: string;
-    accessibilityLabel: string;
-    route: '/reports' | '/transactions' | '/auto-capture';
-    testID: string;
-  }) => (
-    <PressableScale
-      key={params.testID}
-      accessibilityRole="button"
-      accessibilityLabel={params.accessibilityLabel}
-      onPress={() => router.push(params.route)}
-      hitSlop={8}
-      style={({ pressed }) => [
-        styles.viewReportsButton,
-        secondaryActionSurface,
-        pressed && styles.pressed,
-      ]}
-      testID={params.testID}
-    >
-      <Text style={[styles.viewDetailButtonText, { color: palette.primary }]}>{params.label}</Text>
-      <Text style={[styles.viewDetailChevron, { color: palette.primary }]}>›</Text>
-    </PressableScale>
-  );
-
   useFocusEffect(
     useCallback(() => {
       if (!hasMountedRef.current) {
@@ -111,7 +89,7 @@ export default function StatsScreen() {
       >
         {/* Top Greeting & Recorded Balance Header (wallet opens financial onboarding) */}
         <GreetingHeader
-          userName="Minh"
+          userName={givenName(session?.profile?.fullName)}
           onWalletPress={() => router.push('/onboarding')}
           onProfilePress={() => router.push('/profile')}
           showThemeToggle={false}
@@ -131,81 +109,18 @@ export default function StatsScreen() {
         <HabitPrompt />
         <ProactiveAlertBannerList />
 
-        {/* Visible Action Button for Page 17 (docs/carenta-implementation-plan §4 line 100) */}
-        <View style={styles.actionContainer}>
-          <PressableScale
-            accessibilityRole="button"
-            accessibilityLabel="Xem lịch chi tiết"
-            onPress={() => router.push('/calendar-detail')}
-            hitSlop={8}
-            style={({ pressed }) => [
-              styles.viewDetailButton,
-              {
-                backgroundColor: palette.primaryTint,
-                borderColor: palette.primaryLight,
-              },
-              pressed && styles.pressed,
-            ]}
-            testID="view-detailed-calendar-button"
-          >
-            <Text style={[styles.viewDetailButtonText, { color: palette.primary }]}>
-              Xem lịch chi tiết
-            </Text>
-            <Text style={[styles.viewDetailChevron, { color: palette.primary }]}>›</Text>
-          </PressableScale>
-          {renderSecondaryAction({
-            label: 'Xem báo cáo & gợi ý AI',
-            accessibilityLabel: 'Xem báo cáo và gợi ý AI',
-            route: '/reports',
-            testID: 'view-reports-button',
-          })}
-          {renderSecondaryAction({
-            label: 'Lịch sử giao dịch',
-            accessibilityLabel: 'Xem lịch sử giao dịch',
-            route: '/transactions',
-            testID: 'view-transactions-button',
-          })}
-          <PressableScale
-            accessibilityRole="button"
-            accessibilityLabel="Tìm đường tiết kiệm"
-            onPress={() => router.push('/transport')}
-            hitSlop={8}
-            style={({ pressed }) => [
-              styles.transportQuickAction,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.primaryLight,
-              },
-              pressed && styles.pressed,
-            ]}
-            testID="home-transport-quick-action"
-          >
-            <View style={styles.transportQuickActionTextGroup}>
-              <Text style={[styles.transportQuickActionTitle, { color: palette.primary }]}>
-                Tìm đường tiết kiệm
-              </Text>
-              <Text
-                style={[styles.transportQuickActionSubtitle, { color: palette.textSecondary }]}
-              >
-                So sánh chi phí đi lại theo Safe-to-Spend
-              </Text>
-            </View>
-            <Text style={[styles.viewDetailChevron, { color: palette.primary }]}>›</Text>
-          </PressableScale>
-          {renderSecondaryAction({
-            label: 'Tự động ghi nhận đơn Shopee',
-            accessibilityLabel: 'Tự động ghi nhận đơn Shopee',
-            route: '/auto-capture',
-            testID: 'auto-capture-settings-button',
-          })}
-        </View>
+        <FeatureGrid
+          onOpen={(route) => router.push(route)}
+          badges={{
+            '/habits': planner?.habits.filter((habit) => habit.status === 'active').length,
+            '/plans': planner?.plans.filter((plan) => plan.endDate > planner.today).length,
+          }}
+        />
 
-        {/* Itemized Shopee Purchases Card ("Bạn đã mua gì?") */}
-        <ItemizedStatsCard refreshTrigger={refreshTrigger} />
-
-        {/* Baseline API Health Check & Auth Session Status */}
+        {/* Shopee purchases and the connection check only mean something with a server. */}
+        {isApiConfigured ? <ItemizedStatsCard refreshTrigger={refreshTrigger} /> : null}
         <View style={styles.healthCheckContainer}>
-          <ApiHealthCheck />
+          {isApiConfigured ? <ApiHealthCheck /> : null}
           <SessionStatusBar />
         </View>
       </ScrollView>
@@ -222,66 +137,9 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingBottom: 32,
   },
-  actionContainer: {
-    paddingHorizontal: 20,
-    gap: 10,
-  },
-  viewDetailButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 48,
-    height: 48,
-    borderRadius: 14,
-    borderWidth: 1,
-    gap: 8,
-  },
-  viewReportsButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 48,
-    height: 48,
-    borderRadius: 14,
-    borderWidth: 1,
-    gap: 8,
-  },
-  transportQuickAction: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 56,
-    borderRadius: 14,
-    borderWidth: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    gap: 12,
-  },
-  transportQuickActionTextGroup: {
-    flex: 1,
-    gap: 2,
-  },
-  transportQuickActionTitle: {
-    ...type.bodyBold,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  transportQuickActionSubtitle: {
-    ...type.caption,
-  },
-  viewDetailButtonText: {
-    ...type.bodyBold,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  viewDetailChevron: {
-    fontSize: 18,
-    fontWeight: '700',
-    lineHeight: 20,
-  },
   healthCheckContainer: {
-    paddingHorizontal: 20,
-    paddingTop: 8,
+    paddingHorizontal: 16,
+    paddingTop: 4,
     gap: 10,
   },
   localNote: { ...type.caption },
@@ -302,7 +160,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   logoutText: { ...type.caption, fontWeight: '600' },
-  pressed: {
-    opacity: 0.75,
-  },
 });

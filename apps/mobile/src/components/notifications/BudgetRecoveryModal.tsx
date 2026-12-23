@@ -1,6 +1,7 @@
 import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { StyledIcon } from '../AppIcon';
 import { useLedger } from '../../context/LedgerContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { formatVnd } from '../../format';
@@ -61,7 +62,7 @@ export function BudgetRecoveryModal() {
               style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
               testID="recovery-modal-close"
             >
-              <Text style={styles.closeIcon}>✕</Text>
+              <StyledIcon name="close" style={styles.closeIcon} />
             </Pressable>
           </View>
 

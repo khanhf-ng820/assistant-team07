@@ -1,6 +1,7 @@
 import React from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { StyledIcon } from '../AppIcon';
 import { useCapture } from '../../context/CaptureContext';
 import { colors, radius, spacing, typography } from '../../theme';
 import { Button } from '../Button';
@@ -47,7 +48,7 @@ export function VoiceRecorderShellModal({ renderRecorder }: VoiceRecorderShellMo
               style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
               testID="voice-shell-close"
             >
-              <Text style={styles.closeIcon}>✕</Text>
+              <StyledIcon name="close" style={styles.closeIcon} />
             </Pressable>
           </View>
 
@@ -55,7 +56,7 @@ export function VoiceRecorderShellModal({ renderRecorder }: VoiceRecorderShellMo
             renderRecorder()
           ) : (
             <View style={styles.statusCard}>
-              <Text style={styles.micIcon}>🎙️</Text>
+              <StyledIcon name="mic" style={styles.micIcon} />
               <Text style={styles.statusTitle}>Micro đã sẵn sàng</Text>
               <Text style={styles.statusBody}>
                 Nói ngắn gọn một khoản chi, ví dụ: &quot;Cơm trưa ba mươi lăm nghìn&quot; (tối đa 30 giây, tích hợp pipeline #49).
@@ -135,6 +136,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   micIcon: {
+    color: colors.primary,
     fontSize: 32,
   },
   statusTitle: {

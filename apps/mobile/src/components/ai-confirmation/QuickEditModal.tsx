@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { StyledIcon } from '../AppIcon';
 import { formatVndDigits } from '../../format';
 import { radius, shadows, spacing, typography } from '../../theme';
 import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
@@ -216,14 +217,14 @@ export function QuickEditModal({
                   {selectedCategory.name}
                 </Text>
               </View>
-              <Text style={styles.chevron}>⌄</Text>
+              <StyledIcon name="chevronDown" style={styles.chevron} />
             </Pressable>
 
             <View style={styles.divider} />
 
             <View style={styles.formRow}>
               <View style={[styles.iconBox, styles.neutralIconBox]}>
-                <Text style={styles.iconText}>🏪</Text>
+                <StyledIcon name="store" style={styles.iconText} />
               </View>
               <View style={styles.fieldInfo}>
                 <Text style={styles.fieldLabel}>Cửa hàng / Nơi chi</Text>
@@ -243,7 +244,7 @@ export function QuickEditModal({
 
             <View style={styles.formRow}>
               <View style={[styles.iconBox, styles.neutralIconBox]}>
-                <Text style={styles.iconText}>📝</Text>
+                <StyledIcon name="edit" style={styles.iconText} />
               </View>
               <View style={styles.fieldInfo}>
                 <Text style={styles.fieldLabel}>Ghi chú</Text>
@@ -263,7 +264,7 @@ export function QuickEditModal({
 
             <View style={styles.formRow}>
               <View style={[styles.iconBox, styles.neutralIconBox]}>
-                <Text style={styles.iconText}>🕒</Text>
+                <StyledIcon name="clock" style={styles.iconText} />
               </View>
               <View style={styles.fieldInfo}>
                 <Text style={styles.fieldLabel}>Giờ (HH:mm, tùy chọn)</Text>
@@ -295,7 +296,7 @@ export function QuickEditModal({
                 onPress={() => setEntryDate((prev) => shiftIsoDate(prev, -1))}
                 style={({ pressed }) => [styles.dateStepButton, pressed && styles.pressed]}
               >
-                <Text style={styles.dateStepIcon}>‹</Text>
+                <StyledIcon name="chevronLeft" style={styles.dateStepIcon} />
               </Pressable>
               <Text testID="quick-edit-date-value" style={styles.dateValue}>
                 {formatVietnameseDate(entryDate)}
@@ -307,7 +308,7 @@ export function QuickEditModal({
                 onPress={() => setEntryDate((prev) => shiftIsoDate(prev, 1))}
                 style={({ pressed }) => [styles.dateStepButton, pressed && styles.pressed]}
               >
-                <Text style={styles.dateStepIcon}>›</Text>
+                <StyledIcon name="chevronRight" style={styles.dateStepIcon} />
               </Pressable>
             </View>
           </View>
@@ -428,6 +429,7 @@ const makeStyles = (colors: ReturnType<typeof useComponentColors>) => StyleSheet
     backgroundColor: colors.surfaceAlt,
   },
   iconText: {
+    color: colors.primary,
     ...typography.heading,
   },
   fieldInfo: {

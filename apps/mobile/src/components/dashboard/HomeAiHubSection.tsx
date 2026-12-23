@@ -6,10 +6,13 @@ import { useThemeMode } from '../../context/ThemeContext';
 import {
   DAILY_BUDGET_LIMIT,
 } from '../../fixtures/initialLedger';
+import { useOptionalPlanner } from '../../planner/PlannerContext';
 import { progressPercent, todayInVietnam } from '../../savings/goal';
 import { radius, spacing, typography, type ThemePalette } from '../../theme';
-import { CATEGORIES, formatVND, isIncomeTransaction } from '../../types/transaction';
+import { CATEGORIES, formatShortDate, formatVND, isIncomeTransaction } from '../../types/transaction';
 import { AppIcon, CATEGORY_ICONS, type AppIconName } from '../AppIcon';
+import { HabitSuggestionList } from '../planner/HabitSuggestionList';
+import { PlanPostingNotice } from '../planner/PlanPostingNotice';
 import { PressableScale } from '../PressableScale';
 
 export interface HomeAiHubSectionProps {
@@ -38,6 +41,7 @@ export function HomeAiHubSection({
   onWalletPress,
 }: HomeAiHubSectionProps) {
   const ledger = useOptionalLedger();
+  const planner = useOptionalPlanner();
   const { palette } = useThemeMode();
   const styles = useMemo(() => makeStyles(palette), [palette]);
 
@@ -236,6 +240,12 @@ export function HomeAiHubSection({
             <AppIcon name="chevronRight" color={palette.muted} size={13} />
           </PressableScale>
         </View>
+        {planner ? <PlanPostingNotice planner={planner} /> : null}
+        {planner && planner.suggestions.length > 0 ? (
+          <View style={styles.suggestions} testID="hub-habit-suggestions">
+            <HabitSuggestionList planner={planner} onMessage={ledger?.showSuccessToast ?? (() => {})} />
+          </View>
+        ) : null}
         <View style={styles.panelCard}>
           <View style={styles.tipRow}>
             <View style={styles.tipIconBox}>
@@ -287,7 +297,7 @@ export function HomeAiHubSection({
                   </View>
                   <View style={styles.txInfo}>
                     <Text style={styles.txTitle} numberOfLines={1}>{tx.note || cat.name}</Text>
-                    <Text style={styles.txMeta}>{tx.time} · {tx.date}</Text>
+                    <Text style={styles.txMeta}>{tx.time} · {formatShortDate(tx.date)}</Text>
                   </View>
                   <Text style={[styles.txAmount, isIncome && styles.txAmountIncome]}>
                     {isIncome ? '+' : '−'}{formatVND(tx.amount)}
@@ -329,9 +339,9 @@ function makeStyles(palette: ThemePalette) {
     },
     actionLabel: { ...typography.caption, color: palette.text, textAlign: 'center', fontSize: 11, lineHeight: 14 },
     balanceCard: { backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.border, borderRadius: 18, padding: 12, gap: 12 },
-    metricsRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+    metricsRow: { flexDirection: 'row', alignItems: 'stretch', gap: 5 },
     balanceEye: { minWidth: 32, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-    metricCard: { flex: 1, gap: 3, minWidth: 0, paddingHorizontal: 4 },
+    metricCard: { flex: 1, gap: 3, justifyContent: 'space-between', minWidth: 0, paddingHorizontal: 4 },
     metricDivider: { borderLeftColor: palette.border, borderLeftWidth: 1, paddingLeft: 8 },
     metricLabel: { ...typography.caption, fontSize: 10, lineHeight: 14, color: palette.muted },
     metricValue: { ...typography.bodyBold, fontSize: 15, lineHeight: 20, color: palette.text },
@@ -347,6 +357,7 @@ function makeStyles(palette: ThemePalette) {
     seeAllButton: { minWidth: 48, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 3 },
     seeAllText: { ...typography.captionBold, color: palette.primary, fontSize: 11 },
     panelCard: { backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.border, borderRadius: 16, padding: 12, gap: 14 },
+    suggestions: { gap: 8, marginBottom: 4 },
     tipRow: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
     tipIconBox: { width: 45, height: 45, borderRadius: 23, backgroundColor: palette.primaryTint, alignItems: 'center', justifyContent: 'center' },
     tipDetails: { flex: 1, alignItems: 'flex-start', gap: 4 },
