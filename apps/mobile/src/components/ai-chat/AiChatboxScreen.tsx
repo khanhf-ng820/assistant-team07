@@ -20,20 +20,26 @@ import {
   formatShortVnd,
   QUICK_CHAT_PROMPTS,
 } from '../../ai-chat/chatAssistant';
-import { type ChatConsentDecision, type ChatConsentPrompt, type ChatScope, type ChatTurnResponse } from '../../api/contracts';
+import {
+  type ChatConsentDecision, type ChatConsentPrompt, type ChatScope, type ChatTurnResponse, type DeviceContext,
+} from '../../api/contracts';
 import { formatApiError } from '../../api/errors';
 import { useOptionalAuth } from '../../auth/AuthContext';
 import { useOptionalLedger } from '../../context/LedgerContext';
 import { useThemeMode } from '../../context/ThemeContext';
-import { fromChatAction, introduceAction } from '../../planner/appActions';
-import { type AppAction, interpretCommand } from '../../planner/commands';
+import { useOptionalVoiceCapture } from '../../context/VoiceCaptureContext';
+import { type ActionContext, fromChatAction, introduceAction } from '../../planner/appActions';
+import { type AppAction, interpretRequest, isInstant } from '../../planner/commands';
+import { buildPlan, describePlan, planActions } from '../../planner/solutions';
 import { useAppActions } from '../../planner/useAppActions';
 import { type CarentaApiClient } from '../../runtime/carentaRuntime';
 import { givenName, useOptionalSession } from '../../session/SessionContext';
 import { CATEGORIES, type CategoryId } from '../../types/transaction';
 import { type ThemePalette, radius, spacing, typography } from '../../theme';
-import { ActionCard } from '../planner/ActionCard';
+import { ActionGroup } from '../planner/ActionGroup';
+import { AppIcon } from '../AppIcon';
 import { PressableScale } from '../PressableScale';
+import { VOICE_NEEDS_SERVER } from '../assistant/AssistantBubble';
 import { AiChatMessageBubble } from './AiChatMessageBubble';
 import { ChatConsentModal, CHAT_SCOPE_LABELS } from './ChatConsentModal';
 
@@ -41,12 +47,35 @@ export interface AiChatboxScreenProps {
   userName?: string;
   onBack?: () => void;
   client?: Pick<CarentaApiClient, 'sendChatMessage' | 'resolveChatConsent' | 'closeChat'>;
+  /** Sent once when the chat opens, for example what the student said to the bubble. */
+  initialRequest?: string;
+  /** Distance from the top of the screen when shown as a sheet. */
+  sheetTop?: number;
+}
+
+const MAX_DEVICE_ITEMS = 50;
+
+/** What only this phone knows. The server hands it to Gemini only after the student agrees. */
+function toDeviceContext({ habits, plans = [], today, dailyLimitVnd, usualDailyLimitVnd }: ActionContext): DeviceContext {
+  return {
+    habits: habits.filter(({ status }) => status === 'active').slice(0, MAX_DEVICE_ITEMS).map((habit) => ({
+      title: habit.title, amount: habit.amountVnd, weekdays: [...habit.weekdays], part_of_day: habit.partOfDay,
+    })),
+    plans: plans.filter(({ endDate }) => endDate >= today).slice(0, MAX_DEVICE_ITEMS).map((plan) => ({
+      title: plan.title, kind: plan.kind, amount: plan.amountVnd, start_date: plan.startDate, end_date: plan.endDate,
+      weekdays: [...plan.weekdays],
+    })),
+    daily_limit: usualDailyLimitVnd ?? dailyLimitVnd,
+    today_limit: dailyLimitVnd,
+  };
 }
 
 export function AiChatboxScreen({
   userName: givenUserName,
   onBack,
   client: injectedClient,
+  initialRequest,
+  sheetTop = 0,
 }: AiChatboxScreenProps) {
   const { palette } = useThemeMode();
   const styles = useMemo(() => createStyles(palette), [palette]);
@@ -54,6 +83,7 @@ export function AiChatboxScreen({
   const session = useOptionalSession();
   const ledger = useOptionalLedger();
   const appActions = useAppActions();
+  const voice = useOptionalVoiceCapture();
   const userName = givenUserName ?? givenName(session?.profile?.fullName);
   const client = injectedClient ?? (auth?.isApiConfigured && (auth.status === 'authenticated' || auth.status === 'local_dev') ? auth.apiClient : undefined);
   const nextIdRef = useRef(1);
@@ -97,12 +127,31 @@ export function AiChatboxScreen({
     if (conversationId && client) void client.closeChat(conversationId).catch(() => {});
   }, [client]);
 
-  /** Opening a screen changes nothing, so it happens at once; every other action waits on its card. */
-  const openRequested = (actions: readonly AppAction[]) => {
+  /** Screens, theme and bubble change at once; every other action waits on its card. */
+  const runInstant = (actions: readonly AppAction[]) => {
+    if (!appActions) return;
+    for (const action of actions) {
+      if (action.type !== 'navigate' && isInstant(action)) {
+        void appActions.run(action, { key: chatId, source: 'chat' }).then((result) => {
+          if (!result.ok) setError(result.error);
+        });
+      }
+    }
     const target = actions.find((action) => action.type === 'navigate');
-    if (!target || !appActions) return;
+    if (!target) return;
     Keyboard.dismiss();
     appActions.open(target);
+  };
+
+  /** A plan worked out on this phone, for when Gemini is not connected or did not answer. */
+  const proposePlan = () => {
+    if (!appActions) return;
+    const plan = buildPlan(appActions.context, appActions.solutions);
+    if (plan.length === 0) {
+      say('Mình chưa đọc được ngân sách nên chưa lập kế hoạch được. Bạn thử lại sau nhé.');
+      return;
+    }
+    say(describePlan(plan), { actions: planActions(plan) });
   };
 
   const applyResponse = (result: ChatTurnResponse) => {
@@ -135,7 +184,7 @@ export function AiChatboxScreen({
           shortAmount: formatShortVnd(item.amount),
         })),
       }]);
-      openRequested(actions);
+      runInstant(actions);
     }
   };
 
@@ -167,17 +216,26 @@ export function AiChatboxScreen({
   const actOn = (text: string): boolean => {
     if (!appActions) return false;
     const { context } = appActions;
-    const joined = openRequest ? interpretCommand(`${openRequest} ${text}`, context) : null;
-    const result = joined?.type === 'action' ? joined : interpretCommand(text, context);
+    const joined = openRequest ? interpretRequest(`${openRequest} ${text}`, context) : null;
+    const result = joined?.type === 'actions' ? joined : interpretRequest(text, context);
     setOpenRequest(result?.type === 'ask' ? result.text : null);
     if (!result) return false;
+    if (result.type === 'plan') {
+      // Gemini can ask for more data and explain; without it the phone's own numbers do.
+      if (client) return false;
+      proposePlan();
+      return true;
+    }
     if (result.type === 'ask') {
       say(result.question);
       return true;
     }
-    const { action } = result;
-    say(introduceAction(action), { actions: [action] });
-    openRequested([action]);
+    const { actions } = result;
+    say(
+      actions.length === 1 ? introduceAction(actions[0]) : `Mình sẽ làm ${actions.length} bước. Bạn xem lại rồi xác nhận nhé.`,
+      { actions }
+    );
+    runInstant(actions);
     return true;
   };
 
@@ -217,9 +275,21 @@ export function AiChatboxScreen({
     }
     await runRequest(async (signal) => {
       try {
-        const result = await client.sendChatMessage({ conversation_id: conversationRef.current, message: trimmed }, { signal });
+        const result = await client.sendChatMessage(
+          {
+            conversation_id: conversationRef.current,
+            message: trimmed,
+            ...(appActions ? { device: toDeviceContext(appActions.context) } : {}),
+          },
+          { signal }
+        );
         if (!signal.aborted) applyResponse(result);
       } catch (err) {
+        const wantsPlan = appActions && interpretRequest(trimmed, appActions.context)?.type === 'plan';
+        if (!signal.aborted && wantsPlan) {
+          proposePlan();
+          return;
+        }
         if (!signal.aborted) {
           setMessages((prev) => prev.filter((message) => message.id !== userMessage.id));
           changeDraft(trimmed);
@@ -256,13 +326,35 @@ export function AiChatboxScreen({
     });
   };
 
+  const submitRef = useRef(submitQuestion);
+  useEffect(() => {
+    submitRef.current = submitQuestion;
+  });
+  const sentInitial = useRef(false);
+  const isReady = isAvailable && (!ledger || Boolean(appActions));
+  useEffect(() => {
+    // Waits until the habits and budget are there, because the request may be about them.
+    if (!initialRequest?.trim() || !isReady || sentInitial.current) return;
+    sentInitial.current = true;
+    void submitRef.current(initialRequest);
+  }, [initialRequest, isReady]);
+
+  const speak = () => {
+    Keyboard.dismiss();
+    if (!voice || !auth?.isApiConfigured) {
+      say(VOICE_NEEDS_SERVER);
+      return;
+    }
+    voice.openVoiceCommand((text) => void submitRef.current(text));
+  };
+
   const canInteract = isAvailable && !busy && !pending;
   const canSend = canInteract && draftInput.trim().length > 0;
 
   return (
-    <SafeAreaView testID="ai-chat-screen" edges={['top', 'bottom']} style={styles.safeArea}>
+    <SafeAreaView testID="ai-chat-screen" edges={sheetTop > 0 ? ['bottom'] : ['top', 'bottom']} style={styles.safeArea}>
       <Header
-        title="Trợ lý tài chính AI"
+        title="Trợ lý AI"
         subtitle={
           <View style={styles.statusRow}>
             <View style={styles.onlineDot} />
@@ -288,6 +380,7 @@ export function AiChatboxScreen({
       <KeyboardAvoidingView
         testID="ai-chat-keyboard-avoiding-view"
         behavior="padding"
+        keyboardVerticalOffset={sheetTop}
         style={styles.flexContainer}
       >
         {!isAvailable ? (
@@ -314,17 +407,9 @@ export function AiChatboxScreen({
               {messages.map((msg) => (
                 <React.Fragment key={msg.id}>
                   <AiChatMessageBubble message={msg} />
-                  {appActions
-                    ? msg.actions?.map((action, index) => (
-                        <ActionCard
-                          key={`${msg.id}-${index}`}
-                          action={action}
-                          actionId={`${chatId}-${msg.id}-${index}`}
-                          actions={appActions}
-                          source="chat"
-                        />
-                      ))
-                    : null}
+                  {appActions && msg.actions?.length ? (
+                    <ActionGroup actions={msg.actions} groupId={`${chatId}-${msg.id}`} appActions={appActions} source="chat" />
+                  ) : null}
                 </React.Fragment>
               ))}
               {busy && !pending && <View style={styles.loadingRow}><ActivityIndicator color={palette.primary} /><Text style={styles.permissionNotice}>Gemini đang xử lý...</Text></View>}
@@ -388,6 +473,19 @@ export function AiChatboxScreen({
                 onSubmitEditing={() => void submitQuestion(draftRef.current)}
                 style={styles.input}
               />
+              {voice ? (
+                <PressableScale
+                  testID="ai-chat-voice-button"
+                  accessibilityRole="button"
+                  accessibilityLabel="Nói với trợ lý"
+                  accessibilityState={{ disabled: !canInteract }}
+                  disabled={!canInteract}
+                  onPress={speak}
+                  style={({ pressed }) => [styles.voiceButton, !canInteract && styles.sendButtonDisabled, pressed && styles.pressed]}
+                >
+                  <AppIcon name="mic" size={22} color={canInteract ? palette.primary : palette.textSecondary} />
+                </PressableScale>
+              ) : null}
               <PressableScale
                 testID="ai-chat-send-button"
                 accessibilityRole="button"
@@ -533,6 +631,16 @@ const createStyles = (palette: ThemePalette) => StyleSheet.create({
     paddingHorizontal: spacing.lg,
     color: palette.text,
     ...typography.body,
+  },
+  voiceButton: {
+    width: 48,
+    height: 48,
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: palette.border,
+    backgroundColor: palette.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   sendButton: {
     minWidth: 48,

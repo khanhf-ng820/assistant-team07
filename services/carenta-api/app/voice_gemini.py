@@ -74,7 +74,7 @@ def _build_voice_prompt(reference_now: dt.datetime, duration_ms: int | None) -> 
         "(timezone: Asia/Ho_Chi_Minh, +07:00).\n"
         f"Audio duration hint: {duration_hint}.\n"
         "Extract ONE OR MORE Vietnamese expenses or income entries from the spoken clip into JSON matching the schema:\n"
-        "- recognized_text: verbatim Vietnamese transcript of the spoken clip (or null if silent/noise).\n"
+        "- recognized_text: verbatim Vietnamese transcript of the spoken clip (or null if silent/noise). Always fill it, also when the clip is a request to the assistant such as 'rút 200 nghìn tiết kiệm' or 'hôm nay cho mình tiêu 300 nghìn'.\n"
         "- items: list of extracted objects (1 item for a single purchase or receipt; multiple separate items when multiple purchases are spoken, e.g. 'ăn phở 45k, uống trà sữa 35k và gửi xe 5k' -> 3 separate items). Each item contains:\n"
         "  * kind: 'income' when the speaker RECEIVED money ('nhận lương 3 triệu', 'mẹ cho 500k', 'học bổng 2 triệu', 'thêm 200k vào tài khoản', 'bán sách được 80k'), otherwise 'expense' (including money given to others, e.g. 'cho em 50k').\n"
         "  * amount: positive integer VND (e.g. '35k' -> 35000, 'một triệu hai' -> 1200000), or null.\n"

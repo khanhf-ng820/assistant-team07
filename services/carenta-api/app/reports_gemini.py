@@ -9,16 +9,27 @@ import json
 import logging
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 from google import genai
 from google.genai import errors as genai_errors, types
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+)
 
 from app.reports import build_spending_report, resolve_report_category_label
 from app.repository import get_current_date
 from app.schemas import (
+    BudgetSummaryResponse,
+    CoachingAction,
     CoachingNudgeItem,
+    GoalResponse,
     ReportPeriod,
     SpendingReportResponse,
     TransactionResponse,
@@ -33,6 +44,45 @@ _DEFAULT_BADGE_LABELS: dict[str, str] = {
     "info": "Theo dõi",
 }
 _MAX_CACHE_ENTRIES = 256
+_MAX_STEPS = 3
+_MIN_DAILY_LIMIT_VND = 10_000
+
+
+@dataclass(frozen=True)
+class CoachFinances:
+    """The budget and goal the solutions must fit into."""
+
+    budget: BudgetSummaryResponse
+    goal: GoalResponse | None
+
+    def prompt_payload(self) -> dict[str, Any]:
+        goal = self.goal
+        return {
+            "safe_to_spend_vnd": self.budget.safe_to_spend,
+            "daily_limit_vnd": self.budget.daily_budget,
+            "spent_today_vnd": self.budget.spent_today,
+            "days_left_in_month": self.budget.days_remaining,
+            "savings_goal": goal
+            and {
+                "target_vnd": goal.target_amount,
+                "saved_vnd": goal.allocated_amount,
+                "deadline": goal.deadline.isoformat(),
+                "needed_per_day_vnd": goal.suggested_daily_saving,
+            },
+        }
+
+    def allowed_action(self, action: CoachingAction | None) -> CoachingAction | None:
+        """Drop an action the budget cannot carry; a solution must never invent money."""
+        if action is None:
+            return None
+        amount = action.amount // 1_000 * 1_000
+        if action.type == "set_daily_limit":
+            fits = _MIN_DAILY_LIMIT_VND <= amount <= self.budget.daily_budget
+        else:
+            fits = self.goal is not None and 0 < amount <= min(
+                self.budget.safe_to_spend + self.budget.savings_reserved, self.goal.remaining_target
+            )
+        return CoachingAction(type=action.type, amount=amount) if fits else None
 
 
 class _GeminiCoachCard(BaseModel):
@@ -45,6 +95,17 @@ class _GeminiCoachCard(BaseModel):
     badge_label: str | None = None
     category: str | None = None
     suggested_daily_cut: int = 0
+    steps: list[str] = Field(default_factory=list)
+    action: CoachingAction | None = None
+
+    @field_validator("action", mode="wrap")
+    @classmethod
+    def ignore_invalid_action(cls, value: Any, handler: ValidatorFunctionWrapHandler) -> CoachingAction | None:
+        """One unusable action must not discard the advice of every card."""
+        try:
+            return handler(value)
+        except ValidationError:
+            return None
 
 
 class _GeminiReportCoachPayload(BaseModel):
@@ -59,12 +120,14 @@ class ReportCoachProtocol(Protocol):
         *,
         report: SpendingReportResponse,
         recent_expenses: list[TransactionResponse],
+        finances: CoachFinances | None = None,
     ) -> list[CoachingNudgeItem] | None: ...
 
 
 def _build_coach_prompt(
     report: SpendingReportResponse,
     recent_expenses: list[TransactionResponse],
+    finances: CoachFinances | None = None,
 ) -> str:
     summary_payload = {
         "period": report.period,
@@ -91,23 +154,31 @@ def _build_coach_prompt(
             }
             for tx in recent_expenses[:20]
         ],
+        "finances": finances.prompt_payload() if finances else None,
     }
     return (
         "Bạn là Trợ lý AI tài chính cá nhân cho sinh viên Việt Nam (ứng dụng CARENTA).\n"
         "Dựa CHÍNH XÁC trên dữ liệu JSON sau (tuyệt đối không bịa thêm số tiền hay giao dịch không có trong dữ liệu):\n"
         f"{json.dumps(summary_payload, ensure_ascii=False)}\n\n"
-        "Hãy tạo từ 2 đến 4 thẻ phân tích chi tiêu dạng JSON (trường `cards`), chia rõ:\n"
+        "Nhiệm vụ chính là đưa ra GIẢI PHÁP làm được ngay, không chỉ đọc lại thống kê. "
+        "Hãy tạo từ 2 đến 4 thẻ dạng JSON (trường `cards`), thẻ quan trọng nhất đứng đầu, chia rõ:\n"
         "- `severity`: 'positive' (khi có điểm tốt nên phát huy), 'warning' (khi cần điều chỉnh gấp), hoặc 'info' (cần theo dõi).\n"
         "- `badge_label`: đúng một trong 3 nhãn: 'Tiếp tục phát huy', 'Cần điều chỉnh gấp', 'Theo dõi'.\n"
         "- `title`: tiêu đề ngắn gọn, rõ ràng (tiếng Việt).\n"
-        "- `message`: nhận xét cụ thể kèm số tiền/tỷ lệ thực tế từ dữ liệu và thói quen trong ghi chú (nếu có).\n"
-        "- `advice`: lời khuyên hành động cụ thể, thực tế để người dùng điều chỉnh hoặc phát huy.\n"
+        "- `message`: MỘT câu nêu vấn đề hoặc điểm tốt, kèm số tiền/tỷ lệ thực tế từ dữ liệu.\n"
+        "- `advice`: giải pháp tóm gọn trong một câu, nói rõ giảm khoản nào và bao nhiêu.\n"
+        f"- `steps`: tối đa {_MAX_STEPS} bước ngắn, cụ thể cho sinh viên (làm gì, thay bằng gì, khi nào), dựa trên các khoản chi thật.\n"
+        "- `action`: thay đổi ứng dụng làm giúp được, hoặc null. `type` là 'set_daily_limit' (`amount`: mức chi mới mỗi ngày, "
+        "không cao hơn daily_limit_vnd) hoặc 'save_money' (`amount`: số tiền cất vào heo hôm nay, không quá safe_to_spend_vnd). "
+        "Chỉ dùng khi `finances` có số liệu.\n"
         "- `category`: tên danh mục liên quan hoặc null.\n"
         "- `suggested_daily_cut`: số tiền VND nguyên >= 0 gợi ý cắt giảm mỗi ngày (0 nếu là thẻ 'positive')."
     )
 
 
-def _normalize_cards(raw_cards: list[_GeminiCoachCard]) -> list[CoachingNudgeItem]:
+def _normalize_cards(
+    raw_cards: list[_GeminiCoachCard], finances: CoachFinances | None = None
+) -> list[CoachingNudgeItem]:
     normalized: list[CoachingNudgeItem] = []
     for idx, card in enumerate(raw_cards[:4], start=1):
         title = card.title.strip()
@@ -130,6 +201,8 @@ def _normalize_cards(raw_cards: list[_GeminiCoachCard]) -> list[CoachingNudgeIte
                 badge_label=badge,
                 category=normalized_category,
                 suggested_daily_cut=daily_cut,
+                steps=[step.strip() for step in card.steps if step.strip()][:_MAX_STEPS],
+                action=finances.allowed_action(card.action) if finances else None,
             )
         )
     return normalized
@@ -159,10 +232,11 @@ class GeminiReportCoach:
         *,
         report: SpendingReportResponse,
         recent_expenses: list[TransactionResponse],
+        finances: CoachFinances | None = None,
     ) -> list[CoachingNudgeItem] | None:
         if self._client is None:
             return None
-        prompt = _build_coach_prompt(report, recent_expenses)
+        prompt = _build_coach_prompt(report, recent_expenses, finances)
         try:
             async with asyncio.timeout(self._timeout_seconds):
                 response = await self._client.aio.models.generate_content(
@@ -194,7 +268,7 @@ class GeminiReportCoach:
             logger.warning("GeminiReportCoach returned invalid JSON: %s", exc)
             return None
 
-        cards = _normalize_cards(parsed.cards)
+        cards = _normalize_cards(parsed.cards, finances)
         return cards or None
 
 
@@ -293,6 +367,7 @@ class SpendingReportService:
         ledger_revision: int,
         period: ReportPeriod = "week",
         today: dt.date | None = None,
+        finances: CoachFinances | None = None,
     ) -> SpendingReportResponse:
         ref_date = today or get_current_date()
         report = build_spending_report(transactions, period=period, today=ref_date)
@@ -373,6 +448,7 @@ class SpendingReportService:
             maybe_nudges = active_coach.generate_nudges(
                 report=report,
                 recent_expenses=in_period_expenses,
+                finances=finances,
             )
             nudges = await maybe_nudges if inspect.isawaitable(maybe_nudges) else maybe_nudges
             if nudges:

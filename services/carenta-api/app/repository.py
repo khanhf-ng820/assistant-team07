@@ -35,6 +35,7 @@ from app.schemas import (
     GoalCreate,
     GoalResponse,
     GoalUpdate,
+    SavingsMovementResponse,
     TransactionCreate,
     TransactionResponse,
 )
@@ -73,6 +74,14 @@ class DeletedIdempotencyKeyError(Exception):
 class ActiveGoalExistsError(Exception):
     """Raised when creating a goal while one is already active."""
     pass
+
+
+class InsufficientSavingsError(Exception):
+    """Raised when a withdrawal is larger than the savings of the active goal."""
+
+    def __init__(self, available: int) -> None:
+        super().__init__("The withdrawal is larger than the current savings")
+        self.available = available
 
 
 class MediaLinkError(Exception):
@@ -127,6 +136,7 @@ class _OwnerLedger:
     opening_balance: int = 0
     unpaid_commitments: int = 0
     savings_reserved: int = 0
+    savings_movements: list[dict] = field(default_factory=list)
     habit_dismissed_until: dict[HabitKey, dt.date] = field(default_factory=dict)
     habit_confirmations: dict[str, str] = field(default_factory=dict)
     habit_handled_on: dt.date | None = None
@@ -640,8 +650,82 @@ class InMemoryRepository:
 
         return self._format_goal(snapshot, current_date)
 
+    @staticmethod
+    def _is_repeated_movement(
+        ledger: _OwnerLedger, key: str | None, kind: str, amount: int, reason: str | None
+    ) -> bool:
+        """True when this key already moved the same savings; raises if it moved something else."""
+        if key is None:
+            return False
+        for movement in ledger.savings_movements:
+            if movement["idempotency_key"] == key:
+                if (movement["kind"], movement["amount"], movement["reason"]) != (kind, amount, reason):
+                    raise IdempotencyConflictError(
+                        "Idempotency key conflict: payload does not match the original savings movement"
+                    )
+                return True
+        return False
+
+    @staticmethod
+    def _add_savings_movement(
+        ledger: _OwnerLedger, goal: dict, key: str | None, kind: str, amount: int, reason: str | None, date: dt.date
+    ) -> None:
+        ledger.savings_movements.append(
+            {
+                "id": str(uuid.uuid4()),
+                "kind": kind,
+                "amount": amount,
+                "reason": reason,
+                "balance_after": goal["allocated_amount"],
+                "goal_title": goal["title"],
+                "date": date,
+                "created_at": dt.datetime.now(dt.timezone.utc),
+                "idempotency_key": key,
+            }
+        )
+
+    def withdraw_from_active_goal(
+        self, user_id: str, amount: int, reason: str, idempotency_key: str, today: Optional[dt.date] = None
+    ) -> Optional[GoalResponse]:
+        """Take virtual savings out of the active goal; the money becomes spendable again.
+
+        The reserve is left alone. Growing it back would keep the withdrawn money protected.
+        """
+        owner_id = _require_owner_id(user_id)
+        current_date = today or get_current_date()
+        with self._lock:
+            ledger, record = self._active_goal_record(owner_id)
+            if ledger is None or record is None:
+                return None
+            if not self._is_repeated_movement(ledger, idempotency_key, "withdrawal", amount, reason):
+                if amount > record["allocated_amount"]:
+                    raise InsufficientSavingsError(record["allocated_amount"])
+                record["allocated_amount"] -= amount
+                self._add_savings_movement(
+                    ledger, record, idempotency_key, "withdrawal", amount, reason, current_date
+                )
+                ledger.revision += 1
+            snapshot = dict(record)
+
+        return self._format_goal(snapshot, current_date)
+
+    def list_savings_movements(self, user_id: str, limit: int = 100) -> list[SavingsMovementResponse]:
+        """Return deposits and withdrawals, newest first."""
+        owner_id = _require_owner_id(user_id)
+        with self._lock:
+            ledger = self._ledgers.get(owner_id)
+            records = [dict(m) for m in ledger.savings_movements[-limit:]] if ledger else []
+        return [
+            SavingsMovementResponse(**{k: v for k, v in record.items() if k != "idempotency_key"})
+            for record in reversed(records)
+        ]
+
     def allocate_to_active_goal(
-        self, user_id: str, amount: int, today: Optional[dt.date] = None
+        self,
+        user_id: str,
+        amount: int,
+        today: Optional[dt.date] = None,
+        idempotency_key: str | None = None,
     ) -> Optional[GoalResponse]:
         """Allocate virtual savings to owner's active goal.
 
@@ -654,9 +738,13 @@ class InMemoryRepository:
             ledger, record = self._active_goal_record(owner_id)
             if ledger is None or record is None:
                 return None
-            record["allocated_amount"] += amount
-            ledger.savings_reserved -= min(amount, ledger.savings_reserved)
-            ledger.revision += 1
+            if not self._is_repeated_movement(ledger, idempotency_key, "deposit", amount, None):
+                record["allocated_amount"] += amount
+                ledger.savings_reserved -= min(amount, ledger.savings_reserved)
+                self._add_savings_movement(
+                    ledger, record, idempotency_key, "deposit", amount, None, current_date
+                )
+                ledger.revision += 1
             snapshot = dict(record)
 
         return self._format_goal(snapshot, current_date)

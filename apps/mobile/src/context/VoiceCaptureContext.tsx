@@ -17,6 +17,10 @@ export interface VoiceCaptureContextValue {
   draft: VoiceDraftLike | null;
   errorMessage: string | null;
   openVoiceCapture: () => void;
+  /** Records a request for the assistant: the words go to `onTranscript` instead of an entry draft. */
+  openVoiceCommand: (onTranscript: (text: string) => void) => void;
+  /** Set while the recorder listens for the assistant. */
+  onTranscript: ((text: string) => void) | null;
   closeVoiceCapture: () => void;
   setFlowState: (state: VoiceCaptureFlowState) => void;
   setDraft: (draft: VoiceDraftLike | null) => void;
@@ -31,15 +35,21 @@ export function VoiceCaptureProvider({ children }: { children: React.ReactNode }
   const [draft, setDraft] = useState<VoiceDraftLike | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const openVoiceCapture = useCallback(() => {
+  const [onTranscript, setOnTranscript] = useState<((text: string) => void) | null>(null);
+
+  const open = useCallback((handler: ((text: string) => void) | null) => {
     setDraft(null);
     setErrorMessage(null);
+    setOnTranscript(() => handler);
     setFlowState('requesting_permission');
     setIsVoiceCaptureOpen(true);
   }, []);
+  // Takes no argument, because it is also used directly as a press handler.
+  const openVoiceCapture = useCallback(() => open(null), [open]);
 
   const closeVoiceCapture = useCallback(() => {
     setIsVoiceCaptureOpen(false);
+    setOnTranscript(null);
     setFlowState('idle');
     setDraft(null);
     setErrorMessage(null);
@@ -52,12 +62,14 @@ export function VoiceCaptureProvider({ children }: { children: React.ReactNode }
       draft,
       errorMessage,
       openVoiceCapture,
+      openVoiceCommand: open,
+      onTranscript,
       closeVoiceCapture,
       setFlowState,
       setDraft,
       setErrorMessage,
     }),
-    [closeVoiceCapture, draft, errorMessage, flowState, isVoiceCaptureOpen, openVoiceCapture]
+    [closeVoiceCapture, draft, errorMessage, flowState, isVoiceCaptureOpen, onTranscript, open, openVoiceCapture]
   );
 
   return <VoiceCaptureContext.Provider value={value}>{children}</VoiceCaptureContext.Provider>;

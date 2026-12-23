@@ -56,12 +56,12 @@ describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
       </LedgerProvider>
     );
 
-    expect(screen.getByRole('header', { name: 'Trợ lý tài chính AI' })).toBeVisible();
+    expect(screen.getByRole('header', { name: 'Trợ lý AI' })).toBeVisible();
     expect(screen.getByText('Gemini')).toBeVisible();
     expect(screen.getByText('Hôm nay')).toBeVisible();
     expect(
       screen.getByText(
-        'Chào Minh Anh! Bạn có thể nhờ mình mở tính năng, đặt lịch chi, đổi mục tiêu, ghi nhớ thói quen hoặc hỏi về chi tiêu.'
+        'Chào Minh Anh! Mình là trợ lý AI của bạn. Mình lập kế hoạch, ghi thu chi, thêm hoặc rút tiết kiệm, chỉnh hạn mức, lịch chi và thói quen ngay tại đây. Thay đổi về tiền luôn chờ bạn xác nhận.'
       )
     ).toBeVisible();
   });
@@ -193,7 +193,7 @@ describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
     await fireEvent.press(screen.getByTestId('hub-ask-ai-button'));
 
     await waitFor(() => {
-      expect(screen.getByRole('header', { name: 'Trợ lý tài chính AI' })).toBeVisible();
+      expect(screen.getByRole('header', { name: 'Trợ lý AI' })).toBeVisible();
     });
   });
 
@@ -326,7 +326,7 @@ describe('AiChatboxScreen & AiChatMessageBubble (Issue #160)', () => {
       lightPalette.background
     );
     expect(
-      StyleSheet.flatten(screen.getByRole('header', { name: 'Trợ lý tài chính AI' }).props.style).color
+      StyleSheet.flatten(screen.getByRole('header', { name: 'Trợ lý AI' }).props.style).color
     ).toBe(lightPalette.text);
   });
 });

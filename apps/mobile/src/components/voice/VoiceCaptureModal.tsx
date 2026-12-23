@@ -88,6 +88,18 @@ type PermissionOutcome =
   | { kind: 'denied'; canAskAgain: boolean }
   | { kind: 'error'; message: string };
 
+/** Requests that are not one entry of today, so they get their own card instead of a draft. */
+const SPOKEN_ACTIONS: ReadonlySet<AppAction['type']> = new Set([
+  'add_plan', 'add_habit', 'save_money', 'withdraw_savings', 'set_day_limit', 'set_daily_limit',
+]);
+const SPOKEN_TITLES: Partial<Record<AppAction['type'], readonly [title: string, done: string]>> = {
+  add_plan: ['Đặt lịch thu chi', 'Đã đặt lịch thu chi'],
+  add_habit: ['Lưu thói quen', 'Đã lưu thói quen'],
+  save_money: ['Thêm tiền tiết kiệm', 'Đã cất vào heo'],
+  withdraw_savings: ['Rút tiền tiết kiệm', 'Đã rút tiền tiết kiệm'],
+};
+const spokenTitle = (action: AppAction) => SPOKEN_TITLES[action.type] ?? ['Đổi hạn mức', 'Đã đổi hạn mức'];
+
 const REVEAL_STEP_MS = 40;
 const REVEAL_HOLD_MS = 80;
 
@@ -315,12 +327,12 @@ function VoiceCaptureModalBody({
     interpretRef.current = (text) => {
       if (!text || !planToday || !planHabits) return null;
       const result = interpretCommand(text, { today: planToday, habits: planHabits });
-      return result?.type === 'action' && (result.action.type === 'add_plan' || result.action.type === 'add_habit')
-        ? result.action
-        : null;
+      return result?.type === 'action' && SPOKEN_ACTIONS.has(result.action.type) ? result.action : null;
     };
   }, [planHabits, planToday]);
-  const manualEntryHandler = onOpenManualEntry ?? ledger?.openManualEntry;
+  const isCommand = Boolean(voiceContext?.onTranscript);
+  // Typing an entry by hand is no answer to a request for the assistant.
+  const manualEntryHandler = isCommand ? undefined : (onOpenManualEntry ?? ledger?.openManualEntry);
   const effectiveParseVoiceCapture = parseVoiceCapture ?? auth?.apiClient.parseVoiceCapture;
 
   const [fallbackState, setFallbackState] = useState<{
@@ -598,6 +610,19 @@ function VoiceCaptureModalBody({
 
       const finishReveal = () => {
         if (!isMountedRef.current) return;
+        const onTranscript = voiceContextRef.current?.onTranscript;
+        if (onTranscript) {
+          const text = parsedDraft.recognized_text?.trim();
+          if (text) {
+            handleClose();
+            onTranscript(text);
+            return;
+          }
+          setErrorSubstate('api_or_recorder');
+          setActiveError('Mình chưa nghe rõ. Bạn nói lại gần micro hơn nhé.');
+          setFlowState('error');
+          return;
+        }
         const externalDraftHandler = onDraftReadyRef.current;
         if (externalDraftHandler) {
           handleClose();
@@ -639,7 +664,7 @@ function VoiceCaptureModalBody({
 
       scheduleNext();
     },
-    [clearRevealTimer, handleClose, accountKey, setActiveDraft, setFlowState]
+    [clearRevealTimer, handleClose, accountKey, setActiveDraft, setActiveError, setFlowState]
   );
 
   const handleManualFallback = useCallback((prefill?: ManualEntryPrefill) => {
@@ -1152,7 +1177,9 @@ function VoiceCaptureModalBody({
         {flowState === 'recording' && !isCapturedFallback ? (
           <View style={[styles.recordingContainer, shadows.lg]}>
             <Text style={styles.recordingHint}>
-              Nói khoản chi, khoản thu hoặc lịch chi (tối đa 30 giây)
+              {isCommand
+                ? 'Nói điều bạn cần trợ lý làm (tối đa 30 giây)'
+                : 'Nói khoản chi, khoản thu hoặc lịch chi (tối đa 30 giây)'}
             </Text>
             <VoiceRecordingBar
               adapter={adapter}
@@ -1210,7 +1237,9 @@ function VoiceCaptureModalBody({
                     Đang xử lý giọng nói…
                   </Text>
                   <Text style={styles.body}>
-                    CARENTA đang chuyển giọng nói thành bản nháp. Âm thanh sẽ được xóa ngay sau khi xử lý.
+                    {isCommand
+                      ? 'CARENTA đang nghe yêu cầu của bạn. Âm thanh sẽ được xóa ngay sau khi xử lý.'
+                      : 'CARENTA đang chuyển giọng nói thành bản nháp. Âm thanh sẽ được xóa ngay sau khi xử lý.'}
                   </Text>
                   <Button title="Hủy" variant="outline" onPress={handleClose} />
                 </View>
@@ -1233,7 +1262,7 @@ function VoiceCaptureModalBody({
               {!isCapturedFallback && !onDraftReady && flowState === 'review' && activeDraft && spokenAction && appActions ? (
                 <View testID="voice-spoken-plan" style={styles.planSection}>
                   <Text accessibilityRole="header" style={styles.title}>
-                    {spokenAction.action.type === 'add_plan' ? 'Đặt lịch thu chi' : 'Lưu thói quen'}
+                    {spokenTitle(spokenAction.action)[0]}
                   </Text>
                   <View style={styles.revealBox}>
                     <Text style={styles.revealText}>{activeDraft.recognized_text}</Text>
@@ -1245,9 +1274,7 @@ function VoiceCaptureModalBody({
                     actions={appActions}
                     source="voice"
                     onDone={() => {
-                      ledger?.showSuccessToast(
-                        spokenAction.action.type === 'add_plan' ? 'Đã đặt lịch thu chi' : 'Đã lưu thói quen'
-                      );
+                      ledger?.showSuccessToast(spokenTitle(spokenAction.action)[1]);
                       handleClose();
                     }}
                     onCancel={handleClose}

@@ -84,6 +84,40 @@ class GoalResponse(GoalBase):
     model_config = ConfigDict(from_attributes=True)
 
 
+class GoalAllocationRequest(BaseModel):
+    amount: int = Field(
+        gt=0, le=MAX_AMOUNT_VND, strict=True, description="Amount in integer VND to allocate into savings"
+    )
+    idempotency_key: str | None = Field(
+        default=None, min_length=1, max_length=100, description="Repeating a key never saves the money twice"
+    )
+
+
+class GoalWithdrawalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    amount: int = Field(
+        gt=0, le=MAX_AMOUNT_VND, strict=True, description="Amount in integer VND to take out of savings"
+    )
+    reason: str = Field(
+        min_length=3, max_length=200, description="Why the student takes the money out; kept in the history"
+    )
+    idempotency_key: str = Field(
+        min_length=1, max_length=100, description="Repeating a key never takes the money out twice"
+    )
+
+
+class SavingsMovementResponse(BaseModel):
+    id: str = Field(description="Unique movement ID")
+    kind: Literal["deposit", "withdrawal"] = Field(description="Money going into or out of savings")
+    amount: int = Field(description="Amount in integer VND, always positive")
+    reason: str | None = Field(description="The student's reason; always present for a withdrawal")
+    balance_after: int = Field(description="Savings after this movement in integer VND")
+    goal_title: str = Field(description="Title of the goal at that time")
+    date: dt.date = Field(description="Local date in Vietnam (YYYY-MM-DD)")
+    created_at: dt.datetime = Field(description="Creation timestamp")
+
+
 class BudgetSummaryResponse(BaseModel):
     cash: int = Field(description="Net available cash: opening balance + total income - total expenses")
     total_income: int = Field(description="Sum of all confirmed income")
@@ -126,6 +160,13 @@ class CategoryBreakdownItem(BaseModel):
     percentage: float
 
 
+class CoachingAction(BaseModel):
+    """A change that carries out the advice. The app applies it only after the student confirms."""
+
+    type: Literal["set_daily_limit", "save_money"]
+    amount: int = Field(gt=0, description="Integer VND: the new daily limit, or the amount to save")
+
+
 class CoachingNudgeItem(BaseModel):
     id: str
     title: str
@@ -135,6 +176,8 @@ class CoachingNudgeItem(BaseModel):
     badge_label: str | None = None
     category: str | None = None
     suggested_daily_cut: int = 0
+    steps: list[str] = Field(default_factory=list, description="What to do, in order")
+    action: CoachingAction | None = None
 
 
 class SpendingReportResponse(BaseModel):

@@ -10,7 +10,19 @@ export interface SessionDocument {
   /** False after a sign-out, so the setup page is shown again on the next entry. */
   readonly signedIn: boolean;
   readonly dailySpendTargetVnd: number | null;
+  /** Limits for single days (YYYY-MM-DD). Missing in documents saved by earlier versions, as is the bubble. */
+  readonly dayLimits?: Readonly<Record<string, number>>;
+  readonly assistantBubble?: AssistantBubbleSettings;
 }
+
+export interface AssistantBubbleSettings {
+  readonly visible: boolean;
+  readonly side: 'left' | 'right';
+  /** Distance from the top of the free area, from 0 to 1, so it fits every screen height. */
+  readonly offset: number;
+}
+
+export const DEFAULT_ASSISTANT_BUBBLE: AssistantBubbleSettings = { visible: true, side: 'right', offset: 0.96 };
 
 export const EMPTY_SESSION: SessionDocument = {
   version: 1, profile: null, signedIn: false, dailySpendTargetVnd: null,
@@ -38,6 +50,12 @@ const isProfile = shape({
 });
 const isSession = shape({
   version: oneOf(1), profile: nullable(isProfile), signedIn: isBoolean, dailySpendTargetVnd: nullable(isNumber),
+  dayLimits: optional(
+    (value) =>
+      typeof value === 'object' && value !== null && !Array.isArray(value) &&
+      Object.entries(value).every(([date, amount]) => isDate(date) && isNumber(amount))
+  ),
+  assistantBubble: optional(shape({ visible: isBoolean, side: oneOf('left', 'right'), offset: isNumber })),
 });
 
 const isKind = oneOf('expense', 'income');
@@ -59,6 +77,14 @@ const isLedger = shape({
       goal: shape({ title: isString, targetVnd: isNumber, deadline: isString }),
       completedAt: isString,
     })
+  ),
+  savingsMovements: optional(
+    listOf(
+      shape({
+        id: isString, kind: oneOf('deposit', 'withdrawal'), amount: isNumber, reason: nullable(isString),
+        balance_after: isNumber, goal_title: isString, date: isDate, created_at: isString,
+      })
+    )
   ),
 });
 

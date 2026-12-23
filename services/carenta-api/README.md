@@ -32,6 +32,8 @@ Implements the 100% deterministic budget calculation engine (zero LLM math) and 
 - `GET /api/v1/goal`: Get current active goal.
 - `PATCH /api/v1/goal`: Update goal parameters while preserving allocated savings.
 - `POST /api/v1/goal/allocate`: Allocate virtual savings into goal. Moves value out of `savings_reserved` first (plan §7); only the part above the reserve lowers Safe-to-Spend.
+- `POST /api/v1/goal/withdraw`: Take virtual savings out of the goal, so the money is spendable again. Needs a `reason` (3–200 characters) and an `idempotency_key`; returns `409 SAVINGS_INSUFFICIENT` above the current savings.
+- `GET /api/v1/goal/movements`: Deposits and withdrawals of the savings goal, newest first, with the reason of each withdrawal.
 - `POST /api/v1/budget/config`: Set `opening_balance`, `unpaid_commitments`, `savings_reserved` (Phase 1 development helper).
 - `POST /api/v1/capture/ocr` (also `/v1/captures/receipt`): Extract a draft from a receipt or a Vietnamese bank-transfer screenshot.
 - `GET /api/v1/assistant/snapshot`: Unified read-only Assistant Snapshot (`budget_summary`, revision-cached `insight`, ordered `active_triggers`, `habit_candidate`, `ledger_revision`, `evaluated_at`).
@@ -64,12 +66,12 @@ For unauthenticated LAN testing without Supabase env vars configured, set `CAREN
 
 The chat endpoints use the backend's `GEMINI_API_KEY` and `CARENTA_GEMINI_MODEL`; no key is required in the mobile app. Set `EXPO_PUBLIC_API_URL` to the CARENTA server.
 
-- `POST /api/v1/assistant/chat` accepts a user message and an optional `conversation_id`. Gemini receives the message and the descriptions of 20 read-only financial functions. The initial request does not include ledger data.
+- `POST /api/v1/assistant/chat` accepts a user message and an optional `conversation_id`. Gemini receives the message and the descriptions of 22 read-only financial functions. The initial request does not include ledger data.
 - If Gemini asks for a data group without permission, the API returns `consent_required` with the exact functions and date ranges. The app presents those details to the user.
 - `POST /api/v1/assistant/chat/consent` accepts the conversation ID, pending request ID and a decision (`once`, `conversation`, or `deny`). The server checks the authenticated owner and the requested functions before reading the ledger. A one-time permission applies to the current reply and its tool results are removed from future Gemini context.
 - `DELETE /api/v1/assistant/chat/{conversation_id}` closes the conversation and revokes its session permissions. The chat has a 30-minute inactivity expiry, and each conversation is limited to 20 turns. Conversation state is in memory, so it expires on server restart and requires the same backend process across requests.
 
-Tool permissions cover spending aggregates, expense history, income, budget and savings goals. Transaction history exposes the date, category and amount; identifiers and notes are excluded. Use an authenticated production server, or the explicit local-dev mode for synthetic test data. Provider errors or a missing Gemini key are returned as clear chat errors.
+Tool permissions cover spending aggregates, expense history, income, budget, savings goals, and the habits, plans and limits the phone sends in `device`. Reasons for savings withdrawals are never sent to Gemini. Transaction history exposes the date, category and amount; identifiers and notes are excluded. Use an authenticated production server, or the explicit local-dev mode for synthetic test data. Provider errors or a missing Gemini key are returned as clear chat errors.
 
 ### Background scheduler environment variables
 

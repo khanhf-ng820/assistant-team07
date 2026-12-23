@@ -12,7 +12,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.repository import InMemoryRepository
 
 
-ChatScope = Literal["spending", "history", "income", "budget", "savings"]
+ChatScope = Literal["spending", "history", "income", "budget", "savings", "routine"]
+
+DEVICE_TOOL_NAME = "get_habits_and_plans"
 
 SCOPE_LABELS: dict[ChatScope, str] = {
     "spending": "Tổng hợp chi tiêu",
@@ -20,6 +22,7 @@ SCOPE_LABELS: dict[ChatScope, str] = {
     "income": "Thu nhập đã ghi nhận",
     "budget": "Số dư, hạn mức và ngân sách",
     "savings": "Mục tiêu và tiến độ tiết kiệm",
+    "routine": "Thói quen, lịch thu chi và hạn mức tự đặt",
 }
 
 
@@ -59,6 +62,31 @@ class ComparisonRange(DateRange):
         if not 0 <= (self.previous_end_date - self.previous_start_date).days < 366:
             raise ValueError("Comparison period must be between 1 and 366 days")
         return self
+
+
+class DeviceHabit(NoArgs):
+    title: str = Field(min_length=1, max_length=60)
+    amount: int | None = Field(default=None, ge=1)
+    weekdays: list[int] = Field(max_length=7)
+    part_of_day: Literal["morning", "noon", "afternoon", "evening"] | None = None
+
+
+class DevicePlan(NoArgs):
+    title: str = Field(min_length=1, max_length=60)
+    kind: Literal["expense", "income"]
+    amount: int = Field(ge=1)
+    start_date: dt.date
+    end_date: dt.date
+    weekdays: list[int] = Field(max_length=7)
+
+
+class DeviceContext(NoArgs):
+    """What only the phone knows (ADR-0007). Gemini reads it through a tool, after the student agrees."""
+
+    habits: list[DeviceHabit] = Field(default_factory=list, max_length=50)
+    plans: list[DevicePlan] = Field(default_factory=list, max_length=50)
+    daily_limit: int | None = Field(default=None, ge=0)
+    today_limit: int | None = Field(default=None, ge=0)
 
 
 def _transactions(repo, owner, args, kind):
@@ -373,5 +401,28 @@ CHAT_TOOLS: dict[str, ChatTool] = {
                 _goal_data(goal, _GOAL_FIELDS) for goal in repo.list_goals(owner)[:20]
             ],
         },
+    ),
+    "get_savings_movements": ChatTool(
+        "savings",
+        "Các lần nạp và rút tiết kiệm",
+        "Recent deposits into and withdrawals from savings, newest first",
+        NoArgs,
+        # The student's own words about a withdrawal stay out of the request to Gemini.
+        lambda repo, owner, _: {
+            "currency": "VND",
+            "items": [
+                movement.model_dump(mode="json", include={"kind", "amount", "date", "balance_after"})
+                for movement in repo.list_savings_movements(owner, limit=20)
+            ],
+        },
+    ),
+    # Answered from the DeviceContext of the conversation, not from the ledger.
+    DEVICE_TOOL_NAME: ChatTool(
+        "routine",
+        "Thói quen và lịch thu chi trên máy",
+        "The student's habits, planned entries and own spending limits, with the exact titles to use "
+        "when changing one",
+        NoArgs,
+        lambda repo, owner, _: {"error": "not_available"},
     ),
 }

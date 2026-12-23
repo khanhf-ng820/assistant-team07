@@ -32,6 +32,14 @@ MONEY_DIRECTION = json.loads(
         {"type": "update_habit", "title": "Cơm sườn", "weekdays": [0]},
         {"type": "set_daily_limit", "amount": 150000},
         {"type": "set_daily_limit", "clear_limit": True},
+        {"type": "set_day_limit", "amount": 300000},
+        {"type": "set_day_limit", "clear_limit": True, "start_date": "2026-12-23"},
+        {"type": "save_money", "amount": 50000},
+        {"type": "withdraw_savings", "amount": 50000},
+        {"type": "withdraw_savings", "amount": 50000, "reason": "Đóng tiền học"},
+        {"type": "update_plan", "title": "Bus", "amount": 7000},
+        {"type": "update_plan", "title": "Bus", "end_date": "2026-12-22"},
+        {"type": "remove_plan", "title": "Bus"},
     ],
 )
 def test_accepts_valid_proposals(args):
@@ -55,6 +63,13 @@ def test_accepts_valid_proposals(args):
         ({"type": "update_habit", "title": "Cơm sườn"}, "at least one change"),
         ({"type": "update_habit", "amount": 40000}, "requires title"),
         ({"type": "set_daily_limit"}, "either an amount or clear_limit"),
+        ({"type": "set_day_limit"}, "either an amount or clear_limit"),
+        ({"type": "set_day_limit", "amount": 300000, "start_date": "2026-12-21"}, "past day"),
+        ({"type": "save_money"}, "requires amount"),
+        ({"type": "withdraw_savings", "reason": "Đóng tiền học"}, "requires amount"),
+        ({"type": "update_plan", "title": "Bus"}, "at least one change"),
+        ({"type": "update_plan", "title": "Bus", "end_date": "2026-12-21"}, "past"),
+        ({"type": "remove_plan"}, "requires title"),
         ({"type": "set_daily_limit", "amount": 150000, "clear_limit": True}, "either an amount or clear_limit"),
     ],
 )

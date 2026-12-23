@@ -1,13 +1,18 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import type { CoachingNudgeItem } from '../../api/contracts';
 import { type } from '../../theme';
 import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
+import type { AppActions } from '../../planner/useAppActions';
+import { SolutionCard } from '../solutions/SolutionCard';
+import { toSolution } from '../solutions/useSolutions';
 
 interface AiCoachingCardProps {
   nudges: CoachingNudgeItem[];
   engine?: string;
   loading?: boolean;
+  /** Lets a card carry out its own advice after the student confirms. */
+  appActions?: AppActions | null;
 }
 
 function resolveBadgeLabel(nudge: CoachingNudgeItem): string {
@@ -23,10 +28,12 @@ export function AiCoachingCard({
   nudges,
   engine = 'deterministic_zero_llm_math',
   loading = false,
+  appActions = null,
 }: AiCoachingCardProps) {
   const colors = useComponentColors();
   const styles = useThemedStyles(makeStyles);
   const isGemini = engine === 'gemini_report_coach';
+  const [cardId] = useState(() => `coach-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`);
 
   return (
     <View style={styles.card} testID="ai-coaching-card">
@@ -47,6 +54,14 @@ export function AiCoachingCard({
 
       <View style={styles.list}>
         {nudges.map((nudge) => {
+          // Cards with steps are solutions; the older ones only describe the numbers.
+          if (nudge.steps?.length) {
+            return (
+              <View key={nudge.id} testID={`coaching-nudge-${nudge.id}`}>
+                <SolutionCard solution={toSolution(nudge)} groupId={`${cardId}-${nudge.id}`} appActions={appActions} />
+              </View>
+            );
+          }
           const isWarning = nudge.severity === 'warning';
           const isPositive = nudge.severity === 'positive';
           const badgeLabel = resolveBadgeLabel(nudge);

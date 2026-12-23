@@ -13,7 +13,7 @@ export interface AuthIdentity {
   auth_mode: 'supabase_jwt' | 'local_dev';
 }
 
-export type ChatScope = 'spending' | 'history' | 'income' | 'budget' | 'savings';
+export type ChatScope = 'spending' | 'history' | 'income' | 'budget' | 'savings' | 'routine';
 export type ChatConsentDecision = 'once' | 'conversation' | 'deny';
 
 export interface ChatRequestedData {
@@ -31,6 +31,32 @@ export interface ChatConsentPrompt {
 export interface ChatMessageRequest {
   conversation_id?: string;
   message: string;
+  /** Kept on the server for this chat; Gemini reads it only after the student agrees. */
+  device?: DeviceContext;
+}
+
+export interface DeviceHabit {
+  title: string;
+  amount: number | null;
+  weekdays: number[];
+  part_of_day: string | null;
+}
+
+export interface DevicePlan {
+  title: string;
+  kind: TransactionKind;
+  amount: number;
+  start_date: string;
+  end_date: string;
+  weekdays: number[];
+}
+
+/** What only the phone knows (ADR-0007). */
+export interface DeviceContext {
+  habits: DeviceHabit[];
+  plans: DevicePlan[];
+  daily_limit: number | null;
+  today_limit: number | null;
 }
 
 export interface ChatConsentRequest {
@@ -46,15 +72,18 @@ export interface ChatCategorySummary {
 }
 
 export type ChatActionType =
-  | 'navigate' | 'set_goal' | 'set_daily_limit' | 'add_plan' | 'add_habit' | 'update_habit' | 'remove_habit' | 'record';
+  | 'navigate' | 'set_goal' | 'set_daily_limit' | 'set_day_limit' | 'save_money' | 'withdraw_savings' | 'add_plan'
+  | 'update_plan' | 'remove_plan' | 'add_habit' | 'update_habit' | 'remove_habit' | 'record';
 
 /** Something Gemini proposes; the student confirms it in the app before anything changes. */
 export interface ChatAction {
   type: ChatActionType;
   title?: string | null;
   amount?: number | null;
-  /** set_daily_limit only: go back to the calculated allowance. */
+  /** set_daily_limit and set_day_limit: go back to the calculated allowance. */
   clear_limit?: boolean | null;
+  /** withdraw_savings only: the reason the student gave, if any. */
+  reason?: string | null;
   kind?: TransactionKind | null;
   category?: CategoryId | null;
   start_date?: string | null;
@@ -78,7 +107,7 @@ export interface ChatTurnResponse {
 
 function parseChatScope(value: unknown): ChatScope {
   switch (value) {
-    case 'spending': case 'history': case 'income': case 'budget': case 'savings':
+    case 'spending': case 'history': case 'income': case 'budget': case 'savings': case 'routine':
       return value;
     default:
       return unexpected('Unknown chat data permission');
@@ -86,7 +115,8 @@ function parseChatScope(value: unknown): ChatScope {
 }
 
 const CHAT_ACTION_TYPES: ReadonlySet<string> = new Set<ChatActionType>([
-  'navigate', 'set_goal', 'set_daily_limit', 'add_plan', 'add_habit', 'update_habit', 'remove_habit', 'record',
+  'navigate', 'set_goal', 'set_daily_limit', 'set_day_limit', 'save_money', 'withdraw_savings', 'add_plan', 'update_plan',
+  'remove_plan', 'add_habit', 'update_habit', 'remove_habit', 'record',
 ]);
 
 function parseChatAction(value: unknown): ChatAction {
@@ -116,6 +146,7 @@ function parseChatAction(value: unknown): ChatAction {
     title: asNullableString(row, 'title', label) ?? null,
     amount: (row.amount ?? null) as number | null,
     clear_limit: (row.clear_limit ?? null) as boolean | null,
+    reason: asNullableString(row, 'reason', label) ?? null,
     kind: (row.kind ?? null) as TransactionKind | null,
     category: (row.category ?? null) as CategoryId | null,
     start_date: asNullableString(row, 'start_date', label) ?? null,
@@ -240,6 +271,26 @@ export interface GoalUpdate {
 
 export interface GoalAllocationRequest {
   amount: number;
+  /** Repeating a key never saves the money twice. */
+  idempotency_key?: string;
+}
+
+export interface GoalWithdrawalRequest {
+  amount: number;
+  reason: string;
+  idempotency_key: string;
+}
+
+export interface SavingsMovementResponse {
+  id: string;
+  kind: 'deposit' | 'withdrawal';
+  amount: number;
+  /** Always present for a withdrawal. */
+  reason: string | null;
+  balance_after: number;
+  goal_title: string;
+  date: string;
+  created_at: string;
 }
 
 export type GoalStatus = 'on_track' | 'due_today' | 'overdue' | 'completed';
@@ -320,6 +371,15 @@ export interface CoachingNudgeItem {
   badge_label?: string | null;
   category?: string | null;
   suggested_daily_cut: number;
+  /** What to do, in order. */
+  steps?: string[];
+  /** A change that carries out the advice, applied only after the student confirms. */
+  action?: CoachingAction | null;
+}
+
+export interface CoachingAction {
+  type: 'set_daily_limit' | 'save_money';
+  amount: number;
 }
 
 export interface SpendingReportResponse {
@@ -691,6 +751,26 @@ export function parseGoal(body: unknown): GoalResponse {
   };
 }
 
+export function parseSavingsMovements(body: unknown): SavingsMovementResponse[] {
+  if (!Array.isArray(body)) return unexpected('Expected array for savings movements');
+  return body.map((entry) => {
+    const label = 'SavingsMovementResponse';
+    const row = asRecord(entry, label);
+    const kind = asString(row, 'kind', label);
+    if (kind !== 'deposit' && kind !== 'withdrawal') return unexpected('Expected valid SavingsMovementResponse.kind');
+    return {
+      id: asString(row, 'id', label),
+      kind,
+      amount: asSafeInteger(row, 'amount', label),
+      reason: asNullableString(row, 'reason', label) ?? null,
+      balance_after: asSafeInteger(row, 'balance_after', label),
+      goal_title: asString(row, 'goal_title', label),
+      date: asString(row, 'date', label),
+      created_at: asString(row, 'created_at', label),
+    };
+  });
+}
+
 export function parseGoalList(body: unknown): GoalResponse[] {
   if (!Array.isArray(body)) {
     unexpected('Expected array for GoalList');
@@ -1024,6 +1104,14 @@ export function parseSpendingReport(body: unknown): SpendingReportResponse {
     };
   });
 
+  const parseCoachingAction = (value: unknown): CoachingAction | null => {
+    if (value === null || value === undefined) return null;
+    const row = asRecord(value, 'CoachingAction');
+    const kind = asString(row, 'type', 'CoachingAction');
+    const amount = asSafeInteger(row, 'amount', 'CoachingAction');
+    if ((kind !== 'set_daily_limit' && kind !== 'save_money') || amount <= 0) return unexpected('Invalid coaching action');
+    return { type: kind, amount };
+  };
   const nudges: CoachingNudgeItem[] = obj.coaching_nudges.map((raw) => {
     const n = asRecord(raw, 'CoachingNudgeItem');
     const severity = asString(n, 'severity', 'CoachingNudgeItem');
@@ -1039,6 +1127,8 @@ export function parseSpendingReport(body: unknown): SpendingReportResponse {
       badge_label: asNullableString(n, 'badge_label', 'CoachingNudgeItem') ?? null,
       category: asNullableString(n, 'category', 'CoachingNudgeItem') ?? null,
       suggested_daily_cut: asSafeInteger(n, 'suggested_daily_cut', 'CoachingNudgeItem'),
+      steps: Array.isArray(n.steps) ? n.steps.filter((step): step is string => typeof step === 'string') : [],
+      action: parseCoachingAction(n.action),
     };
   });
 

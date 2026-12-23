@@ -11,11 +11,11 @@ from app.chat_gemini import GeminiChatModel
 from app.chat_tools import CHAT_TOOLS
 from app.main import create_app
 from app.repository import InMemoryRepository
-from app.schemas import TransactionCreate
+from app.schemas import GoalCreate, TransactionCreate
 from tests.conftest import make_hs256_token, strict_auth_config
 
 
-def call(name, args):
+def call(name, args=None):
     return types.Content(
         role="model",
         parts=[types.Part(function_call=types.FunctionCall(name=name, args=args))],
@@ -197,7 +197,7 @@ def test_invalid_or_excessive_range_is_rejected_without_access():
         assert model.requests[1][-1].parts[0].function_response.response == {
             "error": "invalid_function_or_arguments"
         }
-    assert len(CHAT_TOOLS) == 20
+    assert len(CHAT_TOOLS) == 22
     for name, tool in CHAT_TOOLS.items():
         types.FunctionDeclaration(**tool.declaration(name))
 
@@ -278,7 +278,7 @@ def test_gemini_adapter_sends_declarations_then_authorized_results():
         assert len(model_requests) == 1
         config = model_requests[0]["config"]
         assert config.automatic_function_calling.disable is True
-        assert len(config.tools[0].function_declarations) == 21
+        assert len(config.tools[0].function_declarations) == 23
         assert len(model_requests[0]["contents"]) == 1
         result = _resolve(http, "student-a", pending, "once")
         assert result.status_code == 200
@@ -364,3 +364,44 @@ def test_navigation_is_reported_as_opening_and_other_actions_as_waiting():
         request[-1].parts[0].function_response.response["status"] for request in model.requests[1:]
     ]
     assert statuses == ["opening_in_app", "waiting_for_user_confirmation"]
+
+
+def test_habits_and_plans_from_the_phone_reach_gemini_only_after_consent():
+    device = {
+        "habits": [{"title": "Trà sữa", "amount": 35000, "weekdays": [1, 3], "part_of_day": None}],
+        "plans": [],
+        "daily_limit": 150000,
+    }
+    model = ScriptedModel(
+        call("get_habits_and_plans"),
+        call("propose_app_action", {"type": "update_habit", "title": "Trà sữa", "weekdays": [1]}),
+        answer("Mình đề xuất bớt một buổi trà sữa."),
+    )
+    app = create_app(
+        auth_config=strict_auth_config(), repository=InMemoryRepository(), chat_model=model
+    )
+    with TestClient(app) as client:
+        pending = client.post(
+            "/api/v1/assistant/chat",
+            headers=_headers("student-a"),
+            json={"message": "Lập kế hoạch giúp mình", "device": device},
+        ).json()
+        assert pending["status"] == "consent_required"
+        assert pending["consent"]["data"][0]["scope"] == "routine"
+        assert "Trà sữa" not in str(model.requests[0])
+
+        result = _resolve(client, "student-a", pending, "once").json()
+        assert model.requests[1][-1].parts[0].function_response.response["habits"][0]["title"] == "Trà sữa"
+        assert result["actions"][0]["type"] == "update_habit"
+
+
+def test_savings_history_for_gemini_leaves_out_the_reasons():
+    repo = InMemoryRepository()
+    today = dt.date(2026, 12, 23)
+    repo.set_active_goal("u", GoalCreate(title="Laptop", target_amount=900_000, deadline=dt.date(2027, 1, 1)), today)
+    repo.allocate_to_active_goal("u", 200_000, today)
+    repo.withdraw_from_active_goal("u", 50_000, "Chuyện riêng", "w1", today)
+    tool = CHAT_TOOLS["get_savings_movements"]
+    data = tool.execute(repo, "u", tool.parameters())
+    assert [item["kind"] for item in data["items"]] == ["withdrawal", "deposit"]
+    assert "Chuyện riêng" not in str(data)

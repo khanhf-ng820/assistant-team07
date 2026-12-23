@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StyledIcon } from '../AppIcon';
 import { Header } from '../Header';
@@ -41,6 +41,7 @@ export function ProfileScreen({
   initialProfile,
 }: ProfileScreenProps) {
   const styles = useProfileStyles();
+  const { palette } = useThemeMode();
   const auth = useOptionalAuth();
   const ledger = useOptionalLedger();
   const notifications = useOptionalNotifications();
@@ -207,6 +208,29 @@ export function ProfileScreen({
             label="Thiết lập tài chính"
             onPress={() => onNavigate?.('/onboarding')}
           />
+          {session ? (
+            <>
+              <View style={styles.divider} />
+              <View style={styles.switchRow}>
+                <View style={styles.switchText}>
+                  <Text style={styles.settingsLabel}>Bong bóng trợ lý AI</Text>
+                  <Text style={styles.switchHint}>Chạm để nhắn, giữ để nói, kéo để di chuyển</Text>
+                </View>
+                <Switch
+                  testID="profile-assistant-bubble"
+                  accessibilityLabel="Bong bóng trợ lý AI"
+                  value={session.assistantBubble.visible}
+                  onValueChange={(visible) => {
+                    session.setAssistantBubble({ visible }).catch(() =>
+                      Alert.alert('Chưa lưu được cài đặt', 'Vui lòng thử lại.')
+                    );
+                  }}
+                  trackColor={{ false: palette.borderStrong, true: palette.primary }}
+                  thumbColor={palette.surface}
+                />
+              </View>
+            </>
+          ) : null}
         </View>
 
         <ThemeToggleButton variant="row" testID="profile-theme-toggle" />
@@ -428,6 +452,9 @@ const createStyles = (palette: ThemePalette) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  switchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 56 },
+  switchText: { flex: 1, gap: 2 },
+  switchHint: { ...typography.caption, color: palette.textSecondary },
   settingsLabel: {
     ...typography.bodyBold,
     color: palette.text,
