@@ -524,6 +524,25 @@ describe('Transport Recommendation flow (#128)', () => {
     expect(screen.queryByTestId('transport-legs-timeline-bus_01_metro_m1')).toBeNull();
   });
 
+  it('credits OpenStreetMap for the bus data and opens its copyright page', async () => {
+    jest
+      .spyOn(carentaRuntimeModule, 'createDefaultCarentaRuntime')
+      .mockReturnValue(makeMockRuntime(jest.fn(async () => MOCK_RESPONSE)));
+    const openUrlSpy = jest.spyOn(Linking, 'openURL').mockResolvedValueOnce(undefined);
+
+    await renderRouter(routes, { initialUrl: '/transport' });
+    await fireEvent.press(screen.getByTestId('transport-submit-button'));
+
+    const credit = await screen.findByTestId('transport-map-source');
+    expect(screen.getByText(/© OpenStreetMap contributors/)).toBeVisible();
+    await fireEvent.press(credit);
+    expect(openUrlSpy).toHaveBeenCalledWith('https://www.openstreetmap.org/copyright');
+
+    openUrlSpy.mockRejectedValueOnce(new Error('no browser'));
+    await fireEvent.press(credit);
+    expect(await screen.findByTestId('transport-handoff-notice')).toBeVisible();
+  });
+
   it('displays Trợ lý AI badge when fallback_used is false and Mẫu chuẩn when true', async () => {
     const aiResponse: TransportRecommendResponse = {
       ...MOCK_RESPONSE,

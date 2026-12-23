@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Header } from '../../src/components/Header';
 import { MarkdownText } from '../../src/components/MarkdownText';
@@ -15,6 +15,8 @@ import {
   launchRideHailOption,
   openGoogleMapsDirections,
 } from '../../src/transport/handoff';
+
+const OSM_COPYRIGHT_URL = 'https://www.openstreetmap.org/copyright';
 
 function formatFare(fare: FareEstimate): string {
   if (fare.min_vnd === fare.max_vnd) {
@@ -60,6 +62,14 @@ export default function TransportResultsScreen() {
           );
     if (!result.ok) {
       setHandoffNotice('Không thể mở ứng dụng bên ngoài trên thiết bị này.');
+    }
+  };
+
+  const handleOpenMapSource = async () => {
+    try {
+      await Linking.openURL(OSM_COPYRIGHT_URL);
+    } catch {
+      setHandoffNotice('Không thể mở trình duyệt trên thiết bị này.');
     }
   };
 
@@ -262,6 +272,14 @@ export default function TransportResultsScreen() {
         <Text style={styles.disclaimer} testID="transport-pricing-disclaimer">
           {recommendation.pricing_disclaimer}
         </Text>
+        <Pressable
+          accessibilityRole="link"
+          onPress={() => void handleOpenMapSource()}
+          style={({ pressed }) => [styles.mapSource, pressed && styles.pressed]}
+          testID="transport-map-source"
+        >
+          <Text style={styles.mapSourceText}>Dữ liệu xe buýt © OpenStreetMap contributors</Text>
+        </Pressable>
       </ScrollView>
     </SafeAreaView>
   );
@@ -425,4 +443,6 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
   logActionText: { ...typography.captionBold, color: colors.primary },
   pressed: { opacity: 0.85 },
   disclaimer: { ...typography.caption, color: colors.textSecondary, textAlign: 'center' },
+  mapSource: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  mapSourceText: { ...typography.captionBold, color: colors.primary, textAlign: 'center' },
 });

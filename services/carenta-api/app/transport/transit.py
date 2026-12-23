@@ -1,12 +1,11 @@
-"""Local HCMC bus & Metro Line 1 router and exact Fare Estimate calculator (#131)."""
+"""Local HCMC bus & Metro Line 1 router and Fare Estimate calculator (#131)."""
 
 from __future__ import annotations
 
 import datetime as dt
-import json
-from functools import lru_cache
-from pathlib import Path
-from typing import Any
+from collections import defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass
 
 from app.transport.schemas import (
     FareEstimate,
@@ -14,20 +13,61 @@ from app.transport.schemas import (
     TransportOption,
     TransportPoint,
 )
+from app.transport.transit_network import (
+    MAX_SUBSIDIZED_FARE_VND,
+    TransitLine,
+    TransitNetwork,
+    load_transit_network,
+)
 from app.transport.walking import WALKING_DETOUR_FACTOR, WALKING_SPEED_KMH, haversine_meters
 
-_NETWORK_PATH = Path(__file__).resolve().parent / "data" / "hcmc_transit_network.json"
 _VN_TZ = dt.timezone(dt.timedelta(hours=7))
-_MAX_ACCESS_WALK_METERS = 700
-_MAX_TRANSFER_WALK_METERS = 300
-_BUS_SPEED_KMH = 18.0
-_MAX_TRANSIT_OPTIONS = 3
+# Straight-line meters to a stop. Wider circles are searched only when a closer one has no direct
+# trip; the student decides whether the walk is acceptable, so a far stop is shown with a warning.
+_NEARBY_STOP_METERS = 700
+_WIDER_STOP_METERS = (1_500, 3_000, 6_000, 12_000)
+_MAX_DIRECT_BUS_OPTIONS = 2
+# A change of vehicle is only worth showing next to a direct trip when it saves this much time.
+_MIN_TRANSFER_SAVING_MINUTES = 10
+_WALK_METERS_PER_MINUTE = WALKING_SPEED_KMH * 1000.0 / 60.0
+
+_STUDENT_FARE_VND = 3_000
 
 
-@lru_cache(maxsize=1)
-def load_transit_network() -> dict[str, Any]:
-    """Load the curated HCMC bus & Metro Line 1 network dataset."""
-    return json.loads(_NETWORK_PATH.read_text(encoding="utf-8"))
+@dataclass(frozen=True)
+class _Ride:
+    line: TransitLine
+    board: int
+    alight: int
+
+    @property
+    def board_stop(self) -> str:
+        return self.line.stop_ids[self.board]
+
+    @property
+    def alight_stop(self) -> str:
+        return self.line.stop_ids[self.alight]
+
+    @property
+    def minutes(self) -> float:
+        return self.line.wait_minutes + self.line.ride_minutes(self.board, self.alight)
+
+
+@dataclass(frozen=True)
+class _Trip:
+    """One or two rides, with the straight-line meters walked before, between, and after them."""
+
+    rides: tuple[_Ride, ...]
+    walks_m: tuple[int, ...]
+
+    @property
+    def minutes(self) -> float:
+        return sum(ride.minutes for ride in self.rides) + sum(map(_walk_minutes, self.walks_m))
+
+    @property
+    def cost(self) -> float:
+        """Minutes plus the fare penalty; used only to choose between trips."""
+        return self.minutes + sum(ride.line.fare_penalty_minutes for ride in self.rides)
 
 
 def _to_vn_datetime(value: dt.datetime) -> dt.datetime:
@@ -41,425 +81,340 @@ def _parse_hhmm(hhmm: str) -> int:
     return int(hour) * 60 + int(minute)
 
 
-def _is_within_hours(vn_dt: dt.datetime, start_hhmm: str, end_hhmm: str) -> bool:
-    minute_of_day = vn_dt.hour * 60 + vn_dt.minute
-    return _parse_hhmm(start_hhmm) <= minute_of_day <= _parse_hhmm(end_hhmm)
+def _is_operating(
+    line: TransitLine, network: TransitNetwork, vn_dt: dt.datetime, minutes_later: float = 0.0
+) -> bool:
+    start, end = line.operating_start, line.operating_end
+    if line.mode == "metro" and vn_dt.weekday() >= 4:  # Fri=4, Sat=5, Sun=6
+        hours = network.metro["operating_hours"]
+        start, end = hours["fri_sun_start"], hours["fri_sun_end"]
+    now = vn_dt.hour * 60 + vn_dt.minute
+    return _parse_hhmm(start) <= now and now + minutes_later <= _parse_hhmm(end)
 
 
-def _walk_leg_metrics(distance_straight_m: int) -> tuple[int, int]:
-    walk_m = round(distance_straight_m * WALKING_DETOUR_FACTOR)
+def _catches_every_ride(trip: _Trip, network: TransitNetwork, vn_dt: dt.datetime) -> bool:
+    """Check that each line is still running when the student reaches its stop."""
+    elapsed = 0.0
+    for walk_m, ride in zip(trip.walks_m, trip.rides, strict=False):
+        elapsed += _walk_minutes(walk_m)
+        if not _is_operating(ride.line, network, vn_dt, elapsed):
+            return False
+        elapsed += ride.minutes
+    return True
+
+
+def _walk_minutes(straight_m: float) -> float:
+    return straight_m * WALKING_DETOUR_FACTOR / _WALK_METERS_PER_MINUTE
+
+
+def _walk_leg_metrics(straight_m: int) -> tuple[int, int]:
+    walk_m = round(straight_m * WALKING_DETOUR_FACTOR)
+    return walk_m, 0 if walk_m == 0 else max(1, round(walk_m / _WALK_METERS_PER_MINUTE))
+
+
+def _bus_fare(line: TransitLine, *, is_student: bool, has_bus_monthly_pass: bool) -> FareEstimate:
+    if line.fare_vnd is not None and line.fare_vnd > MAX_SUBSIDIZED_FARE_VND:
+        # Student fares and bus passes are for subsidized routes only.
+        return FareEstimate(min_vnd=line.fare_vnd, max_vnd=line.fare_vnd, is_exact=False)
+
+    regular = line.fare_vnd
+    if regular is None:
+        regular = 5_000 if line.length_km < 15.0 else 6_000 if line.length_km <= 25.0 else 7_000
+    fare = 0 if has_bus_monthly_pass else _STUDENT_FARE_VND if is_student else regular
+    if line.fare_vnd is None:
+        # The discount may not apply either, so show up to the regular fare.
+        return FareEstimate(min_vnd=fare, max_vnd=regular, is_exact=False)
+    return FareEstimate(min_vnd=fare, max_vnd=fare, is_exact=True)
+
+
+def _fare_warnings(line: TransitLine) -> list[str]:
+    if line.mode == "metro":
+        return []
+    if line.fare_vnd is None:
+        return [f"Chưa có giá vé chính xác của tuyến {line.code}, đây là mức ước tính."]
+    if line.fare_vnd > MAX_SUBSIDIZED_FARE_VND:
+        return [
+            f"Tuyến {line.code} không trợ giá: đây là giá đi cả tuyến, đi chặng ngắn có thể rẻ hơn."
+        ]
+    return []
+
+
+def _metro_fare(network: TransitNetwork, hops: int, *, has_metro_monthly_pass: bool) -> FareEstimate:
+    fare = 0 if has_metro_monthly_pass else int(network.metro["cashless_fare_by_hops"][str(hops)])
+    return FareEstimate(min_vnd=fare, max_vnd=fare, is_exact=True)
+
+
+def _reach_from_origin(
+    network: TransitNetwork, access: dict[str, int], active: set[int]
+) -> dict[int, dict[int, tuple[float, int]]]:
+    """For each line, map every stop position to (cost so far, best boarding position)."""
+    boards: dict[int, dict[int, int]] = defaultdict(dict)
+    for stop_id, walk_m in access.items():
+        for line_index, position in network.lines_by_stop.get(stop_id, ()):
+            if line_index in active:
+                boards[line_index][position] = walk_m
+
+    reached: dict[int, dict[int, tuple[float, int]]] = {}
+    for line_index, positions in boards.items():
+        line = network.lines[line_index]
+        fixed_cost = line.wait_minutes + line.fare_penalty_minutes
+        best: tuple[float, int] | None = None
+        by_position: dict[int, tuple[float, int]] = {}
+        for position in range(min(positions), len(line.stop_ids)):
+            minutes_at = line.offsets_m[position] / 1000.0 / line.speed_kmh * 60.0
+            if best is not None:
+                by_position[position] = (best[0] + minutes_at + fixed_cost, best[1])
+            if position in positions:
+                start = _walk_minutes(positions[position]) - minutes_at
+                if best is None or start < best[0]:
+                    best = (start, position)
+        reached[line_index] = by_position
+    return reached
+
+
+def _reach_to_destination(
+    network: TransitNetwork, egress: dict[str, int], active: set[int]
+) -> dict[str, tuple[float, _Ride]]:
+    """Map each stop to the best ride that ends near the destination, wait and walk included."""
+    alights: dict[int, dict[int, int]] = defaultdict(dict)
+    for stop_id, walk_m in egress.items():
+        for line_index, position in network.lines_by_stop.get(stop_id, ()):
+            if line_index in active:
+                alights[line_index][position] = walk_m
+
+    by_stop: dict[str, tuple[float, _Ride]] = {}
+    for line_index, positions in alights.items():
+        line = network.lines[line_index]
+        fixed_cost = line.wait_minutes + line.fare_penalty_minutes
+        best: tuple[float, int] | None = None
+        for position in range(max(positions), -1, -1):
+            minutes_at = line.offsets_m[position] / 1000.0 / line.speed_kmh * 60.0
+            if best is not None:
+                minutes = best[0] - minutes_at + fixed_cost
+                stop_id = line.stop_ids[position]
+                if stop_id not in by_stop or minutes < by_stop[stop_id][0]:
+                    by_stop[stop_id] = (minutes, _Ride(line, position, best[1]))
+            if position in positions:
+                end = _walk_minutes(positions[position]) + minutes_at
+                if best is None or end < best[0]:
+                    best = (end, position)
+    return by_stop
+
+
+def _find_trips(
+    network: TransitNetwork,
+    access: dict[str, int],
+    egress: dict[str, int],
+    is_active: Callable[[TransitLine], bool],
+) -> tuple[list[_Trip], _Trip | None]:
+    """Return the best direct trip per route code, best first, and the best one-transfer trip."""
+    active = {index for index, line in enumerate(network.lines) if is_active(line)}
+    outbound = _reach_from_origin(network, access, active)
+
+    direct: dict[str, _Trip] = {}
+    for line_index, by_position in outbound.items():
+        line = network.lines[line_index]
+        for position, (_, board) in by_position.items():
+            walk_out = egress.get(line.stop_ids[position])
+            if walk_out is None:
+                continue
+            ride = _Ride(line, board, position)
+            trip = _Trip((ride,), (access[ride.board_stop], walk_out))
+            if line.code not in direct or trip.cost < direct[line.code].cost:
+                direct[line.code] = trip
+
+    inbound = _reach_to_destination(network, egress, active)
+    best: tuple[float, _Ride, _Ride, int] | None = None
+    for line_index, by_position in outbound.items():
+        line = network.lines[line_index]
+        for position, (cost_in, board) in by_position.items():
+            if best is not None and cost_in >= best[0]:
+                continue
+            for stop_id, transfer_m in network.transfers_from(line.stop_ids[position]).items():
+                onward = inbound.get(stop_id)
+                if onward is None or onward[1].line.code == line.code:
+                    continue
+                total = cost_in + _walk_minutes(transfer_m) + onward[0]
+                if best is None or total < best[0]:
+                    best = (total, _Ride(line, board, position), onward[1], transfer_m)
+
+    transfer = None
+    if best is not None:
+        _, first, second, transfer_m = best
+        transfer = _Trip(
+            (first, second),
+            (access[first.board_stop], transfer_m, egress[second.alight_stop]),
+        )
+    return sorted(direct.values(), key=lambda trip: trip.cost), transfer
+
+
+def _walk_leg(
+    straight_m: int, target: str, from_stop: str | None, to_stop: str | None, prefix: str = "Đi bộ"
+) -> list[TransitLeg]:
+    walk_m, minutes = _walk_leg_metrics(straight_m)
     if walk_m == 0:
-        return 0, 0
-    mins = max(1, round(walk_m / (WALKING_SPEED_KMH * 1000.0 / 60.0)))
-    return walk_m, mins
+        return []
+    return [
+        TransitLeg(
+            mode="walk",
+            instruction=f"{prefix} {walk_m} m {target}",
+            distance_meters=walk_m,
+            duration_minutes=minutes,
+            from_stop=from_stop,
+            to_stop=to_stop,
+        )
+    ]
 
 
-def _bus_fare_vnd(
-    route: dict[str, Any],
+def _ride_leg(ride: _Ride, network: TransitNetwork) -> TransitLeg:
+    board, alight = network.stops[ride.board_stop].name, network.stops[ride.alight_stop].name
+    hops = ride.alight - ride.board
+    vehicle = f"Metro {ride.line.code}" if ride.line.mode == "metro" else f"xe buýt {ride.line.code}"
+    return TransitLeg(
+        mode=ride.line.mode,
+        instruction=f"Đi {vehicle} từ {board} đến {alight} ({hops} trạm)",
+        distance_meters=ride.line.ride_meters(ride.board, ride.alight),
+        duration_minutes=ride.line.ride_minutes(ride.board, ride.alight),
+        route_code=ride.line.code,
+        from_stop=board,
+        to_stop=alight,
+    )
+
+
+def _option_labels(rides: tuple[_Ride, ...]) -> tuple[str, str, str]:
+    """Return (id, provider, title). Ids stay stable because the app and tests refer to them."""
+    if len(rides) == 1:
+        line = rides[0].line
+        if line.mode == "metro":
+            return "metro_m1", "HURC1", "Metro Tuyến 1 (Bến Thành – Suối Tiên)"
+        return f"bus_{line.code}", f"Xe buýt {line.code}", f"Xe buýt {line.code} ({line.name})"
+    ids = [("metro_" if r.line.mode == "metro" else "bus_") + r.line.code.lower() for r in rides]
+    providers = ["Metro M1" if r.line.mode == "metro" else f"Buýt {r.line.code}" for r in rides]
+    titles = ["Metro Tuyến 1" if r.line.mode == "metro" else f"Xe buýt {r.line.code}" for r in rides]
+    return "_".join(ids), " + ".join(providers), " + ".join(titles)
+
+
+def _build_option(
+    trip: _Trip,
+    network: TransitNetwork,
+    destination: TransportPoint,
+    origin: TransportPoint,
     *,
     is_student: bool,
     has_bus_monthly_pass: bool,
-) -> int:
-    if not route.get("is_subsidized", True):
-        return int(route["fare_override_vnd"])
-    if has_bus_monthly_pass:
-        return 0
-    if is_student:
-        return 3_000
-    length_km = float(route["route_length_km"])
-    if length_km < 15.0:
-        return 5_000
-    if length_km <= 25.0:
-        return 6_000
-    return 7_000
-
-
-def _metro_fare_vnd(
-    metro: dict[str, Any],
-    hops: int,
-    *,
     has_metro_monthly_pass: bool,
-) -> int:
-    if has_metro_monthly_pass:
-        return 0
-    table: dict[str, int] = metro["cashless_fare_by_hops"]
-    clamped = max(1, min(len(metro["station_ids"]) - 1, hops))
-    return int(table[str(clamped)])
+) -> TransportOption:
+    def place(stop_id: str) -> str:
+        return network.stops[stop_id].name
 
-
-def _is_metro_operating(metro: dict[str, Any], vn_dt: dt.datetime) -> bool:
-    hours = metro["operating_hours"]
-    is_fri_sun = vn_dt.weekday() >= 4  # Fri=4, Sat=5, Sun=6
-    start_key = "fri_sun_start" if is_fri_sun else "mon_thu_start"
-    end_key = "fri_sun_end" if is_fri_sun else "mon_thu_end"
-    return _is_within_hours(vn_dt, hours[start_key], hours[end_key])
-
-
-def _nearby_stops(
-    point: TransportPoint,
-    stops: dict[str, dict[str, Any]],
-    max_meters: int = _MAX_ACCESS_WALK_METERS,
-) -> list[tuple[str, int]]:
-    matches: list[tuple[str, int]] = []
-    for stop_id, stop in stops.items():
-        dist = haversine_meters(point.lat, point.lng, float(stop["lat"]), float(stop["lng"]))
-        if dist <= max_meters:
-            matches.append((stop_id, dist))
-    matches.sort(key=lambda item: item[1])
-    return matches
-
-
-def _build_direct_metro_option(
-    origin: TransportPoint,
-    destination: TransportPoint,
-    origin_stops: dict[str, int],
-    dest_stops: dict[str, int],
-    stops: dict[str, dict[str, Any]],
-    metro: dict[str, Any],
-    *,
-    has_metro_monthly_pass: bool,
-) -> TransportOption | None:
-    station_ids: list[str] = metro["station_ids"]
-    o_stations = [(s, origin_stops[s]) for s in station_ids if s in origin_stops]
-    d_stations = [(s, dest_stops[s]) for s in station_ids if s in dest_stops]
-    if not o_stations or not d_stations:
-        return None
-
-    board_id, board_walk_straight = min(o_stations, key=lambda x: x[1])
-    alight_id, alight_walk_straight = min(d_stations, key=lambda x: x[1])
-    if board_id == alight_id:
-        return None
-
-    hops = abs(station_ids.index(alight_id) - station_ids.index(board_id))
-    board_stop = stops[board_id]
-    alight_stop = stops[alight_id]
-    ride_meters = haversine_meters(
-        float(board_stop["lat"]), float(board_stop["lng"]),
-        float(alight_stop["lat"]), float(alight_stop["lng"]),
-    )
-    ride_minutes = max(2, round((ride_meters / 1000.0) / float(metro["avg_speed_kmh"]) * 60.0))
-
-    walk_in_m, walk_in_min = _walk_leg_metrics(board_walk_straight)
-    walk_out_m, walk_out_min = _walk_leg_metrics(alight_walk_straight)
-    fare_vnd = _metro_fare_vnd(metro, hops, has_metro_monthly_pass=has_metro_monthly_pass)
-
-    legs: list[TransitLeg] = []
-    if walk_in_m > 0:
-        legs.append(
-            TransitLeg(
-                mode="walk",
-                instruction=f"Đi bộ {walk_in_m} m đến {board_stop['name']}",
-                distance_meters=walk_in_m,
-                duration_minutes=walk_in_min,
-                from_stop=origin.label,
-                to_stop=board_stop["name"],
+    rides = trip.rides
+    first_stop, last_stop = place(rides[0].board_stop), place(rides[-1].alight_stop)
+    legs = _walk_leg(trip.walks_m[0], f"đến {first_stop}", origin.label, first_stop)
+    for index, ride in enumerate(rides):
+        if index > 0:
+            here, there = place(rides[index - 1].alight_stop), place(ride.board_stop)
+            legs += _walk_leg(
+                trip.walks_m[index], f"sang {there}", here, there, "Chuyển tuyến: đi bộ"
             )
-        )
-    legs.append(
-        TransitLeg(
-            mode="metro",
-            instruction=f"Đi Metro {metro['code']} từ {board_stop['name']} đến {alight_stop['name']} ({hops} trạm)",
-            distance_meters=ride_meters,
-            duration_minutes=ride_minutes,
-            route_code=metro["code"],
-            from_stop=board_stop["name"],
-            to_stop=alight_stop["name"],
-        )
+        legs.append(_ride_leg(ride, network))
+    legs += _walk_leg(
+        trip.walks_m[-1],
+        f"đến {destination.label or 'điểm đến'}",
+        last_stop,
+        destination.label,
     )
-    if walk_out_m > 0:
-        legs.append(
-            TransitLeg(
-                mode="walk",
-                instruction=f"Đi bộ {walk_out_m} m từ {alight_stop['name']} đến {destination.label or 'điểm đến'}",
-                distance_meters=walk_out_m,
-                duration_minutes=walk_out_min,
-                from_stop=alight_stop["name"],
-                to_stop=destination.label,
-            )
-        )
 
-    total_distance = sum(leg.distance_meters for leg in legs)
-    total_duration = sum(leg.duration_minutes for leg in legs) + int(metro["headway_minutes"]) // 2
-
+    fares = [
+        _metro_fare(network, r.alight - r.board, has_metro_monthly_pass=has_metro_monthly_pass)
+        if r.line.mode == "metro"
+        else _bus_fare(r.line, is_student=is_student, has_bus_monthly_pass=has_bus_monthly_pass)
+        for r in rides
+    ]
+    option_id, provider, title = _option_labels(rides)
     return TransportOption(
-        id="metro_m1",
-        mode="metro",
-        provider="HURC1",
-        title="Metro Tuyến 1 (Bến Thành – Suối Tiên)",
-        distance_meters=total_distance,
-        duration_minutes=total_duration,
-        fare=FareEstimate(min_vnd=fare_vnd, max_vnd=fare_vnd, is_exact=True, currency="VND"),
+        id=option_id,
+        mode="metro" if any(r.line.mode == "metro" for r in rides) else "bus",
+        provider=provider,
+        title=title,
+        distance_meters=sum(leg.distance_meters for leg in legs),
+        duration_minutes=sum(leg.duration_minutes for leg in legs)
+        + sum(r.line.wait_minutes for r in rides),
+        fare=FareEstimate(
+            min_vnd=sum(fare.min_vnd for fare in fares),
+            max_vnd=sum(fare.max_vnd for fare in fares),
+            is_exact=all(fare.is_exact for fare in fares),
+        ),
         budget_fit="within_budget",
         budget_impact_percent=0,
         savings_vs_fastest_vnd=0,
         badges=[],
-        warnings=[],
+        warnings=[warning for ride in rides for warning in _fare_warnings(ride.line)],
         legs=legs,
     )
 
 
-def _build_direct_bus_options(
+def _select_trips(direct: list[_Trip], transfer: _Trip | None) -> list[_Trip]:
+    metro = [trip for trip in direct if trip.rides[0].line.mode == "metro"]
+    buses = [trip for trip in direct if trip.rides[0].line.mode == "bus"]
+    selected = metro + buses[:_MAX_DIRECT_BUS_OPTIONS]
+    if transfer is not None and (
+        not selected
+        or transfer.minutes + _MIN_TRANSFER_SAVING_MINUTES <= min(t.minutes for t in selected)
+        # Changing vehicles can be the better choice when the direct trip needs a longer walk.
+        or min(sum(t.walks_m) for t in selected) > sum(transfer.walks_m) + _NEARBY_STOP_METERS
+    ):
+        selected.append(transfer)
+    return selected
+
+
+def _search(
+    network: TransitNetwork,
     origin: TransportPoint,
     destination: TransportPoint,
-    origin_stops: dict[str, int],
-    dest_stops: dict[str, int],
-    stops: dict[str, dict[str, Any]],
-    active_buses: list[dict[str, Any]],
-    *,
-    is_student: bool,
-    has_bus_monthly_pass: bool,
-) -> list[TransportOption]:
-    options: list[TransportOption] = []
-    for route in active_buses:
-        stop_ids: list[str] = route["stop_ids"]
-        o_candidates = [(s, origin_stops[s]) for s in stop_ids if s in origin_stops]
-        d_candidates = [(s, dest_stops[s]) for s in stop_ids if s in dest_stops]
-        if not o_candidates or not d_candidates:
-            continue
+    vn_dt: dt.datetime | None,
+) -> list[_Trip]:
+    """Look around both ends in growing circles until there is a direct trip or a wider transfer.
 
-        board_id, board_straight = min(o_candidates, key=lambda x: x[1])
-        alight_id, alight_straight = min(d_candidates, key=lambda x: x[1])
-        if board_id == alight_id:
-            continue
+    Without vn_dt, operating hours are ignored.
+    """
 
-        board_stop = stops[board_id]
-        alight_stop = stops[alight_id]
-        ride_meters = round(
-            haversine_meters(
-                float(board_stop["lat"]), float(board_stop["lng"]),
-                float(alight_stop["lat"]), float(alight_stop["lng"]),
-            )
-            * 1.2
-        )
-        ride_minutes = max(3, round((ride_meters / 1000.0) / _BUS_SPEED_KMH * 60.0))
-        walk_in_m, walk_in_min = _walk_leg_metrics(board_straight)
-        walk_out_m, walk_out_min = _walk_leg_metrics(alight_straight)
+    def is_active(line: TransitLine) -> bool:
+        return vn_dt is None or _is_operating(line, network, vn_dt)
 
-        fare_vnd = _bus_fare_vnd(
-            route, is_student=is_student, has_bus_monthly_pass=has_bus_monthly_pass
+    def is_useful(trip: _Trip) -> bool:
+        # A ride that needs as much walking as going on foot is no help.
+        return sum(trip.walks_m) < whole_way_m and (
+            vn_dt is None or _catches_every_ride(trip, network, vn_dt)
         )
 
-        legs: list[TransitLeg] = []
-        if walk_in_m > 0:
-            legs.append(
-                TransitLeg(
-                    mode="walk",
-                    instruction=f"Đi bộ {walk_in_m} m đến trạm {board_stop['name']}",
-                    distance_meters=walk_in_m,
-                    duration_minutes=walk_in_min,
-                    from_stop=origin.label,
-                    to_stop=board_stop["name"],
-                )
-            )
-        legs.append(
-            TransitLeg(
-                mode="bus",
-                instruction=f"Đi xe buýt {route['code']} từ {board_stop['name']} đến {alight_stop['name']}",
-                distance_meters=ride_meters,
-                duration_minutes=ride_minutes,
-                route_code=route["code"],
-                from_stop=board_stop["name"],
-                to_stop=alight_stop["name"],
-            )
-        )
-        if walk_out_m > 0:
-            legs.append(
-                TransitLeg(
-                    mode="walk",
-                    instruction=f"Đi bộ {walk_out_m} m đến {destination.label or 'điểm đến'}",
-                    distance_meters=walk_out_m,
-                    duration_minutes=walk_out_min,
-                    from_stop=alight_stop["name"],
-                    to_stop=destination.label,
-                )
-            )
-
-        total_distance = sum(leg.distance_meters for leg in legs)
-        total_duration = sum(leg.duration_minutes for leg in legs) + int(route["headway_minutes"]) // 2
-
-        options.append(
-            TransportOption(
-                id=f"bus_{route['code']}",
-                mode="bus",
-                provider=f"Xe buýt {route['code']}",
-                title=f"Xe buýt {route['code']} ({route['name']})",
-                distance_meters=total_distance,
-                duration_minutes=total_duration,
-                fare=FareEstimate(min_vnd=fare_vnd, max_vnd=fare_vnd, is_exact=True, currency="VND"),
-                budget_fit="within_budget",
-                budget_impact_percent=0,
-                savings_vs_fastest_vnd=0,
-                badges=[],
-                warnings=[],
-                legs=legs,
-            )
-        )
-
-    options.sort(key=lambda o: (o.fare.min_vnd, o.duration_minutes))
-    return options
+    whole_way_m = haversine_meters(origin.lat, origin.lng, destination.lat, destination.lng)
+    transfer: _Trip | None = None
+    for radius_m in (_NEARBY_STOP_METERS, *_WIDER_STOP_METERS):
+        access = network.stops_near(origin.lat, origin.lng, radius_m)
+        egress = network.stops_near(destination.lat, destination.lng, radius_m)
+        direct, wider_transfer = _find_trips(network, access, egress, is_active)
+        direct = [trip for trip in direct if is_useful(trip)]
+        if transfer is None and wider_transfer is not None and is_useful(wider_transfer):
+            transfer = wider_transfer
+        if direct or (transfer is not None and radius_m > _NEARBY_STOP_METERS):
+            return _select_trips(direct, transfer)
+    return []
 
 
-def _build_one_transfer_bus_metro_option(
-    origin: TransportPoint,
-    destination: TransportPoint,
-    origin_stops: dict[str, int],
-    dest_stops: dict[str, int],
-    stops: dict[str, dict[str, Any]],
-    active_buses: list[dict[str, Any]],
-    metro: dict[str, Any],
-    *,
-    is_student: bool,
-    has_bus_monthly_pass: bool,
-    has_metro_monthly_pass: bool,
-) -> TransportOption | None:
-    station_ids: list[str] = metro["station_ids"]
-    d_stations = [(s, dest_stops[s]) for s in station_ids if s in dest_stops]
-    if not d_stations:
-        return None
-    alight_metro_id, alight_walk_straight = min(d_stations, key=lambda x: x[1])
-    alight_metro_stop = stops[alight_metro_id]
-
-    best_option: TransportOption | None = None
-    for route in active_buses:
-        stop_ids: list[str] = route["stop_ids"]
-        o_candidates = [(s, origin_stops[s]) for s in stop_ids if s in origin_stops]
-        if not o_candidates:
-            continue
-        board_bus_id, board_walk_straight = min(o_candidates, key=lambda x: x[1])
-
-        for bus_stop_id in stop_ids:
-            if bus_stop_id == board_bus_id:
-                continue
-            bus_stop = stops[bus_stop_id]
-            for metro_station_id in station_ids:
-                if metro_station_id == alight_metro_id:
-                    continue
-                metro_station = stops[metro_station_id]
-                transfer_straight = haversine_meters(
-                    float(bus_stop["lat"]), float(bus_stop["lng"]),
-                    float(metro_station["lat"]), float(metro_station["lng"]),
-                )
-                if transfer_straight > _MAX_TRANSFER_WALK_METERS:
-                    continue
-
-                board_stop = stops[board_bus_id]
-                bus_ride_m = round(
-                    haversine_meters(
-                        float(board_stop["lat"]), float(board_stop["lng"]),
-                        float(bus_stop["lat"]), float(bus_stop["lng"]),
-                    )
-                    * 1.2
-                )
-                bus_ride_min = max(3, round((bus_ride_m / 1000.0) / _BUS_SPEED_KMH * 60.0))
-
-                hops = abs(station_ids.index(alight_metro_id) - station_ids.index(metro_station_id))
-                metro_ride_m = haversine_meters(
-                    float(metro_station["lat"]), float(metro_station["lng"]),
-                    float(alight_metro_stop["lat"]), float(alight_metro_stop["lng"]),
-                )
-                metro_ride_min = max(
-                    2, round((metro_ride_m / 1000.0) / float(metro["avg_speed_kmh"]) * 60.0)
-                )
-
-                walk_in_m, walk_in_min = _walk_leg_metrics(board_walk_straight)
-                xfer_m, xfer_min = _walk_leg_metrics(transfer_straight)
-                walk_out_m, walk_out_min = _walk_leg_metrics(alight_walk_straight)
-
-                bus_fare = _bus_fare_vnd(
-                    route, is_student=is_student, has_bus_monthly_pass=has_bus_monthly_pass
-                )
-                metro_fare = _metro_fare_vnd(
-                    metro, hops, has_metro_monthly_pass=has_metro_monthly_pass
-                )
-                total_fare = bus_fare + metro_fare
-
-                legs: list[TransitLeg] = []
-                if walk_in_m > 0:
-                    legs.append(
-                        TransitLeg(
-                            mode="walk",
-                            instruction=f"Đi bộ {walk_in_m} m đến trạm {board_stop['name']}",
-                            distance_meters=walk_in_m,
-                            duration_minutes=walk_in_min,
-                            from_stop=origin.label,
-                            to_stop=board_stop["name"],
-                        )
-                    )
-                legs.append(
-                    TransitLeg(
-                        mode="bus",
-                        instruction=f"Đi xe buýt {route['code']} đến {bus_stop['name']}",
-                        distance_meters=bus_ride_m,
-                        duration_minutes=bus_ride_min,
-                        route_code=route["code"],
-                        from_stop=board_stop["name"],
-                        to_stop=bus_stop["name"],
-                    )
-                )
-                if xfer_m > 0:
-                    legs.append(
-                        TransitLeg(
-                            mode="walk",
-                            instruction=f"Chuyển tuyến đi bộ {xfer_m} m sang {metro_station['name']}",
-                            distance_meters=xfer_m,
-                            duration_minutes=xfer_min,
-                            from_stop=bus_stop["name"],
-                            to_stop=metro_station["name"],
-                        )
-                    )
-                legs.append(
-                    TransitLeg(
-                        mode="metro",
-                        instruction=f"Đi Metro {metro['code']} đến {alight_metro_stop['name']} ({hops} trạm)",
-                        distance_meters=metro_ride_m,
-                        duration_minutes=metro_ride_min,
-                        route_code=metro["code"],
-                        from_stop=metro_station["name"],
-                        to_stop=alight_metro_stop["name"],
-                    )
-                )
-                if walk_out_m > 0:
-                    legs.append(
-                        TransitLeg(
-                            mode="walk",
-                            instruction=f"Đi bộ {walk_out_m} m đến {destination.label or 'điểm đến'}",
-                            distance_meters=walk_out_m,
-                            duration_minutes=walk_out_min,
-                            from_stop=alight_metro_stop["name"],
-                            to_stop=destination.label,
-                        )
-                    )
-
-                total_distance = sum(leg.distance_meters for leg in legs)
-                total_duration = (
-                    sum(leg.duration_minutes for leg in legs)
-                    + int(route["headway_minutes"]) // 2
-                    + int(metro["headway_minutes"]) // 2
-                )
-                candidate = TransportOption(
-                    id=f"bus_{route['code']}_metro_m1",
-                    mode="metro",
-                    provider=f"Buýt {route['code']} + Metro M1",
-                    title=f"Xe buýt {route['code']} + Metro Tuyến 1",
-                    distance_meters=total_distance,
-                    duration_minutes=total_duration,
-                    fare=FareEstimate(
-                        min_vnd=total_fare, max_vnd=total_fare, is_exact=True, currency="VND"
-                    ),
-                    budget_fit="within_budget",
-                    budget_impact_percent=0,
-                    savings_vs_fastest_vnd=0,
-                    badges=[],
-                    warnings=[],
-                    legs=legs,
-                )
-                if best_option is None or (
-                    candidate.fare.min_vnd,
-                    candidate.duration_minutes,
-                ) < (best_option.fare.min_vnd, best_option.duration_minutes):
-                    best_option = candidate
-
-    return best_option
+def _walk_warnings(trip: _Trip, network: TransitNetwork, walk_all_the_way: float) -> list[str]:
+    warnings: list[str] = []
+    ends = (
+        (trip.walks_m[0], f"đến trạm {network.stops[trip.rides[0].board_stop].name}"),
+        (trip.walks_m[-1], f"từ trạm {network.stops[trip.rides[-1].alight_stop].name} đến nơi"),
+    )
+    for straight_m, where in ends:
+        if straight_m > _NEARBY_STOP_METERS:
+            walk_m, minutes = _walk_leg_metrics(straight_m)
+            distance = f"{walk_m:,}".replace(",", ".")
+            warnings.append(f"Trạm ở xa: đi bộ khoảng {distance} m ({minutes} phút) {where}.")
+    if trip.minutes >= walk_all_the_way:
+        warnings.append(f"Đi bộ thẳng đến nơi có thể nhanh hơn, khoảng {round(walk_all_the_way)} phút.")
+    return warnings
 
 
 def find_transit_options(
@@ -470,71 +425,42 @@ def find_transit_options(
     is_student: bool,
     has_bus_monthly_pass: bool,
     has_metro_monthly_pass: bool,
+    network: TransitNetwork | None = None,
 ) -> tuple[list[TransportOption], str | None]:
-    """Find 0-transfer and 1-transfer HCMC bus & Metro Line 1 options."""
-    network = load_transit_network()
-    stops: dict[str, dict[str, Any]] = network["stops"]
-    metro: dict[str, Any] = network["metro_line_1"]
+    """Find direct and one-transfer bus & Metro options, or explain why there are none."""
+    net = network or load_transit_network()
     vn_dt = _to_vn_datetime(departure_time)
+    clock = vn_dt.strftime("%H:%M")
 
-    active_buses = [
-        route
-        for route in network["bus_routes"]
-        if _is_within_hours(vn_dt, route["operating_start"], route["operating_end"])
-    ]
-    metro_active = _is_metro_operating(metro, vn_dt)
-
-    if not active_buses and not metro_active:
-        return (
-            [],
-            f"Hiện tại ({vn_dt.strftime('%H:%M')}) ngoài giờ hoạt động của xe buýt và Metro Tuyến 1; các tuyến công cộng tạm ẩn.",
+    if not any(_is_operating(line, net, vn_dt) for line in net.lines):
+        return [], (
+            f"Hiện tại ({clock}) ngoài giờ hoạt động của xe buýt và Metro Tuyến 1; "
+            "các tuyến công cộng tạm ẩn."
         )
 
-    origin_stops = dict(_nearby_stops(origin, stops))
-    dest_stops = dict(_nearby_stops(destination, stops))
-    if not origin_stops or not dest_stops:
-        return [], None
-
-    results: list[TransportOption] = []
-    if metro_active:
-        direct_metro = _build_direct_metro_option(
-            origin,
-            destination,
-            origin_stops,
-            dest_stops,
-            stops,
-            metro,
-            has_metro_monthly_pass=has_metro_monthly_pass,
+    trips = _search(net, origin, destination, vn_dt)
+    if trips:
+        walk_all_the_way = _walk_minutes(
+            haversine_meters(origin.lat, origin.lng, destination.lat, destination.lng)
         )
-        if direct_metro is not None:
-            results.append(direct_metro)
+        options = []
+        for trip in trips:
+            option = _build_option(
+                trip,
+                net,
+                destination,
+                origin,
+                is_student=is_student,
+                has_bus_monthly_pass=has_bus_monthly_pass,
+                has_metro_monthly_pass=has_metro_monthly_pass,
+            )
+            option.warnings = _walk_warnings(trip, net, walk_all_the_way) + option.warnings
+            options.append(option)
+        return options, None
 
-    direct_buses = _build_direct_bus_options(
-        origin,
-        destination,
-        origin_stops,
-        dest_stops,
-        stops,
-        active_buses,
-        is_student=is_student,
-        has_bus_monthly_pass=has_bus_monthly_pass,
+    if _search(net, origin, destination, None):
+        return [], f"Các tuyến phù hợp đã ngoài giờ chạy lúc {clock}."
+    return [], (
+        "Chưa tìm được tuyến xe buýt hoặc Metro giúp bạn đi bộ ít hơn, "
+        "kể cả khi chuyển tuyến một lần."
     )
-    results.extend(direct_buses[:2])
-
-    if not direct_buses and metro_active and not any(o.mode == "metro" for o in results):
-        transfer_opt = _build_one_transfer_bus_metro_option(
-            origin,
-            destination,
-            origin_stops,
-            dest_stops,
-            stops,
-            active_buses,
-            metro,
-            is_student=is_student,
-            has_bus_monthly_pass=has_bus_monthly_pass,
-            has_metro_monthly_pass=has_metro_monthly_pass,
-        )
-        if transfer_opt is not None:
-            results.append(transfer_opt)
-
-    return results[:_MAX_TRANSIT_OPTIONS], None

@@ -200,6 +200,18 @@ against a disposable local Supabase database after applying the migrations.
 The test rolls back its fixtures after checking client write denial, linking
 backend-registered media, and retrying confirmations.
 
+## Transport bus network (OpenStreetMap)
+
+The bus stops and routes in `app/transport/data/hcmc_osm_bus_network.json` come from OpenStreetMap (© OpenStreetMap contributors, [ODbL 1.0](https://www.openstreetmap.org/copyright)). The app reads this file and never calls OpenStreetMap while serving a request, so no key is needed. Metro Line 1 and the few bus fares that OpenStreetMap does not state are in `hcmc_transit_network.json`.
+
+To refresh the bus data, run this from the repository root, review the diff, run the tests, and commit the new file:
+
+```sh
+python scripts/build_hcmc_bus_network.py
+```
+
+The public server is often busy. The script waits and tries again, and leaves the current file unchanged if it gets no complete answer. The data is maintained by volunteers, so check the routes used in a demo against [buyttphcm.com.vn](https://buyttphcm.com.vn/). See [ADR-0008](../../docs/adr/0008-openstreetmap-bus-network.md).
+
 ## Phone connection
 
 Binding to `0.0.0.0` allows another device on your **trusted development network**

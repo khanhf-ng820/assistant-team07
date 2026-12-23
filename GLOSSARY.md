@@ -65,7 +65,7 @@ A budget-aware comparison of travel options (public transit, ride-hail estimates
 _Avoid_: Ride quote, Live fare, Map route
 
 **Fare Estimate**:
-A deterministic integer-VND travel cost—exact for public transit (bus or Metro Line 1) or a `[min, max]` range for ride-hail tiers—computed from versioned public tariffs and never invented by an LLM.
+A deterministic integer-VND travel cost—exact for Metro Line 1 and subsidized buses, marked as an estimate for commercial buses and buses whose fare is unknown, or a `[min, max]` range for ride-hail tiers—computed from versioned public tariffs and never invented by an LLM.
 _Avoid_: Real-time price, AI price, Surge quote
 
 **Transit Leg**:
