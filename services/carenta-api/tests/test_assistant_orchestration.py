@@ -97,6 +97,7 @@ def test_transaction_hooks_resolve_evening_reminder_and_emit_then_clear_overspen
     assert tx_res.status_code == 201
     assert set(tx_res.json().keys()) == {
         "id",
+        "is_fixed",
         "amount",
         "kind",
         "category",

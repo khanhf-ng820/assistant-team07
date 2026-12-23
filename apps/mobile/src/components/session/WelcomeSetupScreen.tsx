@@ -6,13 +6,16 @@ import { useLedger } from '../../context/LedgerContext';
 import { type ComponentColors, useComponentColors, useThemeMode, useThemedStyles } from '../../context/ThemeContext';
 import { buildDemoTransactions } from '../../fixtures/demoHistory';
 import { formatVndDigits } from '../../format';
+import { financialMonthOf } from '../../budget/financialMonth';
 import { addMonthsClamped, validateOnboardingGoal } from '../../onboarding/financialOnboarding';
+import { type FixedItem, newFixedItem, SALARY_ID, SALARY_TITLE, unpaidBillsVnd } from '../../planner/fixedItems';
 import { DEFAULT_STUDENT_PROFILE, validateStudentProfile, type StudentProfileData } from '../../profile/studentProfile';
 import { parseVnd, todayInVietnam } from '../../savings/goal';
 import { radius, spacing, typography } from '../../theme';
 import { formatShortDate, formatVietnameseDate } from '../../types/transaction';
 import { AppIcon } from '../AppIcon';
 import { Button } from '../Button';
+import { MonthDayField } from '../fixed/FixedItems';
 import { GoalDeadlinePickerModal } from '../onboarding/GoalDeadlinePickerModal';
 import { PiggyMascot } from '../PiggyIllustration';
 import { PressableScale } from '../PressableScale';
@@ -21,11 +24,14 @@ import { VndAmountInput } from '../VndAmountInput';
 
 const DEMO_GOAL = { title: 'Mua laptop mới', targetVnd: 12_000_000, savedVnd: 1_200_000, months: 10 };
 const DEMO_FIXED_COSTS_VND = 1_500_000;
+const FIXED_COSTS_TITLE = 'Khoản cố định hằng tháng';
 
 export interface WelcomeSetupScreenProps {
   /** Filled in with the last account when returning after a sign-out. */
   profile: StudentProfileData | null;
-  onComplete: (profile: StudentProfileData) => Promise<void>;
+  onComplete: (profile: StudentProfileData, autoSave?: boolean) => Promise<void>;
+  /** Keeps the monthly pay and bills; called before the budget is written, so a retry still knows them. */
+  onSaveFixedItems?: (items: readonly FixedItem[]) => Promise<void>;
   today?: string;
 }
 
@@ -33,7 +39,7 @@ export interface WelcomeSetupScreenProps {
  * First screen of the app and the screen sign-out returns to. Every field starts with a valid
  * value, so it can be passed with one tap (or Enter in any field).
  */
-export function WelcomeSetupScreen({ profile, onComplete, today = todayInVietnam() }: WelcomeSetupScreenProps) {
+export function WelcomeSetupScreen({ profile, onComplete, onSaveFixedItems, today = todayInVietnam() }: WelcomeSetupScreenProps) {
   const styles = useThemedStyles(makeStyles);
   const colors = useComponentColors();
   const { palette } = useThemeMode();
@@ -61,6 +67,10 @@ export function WelcomeSetupScreen({ profile, onComplete, today = todayInVietnam
   const isGoalEdited = typedTitle !== null || typedTarget !== null || pickedDeadline !== null;
   const [goalSaved, setGoalSaved] = useState(formatVndDigits(DEMO_GOAL.savedVnd));
   const [useSample, setUseSample] = useState(true);
+  const [payday, setPayday] = useState(1);
+  const [billDay, setBillDay] = useState(5);
+  const [pickingDay, setPickingDay] = useState<'pay' | 'bill' | null>(null);
+  const [autoSave, setAutoSave] = useState(true);
   const [isPickingDate, setIsPickingDate] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,19 +111,34 @@ export function WelcomeSetupScreen({ profile, onComplete, today = todayInVietnam
           activeGoal?.title !== goal.goal.title ||
           activeGoal?.target_amount !== goal.goal.targetVnd ||
           activeGoal?.deadline !== goal.goal.deadline;
+        // Both start with this financial month, so its pay and bills are in the ledger from the first day.
+        const { start } = financialMonthOf(today, payday);
+        const fixedItems = [
+          newFixedItem(SALARY_ID, { title: SALARY_TITLE, kind: 'income', amountVnd: checked.profile.monthlyIncomeVnd, monthDay: payday }, start),
+          ...(fixedVnd > 0
+            ? [newFixedItem('setup-fixed', { title: FIXED_COSTS_TITLE, kind: 'expense', amountVnd: fixedVnd, monthDay: billDay }, start)]
+            : []),
+        ];
+        if (!hasBudget) await onSaveFixedItems?.(fixedItems);
         // An account that already has a budget keeps its balance; only the goal is updated.
         const saved = !hasBudget
           ? await applyOnboardingProfile(
               {
                 monthlyAllowanceVnd: checked.profile.monthlyIncomeVnd,
                 commitments: fixedVnd > 0
-                  ? [{ id: 'setup-fixed', title: 'Khoản cố định hằng tháng', amountVnd: fixedVnd, dueDay: 5 }]
+                  ? [{ id: 'setup-fixed', title: FIXED_COSTS_TITLE, amountVnd: fixedVnd, dueDay: billDay }]
                   : [],
                 goal: goal.goal,
                 completedAt: new Date().toISOString(),
               },
               today,
-              isApiMode ? undefined : { seedTransactions: useSample ? buildDemoTransactions(today) : [] }
+              {
+                ...(isApiMode ? {} : { seedTransactions: useSample ? buildDemoTransactions(today) : [] }),
+                // The jar was filled before this month; the pay arrives as an entry of its own.
+                ...(onSaveFixedItems
+                  ? { openingBalanceVnd: goal.goal.initialSavedVnd, fixed: { payday, unpaidVnd: unpaidBillsVnd(fixedItems, today) } }
+                  : {}),
+              }
             )
           : goalChanged
             ? await saveActiveGoal(goal.goal, today)
@@ -124,7 +149,7 @@ export function WelcomeSetupScreen({ profile, onComplete, today = todayInVietnam
           return;
         }
       }
-      await onComplete(checked.profile);
+      await onComplete(checked.profile, hasBudget || skipGoal ? undefined : autoSave);
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : 'Chưa lưu được hồ sơ. Vui lòng thử lại.');
     } finally {
@@ -157,6 +182,40 @@ export function WelcomeSetupScreen({ profile, onComplete, today = todayInVietnam
     </View>
   );
 
+  const monthDay = (which: 'pay' | 'bill', label: string, value: number, onChange: (day: number) => void) =>
+    pickingDay === which ? (
+      <MonthDayField
+        label={label} value={value}
+        onChange={(day) => {
+          onChange(day);
+          setPickingDay(null);
+        }}
+      />
+    ) : (
+      <View style={styles.field}>
+        <Text style={styles.label}>{label}</Text>
+        <PressableScale
+          testID={`setup-${which}-day`} accessibilityRole="button" accessibilityLabel={`${label}: ngày ${value}. Bấm để đổi`}
+          onPress={() => setPickingDay(which)} style={styles.dateButton}
+        >
+          <Text style={styles.dateText}>Ngày {value} hằng tháng</Text>
+          <AppIcon name="calendar" color={palette.primary} size={20} />
+        </PressableScale>
+      </View>
+    );
+  const option = (testID: string, title: string, hint: string, value: boolean, onChange: (value: boolean) => void) => (
+    <View style={styles.sampleRow}>
+      <View style={styles.flex}>
+        <Text style={styles.sampleTitle}>{title}</Text>
+        <Text style={styles.subtitle}>{hint}</Text>
+      </View>
+      <Switch
+        testID={testID} accessibilityLabel={title} value={value} onValueChange={onChange}
+        trackColor={{ false: colors.borderStrong, true: palette.primary }} thumbColor="#FFFFFF"
+      />
+    </View>
+  );
+
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']} testID="welcome-setup-screen">
       <KeyboardAvoidingView behavior="padding" style={styles.flex}>
@@ -184,7 +243,9 @@ export function WelcomeSetupScreen({ profile, onComplete, today = todayInVietnam
             {text('Công việc', occupation, setOccupation, 'setup-job')}
             {text('Trường, lớp', school, setSchool, 'setup-school')}
             {money('Thu nhập mỗi tháng', income, setIncome, 'setup-income')}
+            {!hasBudget ? monthDay('pay', 'Ngày nhận lương, cũng là ngày đầu tháng', payday, setPayday) : null}
             {!hasBudget ? money('Khoản cố định mỗi tháng (trọ, điện nước)', fixedCosts, setFixedCosts, 'setup-fixed') : null}
+            {!hasBudget ? monthDay('bill', 'Ngày trừ khoản cố định', billDay, setBillDay) : null}
           </View>
 
           <View style={styles.card}>
@@ -210,22 +271,18 @@ export function WelcomeSetupScreen({ profile, onComplete, today = todayInVietnam
             </View>
           </View>
 
-          {!isApiMode && !hasBudget ? (
-            <View style={styles.sampleRow}>
-              <View style={styles.flex}>
-                <Text style={styles.sampleTitle}>Thêm 4 tuần chi tiêu mẫu</Text>
-                <Text style={styles.subtitle}>Để thử gợi ý thói quen và báo cáo ngay. Tắt nếu bạn muốn sổ trống.</Text>
-              </View>
-              <Switch
-                testID="setup-sample-switch"
-                accessibilityLabel="Thêm 4 tuần chi tiêu mẫu"
-                value={useSample}
-                onValueChange={setUseSample}
-                trackColor={{ false: colors.borderStrong, true: palette.primary }}
-                thumbColor="#FFFFFF"
-              />
-            </View>
-          ) : null}
+          {!hasBudget
+            ? option(
+                'setup-auto-save', 'Tự động đút heo mỗi ngày',
+                'Hết ngày còn dư thì CARENTA cất đúng mục tiêu ngày vào heo rồi báo bạn. Tắt được bất cứ lúc nào.', autoSave, setAutoSave
+              )
+            : null}
+          {!isApiMode && !hasBudget
+            ? option(
+                'setup-sample-switch', 'Thêm 4 tuần chi tiêu mẫu',
+                'Để thử gợi ý và báo cáo ngay. Khoản mẫu không trừ vào số dư của bạn.', useSample, setUseSample
+              )
+            : null}
         </ScrollView>
 
         <View style={styles.footer}>

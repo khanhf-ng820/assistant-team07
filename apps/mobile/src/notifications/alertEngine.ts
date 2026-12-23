@@ -1,6 +1,6 @@
 import type { BudgetSummaryResponse } from '../api/contracts';
 import { formatVndDigits } from '../format';
-import { DailyExpenseSummary, isIncomeTransaction } from '../types/transaction';
+import { DailyExpenseSummary, isDailyExpense } from '../types/transaction';
 
 export type ServerBudgetRecoveryInput = Pick<
   BudgetSummaryResponse,
@@ -136,7 +136,7 @@ export function evaluateEveningCheckInAlert(
   eveningHour: number = DEFAULT_EVENING_CHECKIN_HOUR,
   eveningMinute: number = DEFAULT_EVENING_CHECKIN_MINUTE
 ): ProactiveAlert | null {
-  if (summary.transactions.some((tx) => !isIncomeTransaction(tx))) {
+  if (summary.transactions.some(isDailyExpense)) {
     return null;
   }
 

@@ -36,7 +36,7 @@ import {
   ReminderPreferencesStorage,
   ReminderStorageError,
 } from '../notifications/localNotifications';
-import { isIncomeTransaction } from '../types/transaction';
+import { isDailyExpense } from '../types/transaction';
 import { useLedger } from './LedgerContext';
 
 export interface PushDispatchRecord {
@@ -481,7 +481,7 @@ export function NotificationProvider({
     transactions,
   ]);
 
-  const hasConfirmedExpenseToday = activeSummary.transactions.some((tx) => !isIncomeTransaction(tx));
+  const hasConfirmedExpenseToday = activeSummary.transactions.some(isDailyExpense);
 
   // Trigger or cancel same-day evening check-in notification based on live confirmed expenses
   useEffect(() => {

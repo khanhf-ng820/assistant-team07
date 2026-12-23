@@ -1,5 +1,6 @@
 import type { HabitSuggestionItem, PlannedOccurrence } from '../planner/types';
-import { formatVND, shiftIsoDate, Transaction } from '../types/transaction';
+import type { DayResult } from '../savings/dayClose';
+import { formatShortDate, formatVND, isDailyExpense, shiftIsoDate, Transaction } from '../types/transaction';
 
 export type NotificationInboxCategory = 'ai' | 'transaction' | 'alert' | 'goal' | 'reminder';
 
@@ -100,7 +101,9 @@ export function buildLiveInboxItems(params: {
   today: string;
   /** False while a server budget has not been read; money from the ledger is left out until then. */
   isBudgetAvailable: boolean;
-  availableBalance: number;
+  /** What is left until the next payday, after savings and bills; can be negative. */
+  remainingBalance: number;
+  savings?: { readonly waiting: readonly DayResult[]; readonly savedYesterdayVnd: number };
   dailyLimitVnd: number;
   transactions: readonly Transaction[];
   goal: { readonly title: string; readonly targetVnd: number; readonly savedVnd: number } | null;
@@ -109,7 +112,7 @@ export function buildLiveInboxItems(params: {
   upcoming: readonly PlannedOccurrence[];
 }): NotificationInboxItem[] {
   const expensesOn = (date: string) =>
-    params.transactions.filter((tx) => tx.date === date && tx.kind !== 'income');
+    params.transactions.filter((tx) => tx.date === date && isDailyExpense(tx));
   const sum = (items: readonly Transaction[]) => items.reduce((total, tx) => total + tx.amount, 0);
   const spentToday = sum(expensesOn(params.today));
   const yesterdayExpenses = expensesOn(shiftIsoDate(params.today, -1));
@@ -123,6 +126,18 @@ export function buildLiveInboxItems(params: {
       body: `Bạn đã chi ${formatVND(spentToday)}, vượt hạn mức ngày ${formatVND(spentToday - params.dailyLimitVnd)}.`,
     });
   }
+  for (const day of params.savings?.waiting ?? []) {
+    add({
+      id: `live-short-${day.date}`, category: 'goal', title: 'Heo đang chờ bạn quyết định', isUnread: true, targetRoute: '/savings',
+      body: `Ngày ${formatShortDate(day.date)} dư ${formatVND(day.amountVnd)}, ít hơn mục tiêu ${formatVND(day.targetVnd)}. Đút hết hay để chi tiêu?`,
+    });
+  }
+  if (params.savings && params.savings.savedYesterdayVnd > 0) {
+    add({
+      id: `live-saved-${params.today}`, category: 'goal', title: 'Heo đã được cho ăn', isUnread: false, targetRoute: '/savings',
+      body: `Hôm qua có ${formatVND(params.savings.savedYesterdayVnd)} vào heo.`,
+    }, 'yesterday');
+  }
   const dueToday = params.suggestions.filter((item) => item.when === 'today');
   if (dueToday.length > 0) {
     add({
@@ -133,7 +148,7 @@ export function buildLiveInboxItems(params: {
   if (params.isBudgetAvailable) {
     add({
       id: `live-summary-${params.today}`, category: 'ai', title: 'Tổng kết hôm nay', isUnread: false, targetRoute: '/reports',
-      body: `Bạn đã chi ${formatVND(spentToday)} hôm nay. Số dư còn lại trong tháng là ${formatVND(params.availableBalance)}.`,
+      body: `Bạn đã chi ${formatVND(spentToday)} hôm nay. Số dư còn lại trong tháng là ${formatVND(params.remainingBalance)}.`,
     });
   }
   if (params.upcoming.length > 0) {

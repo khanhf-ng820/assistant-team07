@@ -127,6 +127,7 @@ class BudgetConfigRequest(BaseModel):
     opening_balance: Optional[int] = Field(default=None, ge=0, le=MAX_AMOUNT_VND, strict=True)
     unpaid_commitments: Optional[int] = Field(default=None, ge=0, le=MAX_AMOUNT_VND, strict=True)
     savings_reserved: Optional[int] = Field(default=None, ge=0, le=MAX_AMOUNT_VND, strict=True)
+    payday: Optional[int] = Field(default=None, ge=1, le=31, strict=True)
 
 
 def _verify_scheduler_secret(
@@ -308,6 +309,10 @@ def create_router(
     async def get_spending_report(
         period: ReportPeriod = Query("week", description="Aggregation window: week, month, or year"),
         today: Optional[dt.date] = Query(None, description="Reference date (defaults to UTC+7 today)"),
+        daily_limit: Optional[int] = Query(
+            None, ge=0, le=MAX_AMOUNT_VND, description="The student's own limit for today, kept on the phone"
+        ),
+        refresh: bool = Query(False, description="Ask for new advice instead of repeating the last one"),
         identity: AuthIdentity = Depends(get_current_identity),
     ) -> SpendingReportResponse:
         items, revision = repo.list_transactions_with_revision(identity.user_id)
@@ -315,6 +320,7 @@ def create_router(
         finances = CoachFinances(
             budget=repo.get_budget_summary(identity.user_id, today=today),
             goal=repo.get_active_goal(identity.user_id, today=today),
+            own_daily_limit=daily_limit,
         )
         return await active_report_service.build_report(
             finances=finances,
@@ -323,6 +329,7 @@ def create_router(
             ledger_revision=revision,
             period=period,
             today=today,
+            refresh=refresh,
         )
 
     @router.post("/budget/config", status_code=status.HTTP_200_OK)
@@ -335,6 +342,7 @@ def create_router(
             opening_balance=payload.opening_balance,
             unpaid_commitments=payload.unpaid_commitments,
             savings_reserved=payload.savings_reserved,
+            payday=payload.payday,
         )
         active_orchestrator.on_ledger_mutated(identity.user_id)
         return {"status": "ok", "message": "Budget parameters updated"}

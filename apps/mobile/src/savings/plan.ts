@@ -42,6 +42,8 @@ export function buildSavingsPlan(input: {
   readonly deadline: string;
   readonly today: string;
   readonly movements: readonly SavingsMovementResponse[];
+  /** First day of the financial month. */
+  readonly monthStart: string;
 }): SavingsPlan {
   const { targetVnd, savedVnd, deadline, today, movements } = input;
   const now = recommendSavings({ targetVnd, savedVnd, today, deadline });
@@ -55,14 +57,17 @@ export function buildSavingsPlan(input: {
   const pace = net(recent) / paceDays;
   const forecastDays = pace > 0 ? Math.ceil(now.remainingVnd / pace) : Infinity;
 
+  // Once today's share is in, what is left is spread over the other days again.
+  const isDone = savedTodayVnd > 0 && savedTodayVnd >= (atDayStart.dailyVnd ?? 0);
+  const ahead = isDone ? now : atDayStart;
   return {
     status: now.status,
     remainingVnd: now.remainingVnd,
     savingDays: now.savingDays,
-    dailyVnd: atDayStart.dailyVnd,
-    monthlyVnd: atDayStart.thirtyDayVnd,
+    dailyVnd: ahead.dailyVnd,
+    monthlyVnd: ahead.thirtyDayVnd,
     savedTodayVnd,
-    savedThisMonthVnd: Math.max(0, net(movements.filter(({ date }) => date.slice(0, 7) === today.slice(0, 7)))),
+    savedThisMonthVnd: Math.max(0, net(movements.filter(({ date }) => date >= input.monthStart && date <= today))),
     missingTodayVnd: now.status === 'completed' ? 0 : Math.max(0, (atDayStart.dailyVnd ?? 0) - savedTodayVnd),
     expectedDate:
       now.remainingVnd > 0 && paceDays >= MIN_PACE_DAYS && forecastDays <= MAX_FORECAST_DAYS ? addDays(today, forecastDays) : null,

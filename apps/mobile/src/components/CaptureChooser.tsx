@@ -278,7 +278,6 @@ export function CaptureChooser({
 
             <Animated.View
               testID="capture-sheet"
-              onStartShouldSetResponder={() => true}
               style={[
                 styles.sheet,
                 shadows.lg,

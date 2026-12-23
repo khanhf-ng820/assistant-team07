@@ -13,6 +13,7 @@ import { MonthlyBudgetSummaryCard } from '../../src/components/dashboard/Monthly
 import { PendingCaptureBanner } from '../../src/components/ingest/PendingCaptureBanner';
 import { HabitPrompt } from '../../src/habits/HabitPrompt';
 import { ProactiveAlertBannerList } from '../../src/components/notifications/ProactiveAlertBannerList';
+import { StreakCard } from '../../src/components/savings/StreakCard';
 import { useThemeMode } from '../../src/context/ThemeContext';
 import { useOptionalPlanner } from '../../src/planner/PlannerContext';
 import { givenName, useOptionalSession } from '../../src/session/SessionContext';
@@ -97,6 +98,7 @@ export default function StatsScreen() {
           showThemeToggle={false}
         />
 
+        <StreakCard />
         {/* Compact Calendar */}
         <MonthCalendar
           mode="compact"

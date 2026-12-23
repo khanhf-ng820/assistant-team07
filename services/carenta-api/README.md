@@ -31,10 +31,12 @@ Implements the 100% deterministic budget calculation engine (zero LLM math) and 
 - `POST /api/v1/goal` (alias `POST /api/v1/goals`): Create the single active goal. Rejects client-supplied balances (422) and returns 409 if a goal is already active, so saved money is never dropped.
 - `GET /api/v1/goal`: Get current active goal.
 - `PATCH /api/v1/goal`: Update goal parameters while preserving allocated savings.
-- `POST /api/v1/goal/allocate`: Allocate virtual savings into goal. Moves value out of `savings_reserved` first (plan §7); only the part above the reserve lowers Safe-to-Spend.
+- `POST /api/v1/goal/allocate`: Allocate virtual savings into goal. Moves value out of `savings_reserved` first (plan §7); only the part above the reserve lowers Safe-to-Spend. `today` is the day the saving belongs to.
 - `POST /api/v1/goal/withdraw`: Take virtual savings out of the goal, so the money is spendable again. Needs a `reason` (3–200 characters) and an `idempotency_key`; returns `409 SAVINGS_INSUFFICIENT` above the current savings.
 - `GET /api/v1/goal/movements`: Deposits and withdrawals of the savings goal, newest first, with the reason of each withdrawal.
-- `POST /api/v1/budget/config`: Set `opening_balance`, `unpaid_commitments`, `savings_reserved` (Phase 1 development helper).
+- `POST /api/v1/budget/config`: Set `opening_balance`, `unpaid_commitments`, `savings_reserved`, and `payday` (1–31), the first day of the financial month (ADR-0010).
+- `POST /api/v1/transactions` with `is_fixed: true`: Monthly pay or a monthly bill. It is not part of `spent_today` or of reports, and a bill lowers `unpaid_commitments` in the same step.
+- `GET /api/v1/reports`: `daily_limit` is the student's own limit for today; `refresh=true` asks Gemini again and uses one daily call.
 - `POST /api/v1/capture/ocr` (also `/v1/captures/receipt`): Extract a draft from a receipt or a Vietnamese bank-transfer screenshot.
 - `GET /api/v1/assistant/snapshot`: Unified read-only Assistant Snapshot (`budget_summary`, revision-cached `insight`, ordered `active_triggers`, `habit_candidate`, `ledger_revision`, `evaluated_at`).
 - `GET /api/v1/assistant/triggers`: Active Proactive Triggers for the authenticated Student Identity.

@@ -1,5 +1,6 @@
+import { dateOfMonthDay } from '../budget/financialMonth';
 import { addDays, parseLocalDate } from '../savings/goal';
-import { isIncomeTransaction, type Transaction } from '../types/transaction';
+import { isDailyExpense, parseIsoDate, type Transaction } from '../types/transaction';
 import {
   type Habit,
   type HabitSuggestionItem,
@@ -58,7 +59,7 @@ interface Observation {
 export function observeRoutines(transactions: readonly Transaction[], today: string): Observation[] {
   const firstDay = addDays(today, -HISTORY_WEEKS * 7);
   const recent = transactions.filter(
-    (tx) => !isIncomeTransaction(tx) && tx.date >= firstDay && tx.date < today && habitKey(tx.note).length > 1
+    (tx) => isDailyExpense(tx) && tx.date >= firstDay && tx.date < today && habitKey(tx.note).length > 1
   );
   if (recent.length === 0) return [];
   const ledgerStart = recent.reduce((first, tx) => (tx.date < first ? tx.date : first), today);
@@ -173,10 +174,10 @@ export function isAnalysisDue(lastAnalyzedAt: string | null, now: number): boole
 }
 
 export function isPlannedOn(plan: PlannedEntry, date: string): boolean {
-  return (
-    date >= plan.startDate && date <= plan.endDate &&
-    plan.weekdays.includes(weekdayOf(date)) && !plan.skippedDates.includes(date)
-  );
+  if (date < plan.startDate || date > plan.endDate || plan.skippedDates.includes(date)) return false;
+  if (plan.monthDay === undefined) return plan.weekdays.includes(weekdayOf(date));
+  const { year, month } = parseIsoDate(date);
+  return dateOfMonthDay(year, month, plan.monthDay) === date;
 }
 
 export function occurrencesBetween(

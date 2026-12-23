@@ -42,8 +42,13 @@ export function parseLocalDate(value: string): number | null {
 }
 
 /** Today's date in Vietnam (UTC+7, no daylight saving) as YYYY-MM-DD. */
+/** The date in Vietnam at a moment. */
+export function vietnamDateOf(moment: Date): string {
+  return new Date(moment.getTime() + 7 * 3_600_000).toISOString().slice(0, 10);
+}
+
 export function todayInVietnam(now: Date = new Date()): string {
-  return new Date(now.getTime() + 7 * 3_600_000).toISOString().slice(0, 10);
+  return vietnamDateOf(now);
 }
 
 export function addDays(date: string, days: number): string {

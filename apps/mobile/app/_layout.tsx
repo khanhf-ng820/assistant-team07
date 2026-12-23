@@ -24,7 +24,10 @@ import { TransportProvider } from '../src/context/TransportContext';
 import { useVoiceCapture, VoiceCaptureProvider } from '../src/context/VoiceCaptureContext';
 import { Button } from '../src/components/Button';
 import { WelcomeSetupScreen } from '../src/components/session/WelcomeSetupScreen';
+import { DaySavingsSheet } from '../src/components/savings/DaySavingsSheet';
+import { isFixedItem } from '../src/planner/fixedItems';
 import { PlannerProvider } from '../src/planner/PlannerContext';
+import { DayCloseProvider } from '../src/savings/DayCloseContext';
 import { type SessionLoadState, SessionProvider, useOptionalSession } from '../src/session/SessionContext';
 import { type } from '../src/theme';
 
@@ -102,9 +105,21 @@ function AccountApp() {
       onSnapshotChange={session.saveLedger}
       dailySpendTargetVnd={session.dailySpendTargetVnd}
       dayLimits={session.dayLimits}
+      pastLimits={session.dayClose.limits}
+      plans={session.initialPlanner.plans}
+      hasFixedItems={session.initialPlanner.hasFixedItems}
     >
       {session.needsSetup ? (
-        <WelcomeSetupScreen profile={session.profile} onComplete={session.completeSetup} />
+        <WelcomeSetupScreen
+          profile={session.profile}
+          onComplete={session.completeSetup}
+          onSaveFixedItems={(items) =>
+            session.savePlanner({
+              ...session.initialPlanner, hasFixedItems: true,
+              plans: [...session.initialPlanner.plans.filter((plan) => !isFixedItem(plan)), ...items],
+            })
+          }
+        />
       ) : (
         <SignedInApp />
       )}
@@ -127,26 +142,29 @@ function SignedInApp() {
   const { palette } = useThemeMode();
   return (
     <PlannerProvider>
-      <NotificationProvider>
-        <VoiceCaptureProvider>
-          <CaptureHandoff>
-            <TransportProvider>
-              <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.background } }}>
-                <Stack.Screen
-                  name="ai-chat"
-                  options={{ presentation: 'transparentModal', animation: 'slide_from_bottom', contentStyle: { backgroundColor: 'transparent' } }}
-                />
-              </Stack>
-              <AssistantBubble />
-              <RootOverlays />
-              <PermissionPromptModal />
-              <BudgetRecoveryModal />
-              <NotificationSettingsModal />
-              <VoiceCaptureModal />
-            </TransportProvider>
-          </CaptureHandoff>
-        </VoiceCaptureProvider>
-      </NotificationProvider>
+      <DayCloseProvider>
+        <NotificationProvider>
+          <VoiceCaptureProvider>
+            <CaptureHandoff>
+              <TransportProvider>
+                <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.background } }}>
+                  <Stack.Screen
+                    name="ai-chat"
+                    options={{ presentation: 'transparentModal', animation: 'slide_from_bottom', contentStyle: { backgroundColor: 'transparent' } }}
+                  />
+                </Stack>
+                <AssistantBubble />
+                <RootOverlays />
+                <PermissionPromptModal />
+                <BudgetRecoveryModal />
+                <NotificationSettingsModal />
+                <VoiceCaptureModal />
+                <DaySavingsSheet />
+              </TransportProvider>
+            </CaptureHandoff>
+          </VoiceCaptureProvider>
+        </NotificationProvider>
+      </DayCloseProvider>
     </PlannerProvider>
   );
 }

@@ -8,10 +8,13 @@ import { AppIcon } from '../AppIcon';
 import { PressableScale } from '../PressableScale';
 
 /** What the goal asks for each day and month, and what is left to do today. */
-export function SavingsPlanCard({ plan, deadline, isTodayKnown, dailyLimitVnd, disabled, onSave }: {
+export function SavingsPlanCard({ plan, deadline, isTodayKnown, dailyLimitVnd, disabled, isAutomatic = false, onSave }: {
   plan: SavingsPlan; deadline: string;
   /** False while the deposits of today have not been read; asking to save again would be wrong then. */
-  isTodayKnown: boolean; dailyLimitVnd: number | null; disabled: boolean; onSave: (amountVnd: number) => void;
+  isTodayKnown: boolean; dailyLimitVnd: number | null; disabled: boolean;
+  /** The day's share goes into the jar by itself when the day ends. */
+  isAutomatic?: boolean;
+  onSave: (amountVnd: number) => void;
 }) {
   const styles = useThemedStyles(makeStyles);
   if (plan.status === 'completed') return null;
@@ -47,15 +50,19 @@ export function SavingsPlanCard({ plan, deadline, isTodayKnown, dailyLimitVnd, d
         text={
           isSavedToday
             ? `Đã cất ${formatVnd(plan.savedTodayVnd)}, đủ cho hôm nay`
+            : isAutomatic
+              ? `Còn dư thì cuối ngày heo tự cất ${formatVnd(plan.missingTodayVnd)}`
             : plan.savedTodayVnd > 0
               ? `Cất thêm ${formatVnd(plan.missingTodayVnd)} (đã cất ${formatVnd(plan.savedTodayVnd)})`
               : `Cất ${formatVnd(plan.missingTodayVnd)} vào heo`
         }
       /> : null}
-      {dailyLimitVnd !== null ? <Task done={false} text={`Chi không quá ${formatVnd(dailyLimitVnd)}`} /> : null}
+      {dailyLimitVnd === null ? null : dailyLimitVnd === 0 ? (
+        <Task done={false} text="Hôm nay không còn tiền để chi: heo và khoản cố định đang giữ hết" />
+      ) : <Task done={false} text={`Chi không quá ${formatVnd(dailyLimitVnd)}`} />}
       {isTodayKnown ? <Text style={styles.body}>Tháng này đã cất {formatVnd(plan.savedThisMonthVnd)}.</Text> : null}
 
-      {isSavedToday || !isTodayKnown ? null : (
+      {isSavedToday || !isTodayKnown || isAutomatic ? null : (
         <PressableScale
           testID="savings-plan-save"
           accessibilityRole="button"

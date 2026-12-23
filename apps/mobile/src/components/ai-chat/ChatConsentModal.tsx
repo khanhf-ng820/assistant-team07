@@ -11,7 +11,7 @@ export const CHAT_SCOPE_LABELS: Record<ChatScope, string> = {
   income: 'Thu nhập',
   budget: 'Ngân sách',
   savings: 'Mục tiêu tiết kiệm',
-  routine: 'Thói quen, lịch chi và hạn mức',
+  routine: 'Thói quen, lịch chi, lương, khoản cố định và hạn mức',
 };
 
 const PARAMETER_LABELS: Record<string, string> = {

@@ -38,18 +38,18 @@ describe('Financial Onboarding Calculator & Boundary Safeguards (Slice 1 #54)', 
     expect(preview.remainingDaysInMonth).toBe(20);
     expect(preview.recommendedDailySavingVnd).toBe(25_000);
     expect(preview.recommendedMonthlyDeductionVnd).toBe(750_000);
-    expect(preview.periodSavingsReserveVnd).toBe(500_000);
-    expect(preview.protectedVnd).toBe(3_250_000);
-    expect(preview.safeToSpendVnd).toBe(2_000_000);
+    // The daily saving comes out of what each day leaves over, so it is not set aside in advance.
+    expect(preview.protectedVnd).toBe(2_750_000);
+    expect(preview.safeToSpendVnd).toBe(2_500_000);
     expect(preview.fundingShortfallVnd).toBe(0);
-    expect(preview.dailyAllowanceVnd).toBe(100_000);
+    expect(preview.dailyAllowanceVnd).toBe(125_000);
     expect(preview.isFeasible).toBe(true);
   });
 
   it('surfaces funding shortfall explicitly without hiding it behind zero when infeasible', () => {
     const preview = calculateOnboardingBudgetPreview({
       monthlyAllowanceVnd: 2_000_000,
-      commitments: [{ amountVnd: 1_800_000 }],
+      commitments: [{ amountVnd: 2_600_000 }],
       goal: {
         title: 'Quỹ dự phòng',
         targetVnd: 1_200_000,

@@ -330,7 +330,7 @@ describe('planned entries and the end of a session', () => {
     );
     await render(app(makeRuntime(client).runtime, plannerView));
     await waitFor(() => expect(planner().plans.map(({ postedDates }) => postedDates)).toEqual([[TODAY], [TODAY]]));
-    expect(await screen.findByText('Đã ghi 1 khoản theo lịch chi')).toBeTruthy();
+    expect(await screen.findByText('Đã ghi 1 khoản theo lịch')).toBeTruthy();
     expect(screen.getByTestId('rows')).toHaveTextContent('Trà sữa 6000');
   });
 });
@@ -462,6 +462,8 @@ describe('the assistant with a server', () => {
     expect(sendChatMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         device: {
+          fixed_items: [],
+          auto_save: null,
           habits: [{ title: 'Gửi xe', amount: 2_000, weekdays: [...ALL], part_of_day: 'morning' }],
           plans: [{ title: 'Đi xe bus', kind: 'expense', amount: 6_000, start_date: TODAY, end_date: '2026-12-30', weekdays: [...ALL] }],
           daily_limit: 300_000, today_limit: 300_000,

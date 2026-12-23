@@ -118,8 +118,10 @@ export function buildLocalSpendingReport(
   referenceDate: string
 ): SpendingReportResponse {
   const { start, end, prevStart, prevEnd, days } = getPeriodBounds(period, referenceDate);
-  const inPeriod = transactions.filter((t) => t.date >= start && t.date <= end);
-  const inPrev = transactions.filter((t) => t.date >= prevStart && t.date <= prevEnd);
+  // Rent day is not a day of overspending; the monthly totals on Thống kê include pay and bills.
+  const daily = transactions.filter((t) => !t.fixed);
+  const inPeriod = daily.filter((t) => t.date >= start && t.date <= end);
+  const inPrev = daily.filter((t) => t.date >= prevStart && t.date <= prevEnd);
 
   const periodExpenses = inPeriod.filter((t) => !isIncomeTransaction(t));
   const previousExpenses = inPrev.filter((t) => !isIncomeTransaction(t));

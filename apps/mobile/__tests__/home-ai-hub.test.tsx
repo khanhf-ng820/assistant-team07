@@ -148,7 +148,7 @@ describe('HomeAiHubSection (Issue #161)', () => {
     expect(screen.getByText(/Laptop học tập.*40%/)).toBeVisible();
   });
 
-  it('shows the remaining daily allowance after today\'s spending (230,807 - 79,000 = 151,807)', async () => {
+  it('shows the remaining daily allowance after today\'s spending (233,355 - 79,000 = 154,355)', async () => {
     const todaySpy = jest.spyOn(goalModule, 'todayInVietnam').mockReturnValue('2024-07-01');
     const todayTransactions: Transaction[] = [
       {
@@ -169,7 +169,7 @@ describe('HomeAiHubSection (Issue #161)', () => {
           onPress={() => {
             void applyOnboardingProfile(
               {
-                monthlyAllowanceVnd: 7_155_017, // 31 days remaining -> 230,807 VND/day
+                monthlyAllowanceVnd: 7_155_017, // left after today's 79,000; (7,155,017 + 79,000) / 31 days -> 233,355 VND/day
                 commitments: [],
                 goal: {
                   title: 'Quỹ kiểm tra',
@@ -199,7 +199,7 @@ describe('HomeAiHubSection (Issue #161)', () => {
       await fireEvent.press(screen.getByTestId('apply-daily-allowance'));
       expect(screen.getByText('Ngân sách trong ngày')).toBeVisible();
       expect(screen.getByTestId('hub-metric-spent')).toHaveTextContent('79.000 ₫');
-      expect(screen.getByTestId('hub-metric-budget')).toHaveTextContent('151.807 ₫');
+      expect(screen.getByTestId('hub-metric-budget')).toHaveTextContent('154.355 ₫');
     } finally {
       todaySpy.mockRestore();
     }

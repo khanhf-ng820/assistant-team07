@@ -30,10 +30,17 @@ export interface Transaction {
   date: string; // ISO format: 'YYYY-MM-DD'
   time: string; // 'HH:mm'
   createdAt: string;
+  /** Monthly pay or a monthly bill: part of the balance and history, but not of a day's spending. */
+  fixed?: boolean;
 }
 
 export function isIncomeTransaction(tx: { kind?: TransactionKind }): boolean {
   return tx.kind === 'income';
+}
+
+/** Spending a day's budget is judged by: not income, and not a monthly bill. */
+export function isDailyExpense(tx: { kind?: TransactionKind; fixed?: boolean }): boolean {
+  return !isIncomeTransaction(tx) && !tx.fixed;
 }
 
 export interface DailyExpenseSummary {
@@ -41,8 +48,10 @@ export interface DailyExpenseSummary {
   dayNumber: number;
   month: number;
   year: number;
+  /** Without monthly bills, which are not part of the day's budget. */
   totalSpent: number;
   totalIncome: number;
+  fixedSpent: number;
   isOverBudget: boolean;
   status: 'normal' | 'over_budget' | 'empty';
   transactions: Transaction[];
@@ -52,8 +61,14 @@ export interface MonthlyBudgetSummary {
   month: number;
   year: number;
   monthTitle: string;
+  /** The financial month these totals are for. */
+  startDate: string;
+  endDate: string;
+  /** Monthly pay and bills included, also those still to come in this financial month. */
   totalSpent: number;
   totalIncome: number;
+  fixedSpent: number;
+  fixedIncome: number;
   budgetLimit: number;
   daysWithinBudget: number;
   daysEvaluated: number;

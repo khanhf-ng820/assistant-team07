@@ -5,7 +5,7 @@ import { type } from '../../theme';
 import { useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import type { AppActions } from '../../planner/useAppActions';
 import { SolutionCard } from '../solutions/SolutionCard';
-import { toSolution } from '../solutions/useSolutions';
+import { toSolution } from '../solutions/toSolution';
 
 interface AiCoachingCardProps {
   nudges: CoachingNudgeItem[];

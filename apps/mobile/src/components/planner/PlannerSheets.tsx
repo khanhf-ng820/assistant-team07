@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { StyleSheet, Switch, Text, View } from 'react-native';
 import { useComponentColors, useThemeMode } from '../../context/ThemeContext';
 import { formatVndDigits } from '../../format';
@@ -6,7 +6,6 @@ import { countOccurrences } from '../../planner/engine';
 import { usePlanner } from '../../planner/PlannerContext';
 import {
   ALL_WEEKDAYS, type Habit, type HabitDraft, type HabitSuggestionItem, type PartOfDay, type PlanDraft, type PlannedEntry,
-  type WriteResult,
 } from '../../planner/types';
 import { inferCategory, PART_OF_DAY_LABELS } from '../../planner/vietnamese';
 import { addDays, parseVnd } from '../../savings/goal';
@@ -16,25 +15,7 @@ import { AppIcon } from '../AppIcon';
 import { GoalDeadlinePickerModal } from '../onboarding/GoalDeadlinePickerModal';
 import { PressableScale } from '../PressableScale';
 import { AmountField, CategoryField, ChoiceRow, Field, FormSheet, TitleField, WeekdayField } from './PlannerForm';
-
-function useSubmit(onDone: () => void) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // State updates one render late, so a double tap needs its own guard.
-  const isSubmitting = useRef(false);
-  const submit = async (action: () => Promise<WriteResult>) => {
-    if (isSubmitting.current) return;
-    isSubmitting.current = true;
-    setBusy(true);
-    setError(null);
-    const result = await action();
-    isSubmitting.current = false;
-    setBusy(false);
-    if (result.ok) onDone();
-    else setError(result.error);
-  };
-  return { busy, error, setError, submit };
-}
+import { useSubmit } from './useSubmit';
 
 const digits = (amount: number | null) => (amount === null ? '' : formatVndDigits(amount));
 

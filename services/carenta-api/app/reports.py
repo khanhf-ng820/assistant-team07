@@ -267,7 +267,11 @@ def build_spending_report(
     period: ReportPeriod = "week",
     today: dt.date | None = None,
 ) -> SpendingReportResponse:
-    """Compute bounded period report, category breakdown, and deterministic coaching nudges."""
+    """Compute bounded period report, category breakdown, and deterministic coaching nudges.
+
+    Fixed pay and bills are left out: rent day is not a day of overspending.
+    """
+    transactions = [t for t in transactions if not t.is_fixed]
     ref_date = today or get_current_date()
     start, end, prev_start, prev_end = _period_bounds(period, ref_date)
 

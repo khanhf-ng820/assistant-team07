@@ -123,11 +123,17 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
           {/* Daily Total Summary Card */}
           <View style={styles.summaryCard} testID="day-total-summary-card">
             <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>{isFuture ? 'Dự kiến chi' : 'Tổng chi'}</Text>
+              <Text style={styles.summaryLabel}>{isFuture ? 'Dự kiến chi' : daySummary.fixedSpent > 0 ? 'Chi trong ngày' : 'Tổng chi'}</Text>
               <Text style={styles.summaryAmountText} testID="day-total-amount">
                 {formatVND(totalAmount)}
               </Text>
             </View>
+            {!isFuture && daySummary.fixedSpent > 0 ? (
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryLabel}>Cố định, không tính vào ngày</Text>
+                <Text style={styles.summaryAmountText} testID="day-fixed-amount">{formatVND(daySummary.fixedSpent)}</Text>
+              </View>
+            ) : null}
             <View style={styles.summaryRow}>
               <Text style={styles.summaryLabel}>{isFuture ? 'Dự kiến thu' : 'Tổng thu'}</Text>
               <Text style={[styles.summaryAmountText, { color: colors.successText }]} testID="day-total-income">
@@ -155,7 +161,7 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
                 </View>
                 <View style={styles.txInfoCol}>
                   <Text style={styles.txTitle}>{plan.title}</Text>
-                  <Text style={styles.txTimeText}>Đã lên lịch</Text>
+                  <Text style={styles.txTimeText}>{plan.monthDay === undefined ? 'Đã lên lịch' : 'Cố định hằng tháng'}</Text>
                 </View>
                 <Text style={[styles.txAmountText, { color: plan.kind === 'income' ? colors.successText : colors.text }]}>
                   {plan.kind === 'income' ? '+' : '−'}{formatVND(plan.amountVnd)}
@@ -201,7 +207,7 @@ export function DayTransactionsSheet({ visible, onClose }: DayTransactionsSheetP
                     {/* Transaction Details */}
                     <View style={styles.txInfoCol}>
                       <Text style={styles.txTitle}>{tx.note || category.name}</Text>
-                      <Text style={styles.txTimeText}>{isIncome ? 'Khoản thu' : category.badgeLabel} · {tx.time}</Text>
+                      <Text style={styles.txTimeText}>{tx.fixed ? 'Cố định' : isIncome ? 'Khoản thu' : category.badgeLabel} · {tx.time}</Text>
                     </View>
 
                     {/* Amount and Time */}

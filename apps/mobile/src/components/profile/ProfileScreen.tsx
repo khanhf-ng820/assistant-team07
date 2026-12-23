@@ -14,6 +14,7 @@ import {
   type StudentProfileData,
 } from '../../profile/studentProfile';
 import { useThemeMode } from '../../context/ThemeContext';
+import { useStudentProfile } from '../../profile/useStudentProfile';
 import { useOptionalSession } from '../../session/SessionContext';
 import { type ThemePalette, radius, spacing, typography } from '../../theme';
 import { formatVND } from '../../types/transaction';
@@ -21,7 +22,7 @@ import { PressableScale } from '../PressableScale';
 import { ThemeToggleButton } from '../ThemeToggleButton';
 import { ProfileEditModal } from './ProfileEditModal';
 
-export type ProfileSettingsRoute = '/auto-capture' | '/onboarding';
+export type ProfileSettingsRoute = '/auto-capture' | '/onboarding' | '/plans';
 
 export interface ProfileScreenProps {
   onBack?: () => void;
@@ -50,7 +51,8 @@ export function ProfileScreen({
   const [localProfile, setLocalProfile] = useState<StudentProfileData>(
     initialProfile ?? DEFAULT_STUDENT_PROFILE
   );
-  const profile = session?.profile ?? localProfile;
+  const student = useStudentProfile();
+  const profile = student?.profile ?? localProfile;
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
 
@@ -204,6 +206,12 @@ export function ProfileScreen({
           />
           <View style={styles.divider} />
           <SettingsRow
+            testID="profile-settings-fixed"
+            label="Ngày lương và khoản cố định"
+            onPress={() => onNavigate?.('/plans')}
+          />
+          <View style={styles.divider} />
+          <SettingsRow
             testID="profile-settings-onboarding"
             label="Thiết lập tài chính"
             onPress={() => onNavigate?.('/onboarding')}
@@ -262,12 +270,12 @@ export function ProfileScreen({
         visible={isEditModalOpen}
         profile={profile}
         onSave={(updated) => {
-          if (!session) {
+          if (!student) {
             setLocalProfile(updated);
             setIsEditModalOpen(false);
             return;
           }
-          void session.saveProfile(updated).then(
+          void student.save(updated).then(
             () => setIsEditModalOpen(false),
             (error: unknown) =>
               Alert.alert('Chưa lưu được hồ sơ', error instanceof Error ? error.message : 'Vui lòng thử lại.')

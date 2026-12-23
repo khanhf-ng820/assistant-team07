@@ -29,6 +29,7 @@ import {
   type ProactiveTriggerListResponse,
   type ReadinessResponse,
   type ReportPeriod,
+  type SpendingReportQuery,
   type ScheduledJobRunResponse,
   type SpendingReportResponse,
   type TransactionCreate,
@@ -134,7 +135,7 @@ export interface CarentaApiClient {
     options?: FallbackReadOptions
   ) => Promise<ReadResult<BudgetSummaryResponse>>;
   getSpendingReport: (
-    query?: { period?: ReportPeriod; today?: string },
+    query?: SpendingReportQuery,
     options?: FallbackReadOptions
   ) => Promise<ReadResult<SpendingReportResponse>>;
   configureBudget: (
@@ -1046,11 +1047,14 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       );
     },
     getSpendingReport: (query, readOptions) => {
-      const qs = buildQuery({ period: query?.period, today: query?.today });
+      const params = { period: query?.period, today: query?.today, daily_limit: query?.daily_limit };
+      const qs = buildQuery(params);
+      const url = `/api/v1/reports${query?.refresh ? buildQuery({ ...params, refresh: 'true' }) : qs}`;
       return readWithFallback(
+        // A refreshed report replaces the stored one, so asking again does not make a second copy.
         `reports:${qs ? qs.slice(1) : 'default'}`,
         () =>
-          requestJsonWithMeta(`/api/v1/reports${qs}`, parseSpendingReport, {
+          requestJsonWithMeta(url, parseSpendingReport, {
             timeoutMs: REPORT_TIMEOUT_MS,
             signal: readOptions?.signal,
           }),

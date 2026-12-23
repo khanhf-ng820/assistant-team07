@@ -198,6 +198,8 @@ funding_shortfall = max(0, -discretionary_raw)
 daily_allowance_at_plan_creation = floor(safe_to_spend / days_remaining_inclusive)
 ```
 
+Since [ADR-0010](adr/0010-financial-month-and-automatic-savings.md), the planning period runs from payday to payday and nothing is reserved for savings in advance: each finished day saves from what it left over.
+
 Future expected income never enters `cash` until the user records receipt. Opening balance includes all money already held, including existing virtual savings; store its effective date/time and explain that income/expenses already included in that balance must not be added again. For the MVP, reject historical entries before the opening-balance boundary unless the user first reconciles that baseline. Display the shortfall explicitly rather than hiding it behind a zero allowance. An actual expense may reveal a negative recorded balance; preserve the record and ask the user to reconcile missing income or incorrect entries instead of refusing to record what happened.
 
 For a goal, compute `remaining_target = max(0, target - allocated_savings)`. To match page 13's example, `saving_days = deadline_local_date - today_local_date`: the projected saving days are tomorrow through the deadline, distinct from the daily spending plan's inclusive day count. For positive saving days, suggest `ceil(remaining_target / saving_days)` integer VND per day. With a frozen date of 12 July 2026, a deadline of 11 August 2026, a target of 2,000,000 ₫ and 1,250,000 ₫ already saved, this gives 30 days and 25,000 ₫/day. Cap the final contribution at the remaining target. The UI's “750,000 ₫ / tháng (30 ngày)” is a 30-day projection, not a claim that all calendar months have 30 days.

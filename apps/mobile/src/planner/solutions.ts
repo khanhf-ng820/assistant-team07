@@ -1,5 +1,5 @@
 import { addDays, recommendSavings } from '../savings/goal';
-import { CATEGORIES, type CategoryId, formatShortDate, formatVND, isIncomeTransaction, type Transaction } from '../types/transaction';
+import { CATEGORIES, type CategoryId, formatShortDate, formatVND, isDailyExpense, type Transaction } from '../types/transaction';
 import type { ActionContext } from './appActions';
 import type { AppAction } from './commands';
 import type { Habit } from './types';
@@ -29,7 +29,7 @@ const ceilTo = (value: number, step = 1_000) => Math.ceil(value / step) * step;
 function totalsByCategory(transactions: readonly Transaction[], from: string, to: string): Map<CategoryId, number> {
   const totals = new Map<CategoryId, number>();
   for (const tx of transactions) {
-    if (isIncomeTransaction(tx) || tx.date < from || tx.date > to) continue;
+    if (!isDailyExpense(tx) || tx.date < from || tx.date > to) continue;
     totals.set(tx.categoryId, (totals.get(tx.categoryId) ?? 0) + tx.amount);
   }
   return totals;
@@ -79,6 +79,25 @@ function overspentToday(context: ActionContext): Solution | null {
           : 'Các ngày còn lại vẫn đủ tiền nếu bạn giữ hạn mức hiện tại.',
     ],
     actions: canLower ? [{ type: 'set_daily_limit', amountVnd: laterVnd }] : [],
+  };
+}
+
+/** Savings and bills hold more than there is, so every day's limit is zero until some of it comes back. */
+function overcommitted({ money }: ActionContext): Solution | null {
+  const shortVnd = -(money?.remainingVnd ?? 0);
+  if (!money || shortVnd <= 0) return null;
+  const amountVnd = Math.min(money.savedVnd, ceilTo(shortVnd + MIN_LIMIT * money.daysRemaining));
+  return {
+    id: 'overcommitted',
+    tone: 'warning',
+    title: `Tháng này đang thiếu ${formatVND(shortVnd)}`,
+    problem: `Heo và khoản cố định đang giữ nhiều hơn số tiền bạn có, nên mỗi ngày không còn gì để chi.`,
+    steps: [
+      amountVnd > 0
+        ? `Rút ${formatVND(amountVnd)} từ heo để có ít nhất ${formatVND(MIN_LIMIT)} mỗi ngày đến kỳ lương.`
+        : 'Chỉ chi khoản thật cần cho đến kỳ lương, và xem lại các khoản cố định.',
+    ],
+    actions: amountVnd > 0 ? [{ type: 'withdraw_savings', amountVnd }] : [],
   };
 }
 
@@ -150,6 +169,8 @@ function savingsStep(context: ActionContext): Solution | null {
     };
   }
 
+  // The day's share goes into the jar by itself, so there is nothing to ask for.
+  if (context.autoSave) return null;
   if (money.savedTodayVnd === null) return null;
   const missingVnd = need.dailyVnd - money.savedTodayVnd;
   const amountVnd = Math.min(ceilTo(missingVnd), need.remainingVnd, floorTo(money.allocatableVnd));
@@ -184,9 +205,11 @@ function costlyHabit(context: ActionContext): Solution | null {
 /** Up to three solutions, most urgent first. Plain arithmetic on the student's numbers, no AI. */
 export function buildSolutions(context: ActionContext, transactions: readonly Transaction[]): Solution[] {
   if (!context.money) return [];
-  const overspent = overspentToday(context);
+  const short = overcommitted(context);
+  // With nothing left for the month, being over today's zero limit is the same problem.
+  const overspent = short ? null : overspentToday(context);
   const rising = risingCategory(context, transactions);
-  const found = [overspent, rising, savingsStep(context), rising ? null : costlyHabit(context)].filter(
+  const found = [short, overspent, rising, short ? null : savingsStep(context), rising ? null : costlyHabit(context)].filter(
     (solution): solution is Solution => solution !== null
   );
   if (found.length > 0) return found.slice(0, 3);
@@ -197,7 +220,7 @@ export function buildSolutions(context: ActionContext, transactions: readonly Tr
       tone: 'positive',
       title: 'Bạn đang đi đúng nhịp',
       problem: `Hôm nay còn ${formatVND(Math.min(leftVnd, context.money.safeToSpendVnd))} để chi và không có khoản nào tăng bất thường.`,
-      steps: ['Cuối ngày còn dư bao nhiêu, cất một nửa vào heo.'],
+      steps: [context.autoSave ? 'Cuối ngày còn dư thì heo tự cất phần của hôm nay.' : 'Cuối ngày còn dư bao nhiêu, cất một nửa vào heo.'],
       actions: [],
     },
   ];

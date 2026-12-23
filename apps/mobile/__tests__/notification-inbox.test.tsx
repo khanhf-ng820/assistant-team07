@@ -274,7 +274,7 @@ describe('NotificationInboxScreen (Issue #158)', () => {
 
   it('builds live items only from real ledger, goal and planner data', () => {
     const base = {
-      today: '2026-12-23', isBudgetAvailable: true, availableBalance: 5_000_000, dailyLimitVnd: 100_000, goal: null, suggestions: [], upcoming: [], transactions: [],
+      today: '2026-12-23', isBudgetAvailable: true, remainingBalance: 5_000_000, dailyLimitVnd: 100_000, goal: null, suggestions: [], upcoming: [], transactions: [],
     };
     const tx = (id: string, date: string, amount: number) => ({
       id, date, amount, categoryId: 'food' as const, note: 'Cơm', time: '12:00', createdAt: `${date}T12:00:00Z`,

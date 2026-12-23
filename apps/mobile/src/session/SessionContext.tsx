@@ -2,13 +2,17 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { isApiError } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 import type { LocalLedgerSnapshot } from '../context/LedgerContext';
+import { withFixedItems } from '../planner/fixedItems';
 import type { PlannerData } from '../planner/types';
 import type { StudentProfileData } from '../profile/studentProfile';
+import type { DayCloseState } from '../savings/dayClose';
+import { todayInVietnam } from '../savings/goal';
 import { deviceJsonStore, type JsonStore } from '../storage/jsonStore';
 import { createSerialQueue } from '../storage/serialQueue';
 import {
   type AssistantBubbleSettings,
   DEFAULT_ASSISTANT_BUBBLE,
+  EMPTY_DAY_CLOSE,
   readLedgerDocument,
   readPlannerDocument,
   readSessionDocument,
@@ -22,16 +26,19 @@ export interface SessionContextValue {
   readonly dailySpendTargetVnd: number | null;
   readonly dayLimits: Readonly<Record<string, number>>;
   readonly assistantBubble: AssistantBubbleSettings;
+  readonly dayClose: DayCloseState;
   readonly initialLedger: LocalLedgerSnapshot | null;
   readonly initialPlanner: PlannerData;
   /** The latest failed save. A new failure gets a new id, so a dismissed message can come back. */
   readonly storageError: { readonly id: number; readonly message: string } | null;
-  readonly completeSetup: (profile: StudentProfileData) => Promise<void>;
+  /** `autoSave` is the student's answer on the setup page; without it the app asks later. */
+  readonly completeSetup: (profile: StudentProfileData, autoSave?: boolean) => Promise<void>;
   readonly saveProfile: (profile: StudentProfileData) => Promise<void>;
   readonly setDailySpendTarget: (amountVnd: number | null) => Promise<void>;
   /** Sets the limit of one day only; null goes back to the usual limit. */
   readonly setDayLimit: (date: string, amountVnd: number | null) => Promise<void>;
   readonly setAssistantBubble: (change: Partial<AssistantBubbleSettings>) => Promise<void>;
+  readonly updateDayClose: (change: (current: DayCloseState) => DayCloseState) => Promise<void>;
   readonly signOut: () => Promise<void>;
   readonly saveLedger: (snapshot: LocalLedgerSnapshot) => void;
   readonly savePlanner: (data: PlannerData) => Promise<void>;
@@ -88,11 +95,12 @@ export function SessionProvider({
           store.read(`planner-${scope}`),
         ]);
         if (cancelled) return;
+        const savedLedger = readLedgerDocument(ledger);
         const next: LoadedDocuments = {
           scope,
           session: readSessionDocument(session),
-          ledger: readLedgerDocument(ledger),
-          planner: readPlannerDocument(planner),
+          ledger: savedLedger,
+          planner: withFixedItems(readPlannerDocument(planner), savedLedger, todayInVietnam()),
         };
         sessionRef.current = { scope, session: next.session };
         setLoaded(next);
@@ -197,10 +205,15 @@ export function SessionProvider({
       dailySpendTargetVnd: session.dailySpendTargetVnd,
       dayLimits: session.dayLimits ?? NO_DAY_LIMITS,
       assistantBubble: session.assistantBubble ?? DEFAULT_ASSISTANT_BUBBLE,
+      dayClose: session.dayClose ?? EMPTY_DAY_CLOSE,
       initialLedger: current.ledger,
       initialPlanner: current.planner,
       storageError: lastFailure > 0 ? { id: lastFailure, message: WRITE_ERROR } : null,
-      completeSetup: (profile) => updateSession({ profile, signedIn: true }),
+      completeSetup: (profile, autoSave) =>
+        updateSession((latest) => ({
+          profile, signedIn: true,
+          ...(autoSave === undefined ? {} : { dayClose: { ...(latest.dayClose ?? EMPTY_DAY_CLOSE), autoSave } }),
+        })),
       saveProfile: (profile) => updateSession({ profile }),
       setDailySpendTarget: (dailySpendTargetVnd) => updateSession({ dailySpendTargetVnd }),
       setDayLimit: (date, amountVnd) =>
@@ -213,6 +226,8 @@ export function SessionProvider({
         updateSession((latest) => ({
           assistantBubble: { ...(latest.assistantBubble ?? DEFAULT_ASSISTANT_BUBBLE), ...change },
         })),
+      updateDayClose: (change) =>
+        updateSession((latest) => ({ dayClose: change(latest.dayClose ?? EMPTY_DAY_CLOSE) })),
       signOut: () => signOut(),
       saveLedger,
       savePlanner,

@@ -1,3 +1,5 @@
+import type { FinancialMonth } from '../budget/financialMonth';
+import { addDays } from '../savings/goal';
 import {
   CategoryId,
   DailyExpenseSummary,
@@ -65,7 +67,11 @@ export function buildDailyExpenseSummary(
   dailyBudgetLimit: number = DAILY_BUDGET_LIMIT
 ): DailyExpenseSummary {
   const { year, month, day } = parseIsoDate(date);
-  const totalSpent = transactionsForDate.reduce((sum, tx) => (isIncomeTransaction(tx) ? sum : sum + tx.amount), 0);
+  const spent = (fixed: boolean) =>
+    transactionsForDate.reduce(
+      (sum, tx) => (!isIncomeTransaction(tx) && Boolean(tx.fixed) === fixed ? sum + tx.amount : sum), 0
+    );
+  const totalSpent = spent(false);
   const totalIncome = transactionsForDate.reduce((sum, tx) => (isIncomeTransaction(tx) ? sum + tx.amount : sum), 0);
   const isOverBudget = totalSpent > dailyBudgetLimit;
 
@@ -76,6 +82,7 @@ export function buildDailyExpenseSummary(
     year,
     totalSpent,
     totalIncome,
+    fixedSpent: spent(true),
     isOverBudget,
     status: totalSpent === 0 ? 'empty' : isOverBudget ? 'over_budget' : 'normal',
     transactions: transactionsForDate,
@@ -110,36 +117,49 @@ export function generateMonthSummaries(
 }
 
 /**
- * Derives the monthly summary dynamically and coherently from daily aggregation
- * without hardcoded overrides (plan §4 lines 122–123 & §13 line 346).
+ * Totals of one financial month, worked out from the ledger (plan §4 lines 122–123 & §13 line 346).
+ * `upcoming` adds the pay and bills of this month that are not in the ledger yet.
  */
-export function deriveMonthlyBudgetSummary(
+export function derivePeriodSummary(
   year: number,
   month: number,
-  dailySummaries: Record<string, DailyExpenseSummary>
+  period: FinancialMonth,
+  transactions: readonly Transaction[],
+  getDailyLimit: (date: string) => number,
+  upcoming: { readonly spentVnd: number; readonly incomeVnd: number } = { spentVnd: 0, incomeVnd: 0 }
 ): MonthlyBudgetSummary {
-  const monthDays = Object.values(dailySummaries).filter(
-    (d) => d.year === year && d.month === month
+  const byDate = new Map<string, Transaction[]>();
+  for (const tx of transactions) {
+    if (tx.date >= period.start && tx.date <= period.end) byDate.set(tx.date, [...(byDate.get(tx.date) ?? []), tx]);
+  }
+  const days: DailyExpenseSummary[] = [];
+  for (let date = period.start; date <= period.end; date = addDays(date, 1)) {
+    days.push(buildDailyExpenseSummary(date, byDate.get(date) ?? [], getDailyLimit(date)));
+  }
+  const total = (pick: (day: DailyExpenseSummary) => number) => days.reduce((sum, day) => sum + pick(day), 0);
+  const fixedSpent = total((day) => day.fixedSpent) + upcoming.spentVnd;
+  const recordedFixedIncome = total((day) =>
+    day.transactions.reduce((sum, tx) => (tx.fixed && isIncomeTransaction(tx) ? sum + tx.amount : sum), 0)
   );
-
-  const totalSpent = monthDays.reduce((acc, d) => acc + d.totalSpent, 0);
-  const totalIncome = monthDays.reduce((acc, d) => acc + d.totalIncome, 0);
-  const evaluatedDays = monthDays.filter((d) => d.totalSpent > 0);
-  const daysOverBudget = evaluatedDays.filter((d) => d.isOverBudget).length;
+  const evaluatedDays = days.filter((day) => day.totalSpent > 0);
+  const daysOverBudget = evaluatedDays.filter((day) => day.isOverBudget).length;
   const daysWithinBudget = evaluatedDays.length - daysOverBudget;
-  const daysUnevaluated = monthDays.length - evaluatedDays.length;
 
   return {
     month,
     year,
     monthTitle: `Tháng ${month} năm ${year}`,
-    totalSpent,
-    totalIncome,
+    startDate: period.start,
+    endDate: period.end,
+    totalSpent: total((day) => day.totalSpent) + fixedSpent,
+    totalIncome: total((day) => day.totalIncome) + upcoming.incomeVnd,
+    fixedSpent,
+    fixedIncome: recordedFixedIncome + upcoming.incomeVnd,
     budgetLimit: MONTHLY_BUDGET_LIMIT,
     daysWithinBudget,
     daysEvaluated: evaluatedDays.length,
     daysOverBudget,
-    daysUnevaluated,
+    daysUnevaluated: days.length - evaluatedDays.length,
     statusMessage:
       daysOverBudget > 0 && daysWithinBudget === 0
         ? 'Cần kiểm soát chi tiêu chặt hơn'

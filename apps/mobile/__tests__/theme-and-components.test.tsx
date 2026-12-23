@@ -292,11 +292,12 @@ describe('CaptureChooser Integration', () => {
     expect(onSelectMethod).toHaveBeenCalledWith('manual');
   });
 
-  it('dismisses when tapping the backdrop outside the sheet while shielding inner sheet touches', async () => {
+  it('dismisses when tapping the backdrop outside the sheet and lets the sheet scroll', async () => {
     const onClose = jest.fn();
     await render(<CaptureChooser visible onClose={onClose} />);
     const sheet = screen.getByTestId('capture-sheet');
-    expect(sheet.props.onStartShouldSetResponder()).toBe(true);
+    // A view that claims the touch blocks the list around it on Android, except on its buttons.
+    expect(sheet.props.onStartShouldSetResponder).toBeUndefined();
     await fireEvent.press(screen.getByTestId('capture-backdrop'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });

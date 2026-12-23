@@ -22,7 +22,7 @@ SCOPE_LABELS: dict[ChatScope, str] = {
     "income": "Thu nhập đã ghi nhận",
     "budget": "Số dư, hạn mức và ngân sách",
     "savings": "Mục tiêu và tiến độ tiết kiệm",
-    "routine": "Thói quen, lịch thu chi và hạn mức tự đặt",
+    "routine": "Thói quen, lịch thu chi, lương, khoản cố định và hạn mức tự đặt",
 }
 
 
@@ -80,11 +80,22 @@ class DevicePlan(NoArgs):
     weekdays: list[int] = Field(max_length=7)
 
 
+class DeviceFixedItem(NoArgs):
+    title: str = Field(min_length=1, max_length=60)
+    kind: Literal["expense", "income"]
+    amount: int = Field(ge=1)
+    day: int = Field(ge=1, le=31)
+
+
 class DeviceContext(NoArgs):
     """What only the phone knows (ADR-0007). Gemini reads it through a tool, after the student agrees."""
 
     habits: list[DeviceHabit] = Field(default_factory=list, max_length=50)
     plans: list[DevicePlan] = Field(default_factory=list, max_length=50)
+    fixed_items: list[DeviceFixedItem] = Field(
+        default_factory=list, max_length=20, description="Monthly pay and bills with their day of the month"
+    )
+    auto_save: bool | None = Field(default=None, description="Whether each day's savings are put aside by itself")
     daily_limit: int | None = Field(default=None, ge=0)
     today_limit: int | None = Field(default=None, ge=0)
 
@@ -109,6 +120,8 @@ def _range_result(repo, owner, args, kind, metric):
     if metric == "total":
         return {**result, "total": total, "count": len(rows)}
     if metric == "average":
+        # Rent day would make every other day look more expensive than it was.
+        total = sum(row.amount for row in rows if not row.is_fixed)
         days = (args.end_date - args.start_date).days + 1
         return {
             **result,
@@ -331,9 +344,11 @@ CHAT_TOOLS: dict[str, ChatTool] = {
     ),
     "get_safe_to_spend": _budget_tool(
         "Tiền có thể chi",
-        "Current safe-to-spend and remaining planning days",
+        "Money that can still be spent before the next payday, and the days until then",
         "safe_to_spend",
+        "funding_shortfall",
         "days_remaining",
+        "payday",
         "is_period_exhausted",
     ),
     "get_daily_budget": _budget_tool(
@@ -420,7 +435,7 @@ CHAT_TOOLS: dict[str, ChatTool] = {
     DEVICE_TOOL_NAME: ChatTool(
         "routine",
         "Thói quen và lịch thu chi trên máy",
-        "The student's habits, planned entries and own spending limits, with the exact titles to use "
+        "The student's habits, planned entries, monthly pay and bills, and own spending limits, with the exact titles to use "
         "when changing one",
         NoArgs,
         lambda repo, owner, _: {"error": "not_available"},

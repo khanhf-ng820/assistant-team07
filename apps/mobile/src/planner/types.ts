@@ -45,6 +45,8 @@ export interface PlannedEntry {
   readonly startDate: string;
   readonly endDate: string;
   readonly weekdays: readonly Weekday[];
+  /** Day of the month (1-31) of monthly pay or a monthly bill; `weekdays` does not apply then. */
+  readonly monthDay?: number;
   readonly source: 'user' | 'chat' | 'voice' | 'habit';
   /** Dates the user removed from the series. */
   readonly skippedDates: readonly string[];
@@ -84,6 +86,8 @@ export interface PlannerData {
   /** Suggestion ids the user confirmed or declined. */
   readonly resolvedSuggestions: readonly string[];
   readonly lastAnalyzedAt: string | null;
+  /** The plans hold every monthly bill. Until then the ledger keeps the sum saved by earlier versions. */
+  readonly hasFixedItems?: boolean;
 }
 
 export const EMPTY_PLANNER_DATA: PlannerData = {

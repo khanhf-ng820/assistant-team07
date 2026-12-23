@@ -3,7 +3,9 @@ import { StyleSheet, Text, View } from 'react-native';
 import { AppIcon } from '../AppIcon';
 import { useLedger } from '../../context/LedgerContext';
 import { useOptionalPlanner } from '../../planner/PlannerContext';
-import { todayInVietnam } from '../../savings/goal';
+import { isPlannedOn } from '../../planner/engine';
+import { useOptionalDayClose } from '../../savings/DayCloseContext';
+import { addDays, todayInVietnam } from '../../savings/goal';
 import { type } from '../../theme';
 import { type ComponentColors, useComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { formatCompactK, formatIsoDate, formatVND, parseIsoDate } from '../../types/transaction';
@@ -144,9 +146,13 @@ export function MonthCalendar({
   const plannedByDate = new Map<string, number>();
   planner
     ?.occurrences(formatIsoDate(activeYear, activeMonth, 1), formatIsoDate(activeYear, activeMonth, 31))
+    .filter(({ plan }) => plan.monthDay === undefined)
     .forEach(({ plan, date }) =>
       plannedByDate.set(date, (plannedByDate.get(date) ?? 0) + (plan.kind === 'income' ? -plan.amountVnd : plan.amountVnd))
     );
+
+  const streakDays = useOptionalDayClose()?.streak.days;
+  const fixedItems = planner?.fixedItems ?? [];
 
   const handleJumpToToday = () => {
     setActiveYearMonth(parsedToday.year, parsedToday.month);
@@ -234,12 +240,18 @@ export function MonthCalendar({
 
       {/* Calendar Grid */}
       <View style={styles.gridContainer}>
-        {calendarCells.map((cell) => {
+        {calendarCells.map((cell, index) => {
           const isSelected = cell.dateKey === selectedDate && cell.isCurrentMonth;
           const isToday = cell.dateKey === todayKey && cell.isCurrentMonth;
           const hasSpending = cell.amount > 0 && cell.isCurrentMonth;
           const hasIncome = cell.incomeAmount > 0 && cell.isCurrentMonth;
           const planned = cell.isCurrentMonth ? plannedByDate.get(cell.dateKey) : undefined;
+          const fixedToday = cell.isCurrentMonth ? fixedItems.filter((item) => isPlannedOn(item, cell.dateKey)) : [];
+          const isPayday = fixedToday.some(({ kind }) => kind === 'income');
+          const bills = fixedToday.filter(({ kind }) => kind === 'expense');
+          const isSaved = cell.isCurrentMonth && Boolean(streakDays?.has(cell.dateKey));
+          // The bridge to the next day of the same week shows that the streak went on.
+          const isLinked = isSaved && index % 7 < 6 && Boolean(calendarCells[index + 1]?.isCurrentMonth && streakDays?.has(addDays(cell.dateKey, 1)));
           const statusText = hasSpending
             ? cell.isOverBudget
               ? 'vượt ngân sách'
@@ -256,7 +268,9 @@ export function MonthCalendar({
                   : 'chưa có chi tiêu'
               }${hasIncome ? `, thu nhập ${formatVND(cell.incomeAmount)}` : ''}${
                 planned !== undefined ? `, đã lên lịch ${planned < 0 ? 'nhận' : 'chi'} ${formatVND(Math.abs(planned))}` : ''
-              }`}
+              }${isPayday ? ', ngày nhận lương, đầu tháng tài chính' : ''}${
+                bills.length > 0 ? `, khoản cố định ${bills.map(({ title }) => title).join(', ')}` : ''
+              }${isSaved ? ', đã đút heo' : ''}`}
               accessibilityHint={isToday ? 'Hôm nay' : undefined}
               accessibilityState={{ selected: isSelected }}
               onPress={() => handleDayPress(cell)}
@@ -266,12 +280,22 @@ export function MonthCalendar({
               style={({ pressed }) => [
                 styles.cell,
                 mode === 'detailed' && styles.detailedCell,
+                isSaved && styles.cellSaved,
+                isPayday && styles.cellPayday,
                 isToday && !isSelected && styles.cellToday,
                 isSelected && styles.cellSelected,
                 pressed && styles.pressed,
               ]}
               testID={`calendar-cell-${cell.dateKey}`}
             >
+              {isLinked ? <View style={styles.link} testID={`streak-link-${cell.dateKey}`} /> : null}
+              {isPayday ? (
+                <View style={[styles.badge, styles.paydayBadge]} testID={`payday-${cell.dateKey}`}>
+                  <AppIcon name="wallet" size={12} color={colors.warningText} />
+                </View>
+              ) : bills.length > 0 ? (
+                <View style={[styles.badge, styles.billMark, isSelected && styles.billMarkSelected]} testID={`bill-${cell.dateKey}`} />
+              ) : null}
               <Text
                 style={[
                   styles.dayNumberText,
@@ -347,6 +371,18 @@ export function MonthCalendar({
         <View style={styles.legendItem}>
           <View style={[styles.legendDot, styles.dotPlanned]} />
           <Text style={styles.legendText}>Đã lên lịch</Text>
+        </View>
+        <View style={styles.legendItem}>
+          <AppIcon name="wallet" size={13} color={colors.warningText} />
+          <Text style={styles.legendText}>Ngày lương</Text>
+        </View>
+        <View style={styles.legendItem}>
+          <View style={styles.billMark} />
+          <Text style={styles.legendText}>Khoản cố định</Text>
+        </View>
+        <View style={styles.legendItem}>
+          <View style={styles.legendSaved} />
+          <Text style={styles.legendText}>Đã đút heo</Text>
         </View>
       </View>
     </View>
@@ -443,6 +479,15 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     paddingVertical: 3,
     justifyContent: 'space-between',
   },
+  cellSaved: { backgroundColor: colors.successSoft, borderColor: colors.success },
+  cellPayday: { borderColor: colors.warningText, borderWidth: 1.5 },
+  link: { position: 'absolute', right: -7, width: 8, height: 4, top: '50%', marginTop: -2, backgroundColor: colors.success },
+  badge: { position: 'absolute', top: 5, right: 7 },
+  // On the corner, clear of a two-digit day.
+  paydayBadge: { top: -5, right: -1, padding: 2, borderRadius: 9, backgroundColor: colors.warningSoft },
+  billMark: { width: 7, height: 7, borderRadius: 2, backgroundColor: colors.warningText },
+  billMarkSelected: { backgroundColor: colors.background },
+  legendSaved: { width: 12, height: 8, borderRadius: 4, borderWidth: 1, borderColor: colors.success, backgroundColor: colors.successSoft },
   cellToday: {
     backgroundColor: colors.surface,
     borderWidth: 1.5,

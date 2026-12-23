@@ -4,7 +4,7 @@ Status: proposed (needs team review)
 
 The chat is now an assistant that carries out requests instead of only opening the screen for them. It extends ADR-0007: a sentence, typed or spoken, becomes one or more typed `AppAction`s, and each action runs through the same writers the screens use. New actions put money into savings, take it out, set the limit of one day, change or cancel Planned Entries, delete a wrong entry, and switch the theme and the bubble. Requests with several steps are split only when every part is a complete command. **Đồng ý cả N bước** confirms the steps one after another, so each starts from the numbers the last one left.
 
-Anything that changes money, habits, or plans still waits for the student's confirmation. Only opening a screen, the theme, and the bubble change at once.
+Anything that changes money, habits, or plans still waits for the student's confirmation. Only opening a screen happens at once. (At first the theme and the bubble did too; ADR-0010 changed that and added the automatic saving, which the student agrees to once.)
 
 **Withdrawals need a reason.** Savings are virtual, so a withdrawal lowers the goal and makes the money spendable again. The reason (3–200 characters) is required on the phone and by `POST /goal/withdraw`, and every deposit and withdrawal is kept in `GET /goal/movements`. Both writes take an idempotency key, so a retry after a lost answer moves the money once. Reasons are the student's own words and are never sent to Gemini.
 
