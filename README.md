@@ -7,9 +7,10 @@ CARENTA is an AI-assisted student budget planner built with an Expo / React Nati
 ## Current Status & Capabilities
 
 ### Mobile App ([`apps/mobile/`](apps/mobile/README.md))
-- **Navigation & Dashboard:** Two primary tabs (**Thống kê** and **Tiết kiệm**), financial onboarding & goal setup (`/onboarding`), compact and detailed calendar ledger (`/calendar-detail`), and spending reports & AI insights (`/reports`).
+- **Navigation & Dashboard:** Three tabs (**Menu**, **Thống kê** and **Tiết kiệm**), a pre-filled profile & goal page on first entry and after sign-out, financial onboarding (`/onboarding`), compact and detailed calendar ledger (`/calendar-detail`), and spending reports & AI insights (`/reports`).
 - **Expense Capture & Confirmation:** Working shared `+` capture chooser (**Nhập thủ công**, **Quét hóa đơn**, **Ghi âm giọng nói**), manual entry modal, Receipt OCR (`/capture/ocr`), Voice Capture (`/capture/voice`), shared AI confirmation & quick-edit screen (`/capture/confirm`), `carenta://capture/{manual,ocr,voice}` deep links, and an Android static shortcuts / App Actions config plugin.
-- **Habits, Alerts & Auth:** Recurring expense suggestion card with local 18:00 reminder scheduling (`expo-notifications`), proactive overspending/evening check-in banners, encrypted Supabase Auth session storage (`expo-secure-store`) with Local Dev Mode fallback, API connection check (`ApiHealthCheck`), and a read-only Offline Fallback cache.
+- **Planner & Assistant:** On-device hourly habit analysis with confirm / edit / decline cards, an editable habit list (`/habits`), scheduled future income and expenses (`/plans`), and a chatbox that opens features and proposes data changes for confirmation (see [ADR-0007](docs/adr/0007-on-device-planner-and-local-persistence.md)).
+- **Alerts & Auth:** Local habit reminders (`expo-notifications`), proactive overspending/evening check-in banners, encrypted Supabase Auth session storage (`expo-secure-store`) with Local Dev Mode fallback, API connection check (`ApiHealthCheck`), and a read-only Offline Fallback cache.
 
 ### FastAPI Service ([`services/carenta-api/`](services/carenta-api/README.md))
 - **Core & Health:** Dual-mounted under `/api/v1` and `/v1`, with `GET /health`, `GET /ready`, `GET /api/v1/auth/me` (Supabase Bearer JWT verification + opt-in Local Dev Mode), structured error envelopes, and `X-Request-ID` correlation.
