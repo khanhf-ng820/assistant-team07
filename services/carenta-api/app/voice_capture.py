@@ -36,6 +36,8 @@ VoiceCaptureCategory = Literal[
     "other",
 ]
 
+VoiceCaptureKind = Literal["expense", "income"]
+
 _VALID_CATEGORIES: frozenset[str] = frozenset(
     {"food", "transport", "shopping", "bills", "education", "entertainment", "other"}
 )
@@ -133,6 +135,17 @@ _NEGATION_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Used only when the parser does not say whether money came in or went out.
+_INCOME_RE = re.compile(
+    r"(?<!\w)(?:"
+    r"(?:nhận|được|lãnh|lĩnh)\s+(?:lương|thưởng|học\s+bổng|tiền|cho|lì\s+xì|hoàn\s+tiền)"
+    r"|(?:bố|ba|mẹ|má|ông|bà|anh|chị|cô|chú|dì|cậu)(?:\s+(?:bố|ba|mẹ|má))?\s+(?:cho|gửi|chuyển\s+cho)"
+    r"|lương|học\s+bổng|tiền\s+thưởng|lì\s+xì(?!\s+cho)|thu\s+nhập|bán\s+được"
+    r"|(?:thêm|cộng|nạp)\s+(?:thêm\s+)?(?:tiền|vào)"
+    r")(?!\w)",
+    re.IGNORECASE,
+)
+
 _SILENCE_MARKERS = frozenset({"[silence]", "(silence)", "silence", "[im lặng]", "(im lặng)"})
 _RELATIVE_DAY_OFFSETS: tuple[tuple[tuple[str, ...], int], ...] = (
     (("hôm kia", "bữa kia"), -2),
@@ -169,10 +182,11 @@ class VoiceCaptureRequest(BaseModel):
 
 
 class VoiceCaptureDraftItem(BaseModel):
-    """Single normalized expense item extracted from a Voice Capture clip."""
+    """Single normalized expense or income item extracted from a Voice Capture clip."""
 
     model_config = ConfigDict(extra="forbid")
 
+    kind: VoiceCaptureKind = "expense"
     amount: StrictInt | None = None
     currency: Literal["VND"] | None = None
     category: VoiceCaptureCategory | None = None
@@ -189,6 +203,7 @@ class VoiceCaptureDraft(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    kind: VoiceCaptureKind = "expense"
     amount: StrictInt | None = None
     currency: Literal["VND"] | None = None
     category: VoiceCaptureCategory | None = None
@@ -634,6 +649,14 @@ def _normalize_category(raw_category: object) -> tuple[VoiceCaptureCategory | No
     return None, True
 
 
+def _normalize_kind(raw_kind: object, text: str | None) -> VoiceCaptureKind:
+    if raw_kind == "income":
+        return "income"
+    if raw_kind == "expense":
+        return "expense"
+    return "income" if text and _INCOME_RE.search(text) else "expense"
+
+
 def _normalize_single_item(
     data: Mapping[str, Any],
     *,
@@ -694,9 +717,18 @@ def _normalize_single_item(
         _mark_uncertain("amount")
 
     currency: Literal["VND"] | None = "VND" if parsed_amount is not None else None
-    category, invalid_category = _normalize_category(data.get("category"))
-    if invalid_category:
-        _mark_uncertain("category")
+    # A lone item may be judged by the whole transcript; one of several only by its own words.
+    kind_text = clause_text or (recognized_text if is_single_purchase else None) or item_text
+    kind = _normalize_kind(data.get("kind"), kind_text)
+    category: VoiceCaptureCategory | None
+    if kind == "income":
+        # Spending categories do not apply to money coming in.
+        category = "other"
+        uncertain_fields = [name for name in uncertain_fields if name != "category"]
+    else:
+        category, invalid_category = _normalize_category(data.get("category"))
+        if invalid_category:
+            _mark_uncertain("category")
 
     occurred_on, ambiguous_date = _resolve_occurred_on(
         data.get("occurred_on"),
@@ -739,6 +771,7 @@ def _normalize_single_item(
     )
 
     return VoiceCaptureDraftItem(
+        kind=kind,
         amount=parsed_amount,
         currency=currency,
         category=category,
@@ -814,6 +847,7 @@ def normalize_voice_draft(
         if normalized_items:
             lead = normalized_items[0]
             return VoiceCaptureDraft(
+                kind=lead.kind,
                 amount=lead.amount,
                 currency=lead.currency,
                 category=lead.category,
@@ -851,6 +885,7 @@ def normalize_voice_draft(
         is_single_purchase=True,
     )
     return VoiceCaptureDraft(
+        kind=single.kind,
         amount=single.amount,
         currency=single.currency,
         category=single.category,

@@ -944,3 +944,34 @@ def test_normalize_voice_draft_splits_contrast_and_sentence_clauses_without_brea
     assert len(numeric_dots.items) == 2
     assert numeric_dots.items[0].amount == 1_500_000
     assert numeric_dots.items[1].amount == 45_000
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected_kind", "expected_category"),
+    [
+        ({"kind": "income", "category": "food", "recognized_text": "mẹ cho 500k"}, "income", "other"),
+        ({"recognized_text": "nhận lương 500k"}, "income", "other"),
+        ({"recognized_text": "thêm tiền 500k"}, "income", "other"),
+        ({"category": "food", "recognized_text": "ăn phở 500k"}, "expense", "food"),
+        ({"category": "shopping", "recognized_text": "lì xì cho em 500k"}, "expense", "shopping"),
+        # What the parser says wins over the words around it.
+        ({"kind": "expense", "category": "food", "recognized_text": "nhận lương rồi ăn 500k"}, "expense", "food"),
+    ],
+)
+def test_normalize_voice_draft_separates_income_from_expense(raw, expected_kind, expected_category):
+    draft = normalize_voice_draft({"amount": 500_000, **raw})
+    assert (draft.kind, draft.category, draft.amount) == (expected_kind, expected_category, 500_000)
+    assert draft.items[0].kind == expected_kind
+
+
+def test_normalize_voice_draft_keeps_kind_per_item():
+    draft = normalize_voice_draft(
+        {
+            "recognized_text": "mẹ cho 500k, ăn phở 45k",
+            "items": [
+                {"amount": 500_000, "description": "mẹ cho"},
+                {"amount": 45_000, "category": "food", "description": "ăn phở"},
+            ],
+        }
+    )
+    assert [item.kind for item in draft.items] == ["income", "expense"]
