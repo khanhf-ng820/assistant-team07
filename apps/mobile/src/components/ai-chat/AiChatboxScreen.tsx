@@ -29,7 +29,6 @@ import { useOptionalLedger } from '../../context/LedgerContext';
 import { useThemeMode } from '../../context/ThemeContext';
 import { useOptionalVoiceCapture } from '../../context/VoiceCaptureContext';
 import { type ActionContext, fromChatAction, introduceAction } from '../../planner/appActions';
-import { ACTION_META } from '../../planner/actionMeta';
 import { type AppAction, interpretRequest } from '../../planner/commands';
 import { buildPlan, describePlan, planActions } from '../../planner/solutions';
 import { useAppActions } from '../../planner/useAppActions';
@@ -54,10 +53,14 @@ export interface AiChatboxScreenProps {
   sheetTop?: number;
 }
 
+/** As many as the server accepts. */
+const MAX_DEVICE_FIXED_ITEMS = 20;
 const MAX_DEVICE_ITEMS = 50;
 
 /** What only this phone knows. The server hands it to Gemini only after the student agrees. */
-function toDeviceContext({ habits, plans = [], today, dailyLimitVnd, usualDailyLimitVnd }: ActionContext): DeviceContext {
+function toDeviceContext({
+  habits, plans = [], fixedItems = [], autoSave = null, today, dailyLimitVnd, usualDailyLimitVnd,
+}: ActionContext): DeviceContext {
   return {
     habits: habits.filter(({ status }) => status === 'active').slice(0, MAX_DEVICE_ITEMS).map((habit) => ({
       title: habit.title, amount: habit.amountVnd, weekdays: [...habit.weekdays], part_of_day: habit.partOfDay,
@@ -66,6 +69,10 @@ function toDeviceContext({ habits, plans = [], today, dailyLimitVnd, usualDailyL
       title: plan.title, kind: plan.kind, amount: plan.amountVnd, start_date: plan.startDate, end_date: plan.endDate,
       weekdays: [...plan.weekdays],
     })),
+    fixed_items: fixedItems.slice(0, MAX_DEVICE_FIXED_ITEMS).map(({ title, kind, amountVnd, monthDay }) => ({
+      title, kind, amount: amountVnd, day: monthDay,
+    })),
+    auto_save: autoSave,
     daily_limit: usualDailyLimitVnd ?? dailyLimitVnd,
     today_limit: dailyLimitVnd,
   };
@@ -128,16 +135,9 @@ export function AiChatboxScreen({
     if (conversationId && client) void client.closeChat(conversationId).catch(() => {});
   }, [client]);
 
-  /** Screens, theme and bubble change at once; every other action waits on its card. */
-  const runInstant = (actions: readonly AppAction[]) => {
+  /** A screen opens at once; every other action waits on its card. */
+  const openRequested = (actions: readonly AppAction[]) => {
     if (!appActions) return;
-    for (const action of actions) {
-      if (action.type !== 'navigate' && ACTION_META[action.type].isInstant) {
-        void appActions.run(action, { key: chatId, source: 'chat' }).then((result) => {
-          if (!result.ok) setError(result.error);
-        });
-      }
-    }
     const target = actions.find((action) => action.type === 'navigate');
     if (!target) return;
     Keyboard.dismiss();
@@ -185,7 +185,7 @@ export function AiChatboxScreen({
           shortAmount: formatShortVnd(item.amount),
         })),
       }]);
-      runInstant(actions);
+      openRequested(actions);
     }
   };
 
@@ -236,7 +236,7 @@ export function AiChatboxScreen({
       actions.length === 1 ? introduceAction(actions[0]) : `Mình sẽ làm ${actions.length} bước. Bạn xem lại rồi xác nhận nhé.`,
       { actions }
     );
-    runInstant(actions);
+    openRequested(actions);
     return true;
   };
 

@@ -95,7 +95,10 @@ export function SpendingChartsCard({
 
       <View style={styles.card} testID="spending-bar-chart">
         <View style={styles.cardHeader}>
-          <Text style={styles.cardTitle}>Biểu đồ thu chi</Text>
+          <View>
+            <Text style={styles.cardTitle}>Biểu đồ thu chi</Text>
+            <Text style={styles.flowLabel}>Không gồm lương và khoản cố định</Text>
+          </View>
         </View>
         <View style={styles.flowTotals}>
           <View style={styles.flowTotal}>

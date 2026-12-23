@@ -4,7 +4,7 @@ import { useLedger } from '../../context/LedgerContext';
 import { useThemeMode } from '../../context/ThemeContext';
 import { type } from '../../theme';
 import { formatVND } from '../../types/transaction';
-import { daysRemainingInMonth } from '../../onboarding/financialOnboarding';
+import { daysLeftInCycle } from '../../budget/payCycle';
 import { todayInVietnam } from '../../savings/goal';
 import { PressableScale } from '../PressableScale';
 import { ThemeToggleButton } from '../ThemeToggleButton';
@@ -28,10 +28,21 @@ export function GreetingHeader({
   onProfilePress,
   showThemeToggle = true,
 }: GreetingHeaderProps) {
-  const { availableBalance, isBalanceVisible, toggleBalanceVisibility } = useLedger();
-  const daysLeft = daysRemainingInMonth(today ?? todayInVietnam());
+  const {
+    availableBalance, dailyBudgetLimit, isBalanceVisible, payday, remainingBalance, spentToday, toggleBalanceVisibility,
+  } = useLedger();
+  const daysLeft = daysLeftInCycle(today ?? todayInVietnam(), payday);
   const { palette } = useThemeMode();
-  const isNegativeBalance = availableBalance < 0;
+  const isNegativeBalance = remainingBalance < 0;
+  const isOverLimit = spentToday > dailyBudgetLimit;
+  const isWarning = isNegativeBalance || isOverLimit || remainingBalance === 0;
+  const status = isNegativeBalance
+    ? availableBalance >= 0
+      ? 'Heo và khoản cố định đang giữ nhiều hơn số tiền bạn có'
+      : 'Bạn đã chi nhiều hơn số tiền nhận được'
+    : remainingBalance === 0
+      ? 'Tháng này đã hết tiền để chi'
+      : isOverLimit ? 'Hôm nay đã chi quá định mức' : 'Bạn đang chi tiêu rất hợp lý';
 
   return (
     <View style={styles.container} testID="greeting-header">
@@ -116,7 +127,7 @@ export function GreetingHeader({
         </View>
       </View>
 
-      {/* Recorded Balance Card (displays availableBalance labeled 'Số dư còn lại trong tháng') */}
+      {/* What is left to spend until the next payday, after savings and bills */}
       <View
         style={[
           styles.balanceCard,
@@ -150,9 +161,9 @@ export function GreetingHeader({
             { color: isNegativeBalance ? palette.dangerText : palette.text },
           ]}
           testID="balance-amount-display"
-          accessibilityLabel={`Số dư: ${isBalanceVisible ? formatVND(availableBalance) : 'Đã ẩn'}`}
+          accessibilityLabel={`Số dư: ${isBalanceVisible ? formatVND(remainingBalance) : 'Đã ẩn'}`}
         >
-          {isBalanceVisible ? formatVND(availableBalance) : '•••••••• ₫'}
+          {isBalanceVisible ? formatVND(remainingBalance) : '•••••••• ₫'}
         </Text>
 
         {/* Status Message Badge */}
@@ -161,11 +172,11 @@ export function GreetingHeader({
             style={[
               styles.checkCircle,
               {
-                backgroundColor: isNegativeBalance ? palette.dangerSoft : palette.successSoft,
+                backgroundColor: isWarning ? palette.dangerSoft : palette.successSoft,
               },
             ]}
           >
-            {isNegativeBalance ? (
+            {isWarning ? (
               <Text style={[styles.checkIcon, { color: palette.dangerText }]}>!</Text>
             ) : (
               <AppIcon name="check" size={14} color={palette.successText} />
@@ -175,16 +186,16 @@ export function GreetingHeader({
             <Text
               style={[
                 styles.statusTitle,
-                { color: isNegativeBalance ? palette.dangerText : palette.successText },
+                { color: isWarning ? palette.dangerText : palette.successText },
               ]}
+              testID="balance-status"
             >
-              {isNegativeBalance
-                ? 'Số dư âm — cần đối soát thu chi'
-                : 'Bạn đang chi tiêu rất hợp lý'}
+              {status}
             </Text>
             <Text style={[styles.statusSubtitle, { color: palette.subtle }]}>
-              Còn {daysLeft} ngày trong tháng (tính cả hôm nay)
+              Còn {daysLeft} ngày {payday === 1 ? 'trong tháng' : 'đến kỳ lương'} (tính cả hôm nay)
             </Text>
+            <Text style={[styles.statusSubtitle, { color: palette.subtle }]}>Đã trừ tiền trong heo và khoản cố định.</Text>
           </View>
         </View>
       </View>

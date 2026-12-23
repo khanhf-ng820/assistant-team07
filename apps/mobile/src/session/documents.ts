@@ -1,6 +1,7 @@
 import type { LocalLedgerSnapshot } from '../context/LedgerContext';
 import { EMPTY_PLANNER_DATA, type PlannerData } from '../planner/types';
 import type { StudentProfileData } from '../profile/studentProfile';
+import { type DayCloseState, EMPTY_DAY_CLOSE } from '../savings/dayClose';
 import { parseLocalDate } from '../savings/goal';
 import { CATEGORIES } from '../types/transaction';
 
@@ -13,6 +14,7 @@ export interface SessionDocument {
   /** Limits for single days (YYYY-MM-DD). Missing in documents saved by earlier versions, as is the bubble. */
   readonly dayLimits?: Readonly<Record<string, number>>;
   readonly assistantBubble?: AssistantBubbleSettings;
+  readonly dayClose?: DayCloseState;
 }
 
 export interface AssistantBubbleSettings {
@@ -23,6 +25,8 @@ export interface AssistantBubbleSettings {
 }
 
 export const DEFAULT_ASSISTANT_BUBBLE: AssistantBubbleSettings = { visible: true, side: 'right', offset: 0.96 };
+
+export { EMPTY_DAY_CLOSE };
 
 export const EMPTY_SESSION: SessionDocument = {
   version: 1, profile: null, signedIn: false, dailySpendTargetVnd: null,
@@ -36,6 +40,7 @@ const isBoolean: Check = (value) => typeof value === 'boolean';
 const isDate: Check = (value) => typeof value === 'string' && parseLocalDate(value) !== null;
 const isCategory: Check = (value) => typeof value === 'string' && Object.hasOwn(CATEGORIES, value);
 const isWeekday: Check = (value) => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 6;
+const isMonthDay: Check = (value) => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 31;
 const oneOf = (...options: unknown[]): Check => (value) => options.includes(value);
 const nullable = (check: Check): Check => (value) => value === null || check(value);
 const optional = (check: Check): Check => (value) => value === undefined || check(value);
@@ -48,20 +53,28 @@ const isProfile = shape({
   fullName: isString, schoolSubtitle: isString, birthDate: isString, occupation: isString,
   monthlyIncomeVnd: isNumber, primaryIncomeSource: isString,
 });
+const isAmountByDate: Check = (value) =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) &&
+  Object.entries(value).every(([date, amount]) => isDate(date) && isNumber(amount));
+const isDayResult = shape({
+  date: isDate, status: oneOf('saved', 'short', 'none', 'no_goal'), amountVnd: isNumber, targetVnd: isNumber,
+});
 const isSession = shape({
   version: oneOf(1), profile: nullable(isProfile), signedIn: isBoolean, dailySpendTargetVnd: nullable(isNumber),
-  dayLimits: optional(
-    (value) =>
-      typeof value === 'object' && value !== null && !Array.isArray(value) &&
-      Object.entries(value).every(([date, amount]) => isDate(date) && isNumber(amount))
-  ),
+  dayLimits: optional(isAmountByDate),
   assistantBubble: optional(shape({ visible: isBoolean, side: oneOf('left', 'right'), offset: isNumber })),
+  dayClose: optional(
+    shape({
+      autoSave: nullable(isBoolean), closedThrough: nullable(isDate), limits: isAmountByDate,
+      unseen: listOf(isDayResult), pending: listOf(isDayResult),
+    })
+  ),
 });
 
 const isKind = oneOf('expense', 'income');
 const isTransaction = shape({
   id: isString, amount: isNumber, kind: optional(isKind), categoryId: isCategory, date: isDate, note: isString,
-  time: isString, createdAt: isString,
+  time: isString, createdAt: isString, fixed: optional(isBoolean),
 });
 const isLedger = shape({
   version: oneOf(1),
@@ -100,13 +113,14 @@ const isPlanner = shape({
   plans: listOf(
     shape({
       id: isString, title: isString, kind: isKind, categoryId: isCategory, amountVnd: isNumber, startDate: isDate,
-      endDate: isDate, weekdays: listOf(isWeekday), source: oneOf('user', 'chat', 'voice', 'habit'),
+      endDate: isDate, weekdays: listOf(isWeekday), monthDay: optional(isMonthDay), source: oneOf('user', 'chat', 'voice', 'habit'),
       skippedDates: listOf(isDate), postedDates: listOf(isDate), largeAmountConfirmed: optional(isBoolean),
     })
   ),
   forgottenKeys: listOf(isString),
   resolvedSuggestions: listOf(isString),
   lastAnalyzedAt: nullable(isString),
+  hasFixedItems: optional(isBoolean),
 });
 
 /**

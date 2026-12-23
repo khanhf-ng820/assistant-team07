@@ -14,6 +14,8 @@ export interface EntryInput {
   readonly note: string;
   readonly date: string;
   readonly time?: string;
+  /** Monthly pay or a monthly bill. */
+  readonly fixed?: boolean;
   /** The student saw the large-amount warning and confirmed again. */
   readonly confirmLargeAmount?: boolean;
 }
@@ -57,6 +59,7 @@ export function useRecordEntry(): (entry: EntryInput) => Promise<WriteResult> {
     if (!currentAuth?.isApiConfigured) {
       currentLedger.addTransaction({
         id: entry.key, kind: entry.kind, amount: entry.amountVnd, categoryId, note: entry.note, date: entry.date, time,
+        ...(entry.fixed ? { fixed: true } : {}),
       });
       return { ok: true };
     }
@@ -65,12 +68,14 @@ export function useRecordEntry(): (entry: EntryInput) => Promise<WriteResult> {
         kind: entry.kind, amount: entry.amountVnd, category: categoryId, note: entry.note, date: entry.date,
         idempotency_key: entry.key,
         ...(entry.confirmLargeAmount ? { confirm_large_amount: true } : {}),
+        ...(entry.fixed ? { is_fixed: true } : {}),
       });
       currentLedger.addConfirmedExpense(saved, { time });
     } catch (error) {
       return toWriteFailure(error, 'Chưa lưu được khoản này. Vui lòng thử lại.');
     }
-    if (entry.kind === 'income') await latest.current.ledger?.refreshBudgetAndGoal();
+    // A paid bill also leaves the protected money, which only the server's summary shows.
+    if (entry.kind === 'income' || entry.fixed) await latest.current.ledger?.refreshBudgetAndGoal();
     return { ok: true };
   }, []);
 }

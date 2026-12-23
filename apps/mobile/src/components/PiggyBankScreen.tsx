@@ -13,8 +13,10 @@ import { PiggyIllustration, PiggyMascot } from './PiggyIllustration';
 import { SavingsHistory } from './savings/SavingsHistory';
 import { SavingsPlanCard } from './savings/SavingsPlanCard';
 import { useMovementKey } from './savings/useMovementKey';
+import { AutoSaveCard } from './savings/AutoSaveCard';
 import { WithdrawSavingsModal } from './savings/WithdrawSavingsModal';
 import { VndAmountInput } from './VndAmountInput';
+import { useOptionalDayClose } from '../savings/DayCloseContext';
 import { buildSavingsPlan } from '../savings/plan';
 
 type Props = { today?: string; onOpenFinancialSetup?: () => void; isFocused?: boolean };
@@ -30,7 +32,6 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
     safeToSpend,
     protectedFunds,
     savingsAllocated,
-    savingsReserved,
     unpaidCommitments,
     spentToday,
     dailyBudgetLimit,
@@ -45,6 +46,7 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
     savingsMovements,
     refreshSavingsMovements,
     savingsHistoryError,
+    payCycle,
   } = useLedger();
   const [allocating, setAllocating] = useState(false);
   /** Amount the form starts with, when the student taps "Cất phần của hôm nay". */
@@ -54,6 +56,7 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
   useEffect(() => {
     if (isFocused) void refreshSavingsMovements();
   }, [isFocused, refreshSavingsMovements]);
+  const dayClose = useOptionalDayClose();
   const { palette } = useThemeMode();
   const styles = useMemo(() => makeStyles(palette), [palette]);
 
@@ -70,7 +73,7 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
   const plan = activeGoal
     ? buildSavingsPlan({
         targetVnd: activeGoal.target_amount, savedVnd, deadline: activeGoal.deadline, today: effectiveToday,
-        movements: savingsMovements ?? [],
+        movements: savingsMovements ?? [], monthStart: payCycle.start,
       })
     : null;
   const startSaving = (amountVnd: number | null) => {
@@ -145,8 +148,8 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
               <View style={styles.pig}><PiggyIllustration progress={percent} animate={isFocused} width={160} height={112} /></View>
               <View style={styles.savedRow}>
                 <View style={styles.savedColumn}>
-                  <Text style={styles.saved}>{formatVnd(savedVnd)}</Text>
-                  <Text style={styles.caption}>Đã tiết kiệm được</Text>
+                  <Text style={styles.saved} testID="piggy-protected-total">{isBudgetAvailable ? formatVnd(protectedFunds) : UNAVAILABLE_VALUE}</Text>
+                  <Text style={styles.caption}>Heo đang giữ</Text>
                 </View>
                 <View style={styles.percentColumn}>
                   <Text style={styles.percent}>{percent}%</Text>
@@ -163,8 +166,11 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
                 <View style={[styles.fill, { width: `${percent}%` }]} />
               </View>
               <Text style={styles.body}>
-                trên mục tiêu {formatVnd(activeGoal.target_amount)} · hạn {formatShortDate(activeGoal.deadline)}
+                Tiết kiệm {formatVnd(savedVnd)} trên mục tiêu {formatVnd(activeGoal.target_amount)} · hạn {formatShortDate(activeGoal.deadline)}
               </Text>
+              {isBudgetAvailable && unpaidCommitments > 0 ? (
+                <Text style={styles.body} testID="piggy-bills">Khoản cố định chưa trả {formatVnd(unpaidCommitments)}</Text>
+              ) : null}
             </View>
 
             <View style={styles.goalActions}>
@@ -211,9 +217,12 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
           </View>
         )}
 
+        {activeGoal && dayClose ? <AutoSaveCard dayClose={dayClose} /> : null}
+
         {activeGoal && plan ? (
           <SavingsPlanCard
             plan={plan}
+            isAutomatic={dayClose?.autoSave === true}
             deadline={activeGoal.deadline}
             isTodayKnown={savingsMovements !== null && savingsHistoryError === null}
             dailyLimitVnd={shown(dailyBudgetLimit)}
@@ -227,15 +236,6 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
           <Metric label="Tiền còn lại (Safe-to-Spend)" shortLabel="Tiền còn lại" value={shown(safeToSpend)} icon="wallet" tone={palette.primary} />
           <Metric label="Tiền đã chi hôm nay" shortLabel="Đã chi" value={shown(spentToday)} icon="receipt" tone={palette.warningText} />
           <Metric label="Hạn mức trong ngày" shortLabel="Hạn mức" value={shown(dailyBudgetLimit)} icon="target" tone={palette.accentPurple} />
-        </View>
-
-        <Text accessibilityRole="header" style={styles.heading}>Quỹ được bảo vệ</Text>
-        <View testID="protected-funds-card" style={styles.protectedCard}>
-          <BreakdownRow label="Đã đút heo" value={shown(savingsAllocated)} />
-          <BreakdownRow label="Dự phòng tiết kiệm kỳ này" value={shown(savingsReserved)} />
-          <BreakdownRow label="Khoản cố định chưa thanh toán" value={shown(unpaidCommitments)} />
-          <View style={styles.divider} />
-          <BreakdownRow label="Tổng quỹ được bảo vệ" value={shown(protectedFunds)} emphasize />
         </View>
 
         {activeGoal ? (
@@ -256,7 +256,6 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
           goalTitle={activeGoal.title}
           allocatablePoolVnd={allocatablePoolVnd}
           safeToSpendVnd={safeToSpend}
-          savingsReservedVnd={savingsReserved}
           initialVnd={suggestedVnd}
           onCancel={() => setAllocating(false)}
           onConfirm={handleAllocate}
@@ -285,7 +284,6 @@ function AllocateSavingsModal({
   goalTitle,
   allocatablePoolVnd,
   safeToSpendVnd,
-  savingsReservedVnd,
   initialVnd,
   onCancel,
   onConfirm,
@@ -293,7 +291,6 @@ function AllocateSavingsModal({
   goalTitle: string;
   allocatablePoolVnd: number;
   safeToSpendVnd: number;
-  savingsReservedVnd: number;
   initialVnd: number | null;
   onCancel: () => void;
   onConfirm: (amountVnd: number, key: string) => Promise<GoalSaveResult>;
@@ -360,8 +357,8 @@ function AllocateSavingsModal({
             Khả dụng để đút heo: {formatVnd(allocatablePoolVnd)}
           </Text>
           <Text style={styles.caption}>
-            {safeToSpendVnd + savingsReservedVnd === allocatablePoolVnd
-              ? `(Safe-to-Spend ${formatVnd(safeToSpendVnd)} + dự phòng tiết kiệm ${formatVnd(savingsReservedVnd)})`
+            {safeToSpendVnd === allocatablePoolVnd
+              ? 'Bằng số tiền còn chi được đến hết tháng.'
               : 'Giới hạn bởi tiền mặt còn lại sau khoản cố định và tiền đã đút heo.'}
           </Text>
 
@@ -439,25 +436,6 @@ function Metric({ label, shortLabel, value, icon, tone }: { label: string; short
       <View style={[styles.metricIcon, { backgroundColor: palette.primaryTint }]}><AppIcon name={icon} color={tone} size={17} /></View>
       <Text style={[styles.caption, { color: tone }]} numberOfLines={1}>{shortLabel}</Text>
       <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{value === null ? UNAVAILABLE_VALUE : formatVnd(value)}</Text>
-    </View>
-  );
-}
-
-function BreakdownRow({
-  label,
-  value,
-  emphasize = false,
-}: {
-  label: string;
-  value: number | null;
-  emphasize?: boolean;
-}) {
-  const { palette } = useThemeMode();
-  const styles = useMemo(() => makeStyles(palette), [palette]);
-  return (
-    <View accessibilityLabel={`${label}: ${value === null ? UNAVAILABLE_LABEL : formatVnd(value)}`} style={styles.breakdownRow}>
-      <Text style={emphasize ? styles.breakdownLabelBold : styles.breakdownLabel}>{label}</Text>
-      <Text style={emphasize ? styles.breakdownValueBold : styles.breakdownValue}>{value === null ? UNAVAILABLE_VALUE : formatVnd(value)}</Text>
     </View>
   );
 }

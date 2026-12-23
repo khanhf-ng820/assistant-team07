@@ -14,6 +14,8 @@ import { AppIcon, CATEGORY_ICONS, type AppIconName } from '../AppIcon';
 import { SolutionPanel } from '../solutions/SolutionPanel';
 import { HabitSuggestionList } from '../planner/HabitSuggestionList';
 import { PlanPostingNotice } from '../planner/PlanPostingNotice';
+import { DayCloseNotice } from '../savings/DayCloseNotice';
+import { useOptionalDayClose } from '../../savings/DayCloseContext';
 import { PressableScale } from '../PressableScale';
 
 export interface HomeAiHubSectionProps {
@@ -57,7 +59,10 @@ export function HomeAiHubSection({
   const dailySpendable = Math.max(0, Math.min(remainingToday, ledger?.safeToSpend ?? remainingToday));
   const isBudgetAvailable = ledger?.isBudgetAvailable ?? true;
   const activeGoal = ledger?.activeGoal ?? null;
-  const piggyBankVnd = activeGoal?.allocated_amount ?? ledger?.savingsAllocated ?? 0;
+  const dayClose = useOptionalDayClose();
+  /** Everything the jar protects: savings and the bills still to be paid. */
+  const piggyBankVnd = ledger?.protectedFunds ?? 0;
+  const savedVnd = activeGoal?.allocated_amount ?? 0;
 
   const recentTransactions = useMemo(() => {
     const source = ledger?.historyTransactions ?? ledger?.transactions ?? [];
@@ -77,14 +82,14 @@ export function HomeAiHubSection({
       return `Hôm nay bạn đã vượt hạn mức ${formatVND(Math.abs(remainingToday))}. Hãy ưu tiên các khoản thiết yếu trong phần còn lại của ngày.`;
     }
     if (activeGoal && activeGoal.target_amount > 0) {
-      const goalPct = progressPercent(activeGoal.target_amount, piggyBankVnd);
+      const goalPct = progressPercent(activeGoal.target_amount, savedVnd);
       if (goalPct >= 100) {
         return `Bạn đã để dành đủ cho mục tiêu "${activeGoal.title}". Hôm nay còn ${formatVND(dailySpendable)} để chi. Đặt mục tiêu mới để tiếp tục nhé.`;
       }
       return `Còn ${formatVND(dailySpendable)} cho chi tiêu hôm nay. Giữ nhịp hiện tại giúp bạn tiến gần mục tiêu "${activeGoal.title}" (${goalPct}%).`;
     }
     return `Còn ${formatVND(dailySpendable)} cho chi tiêu hôm nay. Hãy thiết lập mục tiêu Heo đất để AI theo dõi tiến độ tiết kiệm.`;
-  }, [activeGoal, dailySpendable, isBudgetAvailable, piggyBankVnd, remainingToday]);
+  }, [activeGoal, dailySpendable, isBudgetAvailable, remainingToday, savedVnd]);
 
   const quickActions: readonly {
     key: string;
@@ -129,7 +134,7 @@ export function HomeAiHubSection({
   ];
 
   const progress = activeGoal && activeGoal.target_amount > 0
-    ? progressPercent(activeGoal.target_amount, piggyBankVnd)
+    ? progressPercent(activeGoal.target_amount, savedVnd)
     : null;
 
   return (
@@ -247,6 +252,7 @@ export function HomeAiHubSection({
             <AppIcon name="chevronRight" color={palette.muted} size={13} />
           </PressableScale>
         </View>
+        <DayCloseNotice dayClose={dayClose} />
         {planner ? <PlanPostingNotice planner={planner} /> : null}
         {planner && planner.suggestions.length > 0 ? (
           <View style={styles.suggestions} testID="hub-habit-suggestions">

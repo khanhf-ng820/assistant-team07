@@ -9,6 +9,7 @@ Architecture Note:
 
 from __future__ import annotations
 
+import calendar
 from dataclasses import dataclass, field, replace
 import datetime as dt
 import threading
@@ -49,16 +50,18 @@ def get_current_date() -> dt.date:
     return dt.datetime.now(LOCAL_TZ).date()
 
 
-def calculate_days_remaining_to_month_end(ref_date: dt.date) -> int:
-    """Derive remaining days inclusively from ref_date to the end of the month."""
-    year = ref_date.year
-    month = ref_date.month
-    if month == 12:
-        next_month = dt.date(year + 1, 1, 1)
-    else:
-        next_month = dt.date(year, month + 1, 1)
-    last_day_of_month = next_month - dt.timedelta(days=1)
-    return max(1, (last_day_of_month - ref_date).days + 1)
+def _payday_in(year: int, month: int, payday: int) -> dt.date:
+    """The payday of one month; a month without that day pays on its last day."""
+    return dt.date(year, month, min(payday, calendar.monthrange(year, month)[1]))
+
+
+def calculate_days_remaining(ref_date: dt.date, payday: int = 1) -> int:
+    """Days left in the financial month, ref_date included. It ends the day before the next payday."""
+    next_payday = _payday_in(ref_date.year, ref_date.month, payday)
+    if next_payday <= ref_date:
+        year, month = (ref_date.year + 1, 1) if ref_date.month == 12 else (ref_date.year, ref_date.month + 1)
+        next_payday = _payday_in(year, month, payday)
+    return (next_payday - ref_date).days
 
 
 class IdempotencyConflictError(Exception):
@@ -136,6 +139,7 @@ class _OwnerLedger:
     opening_balance: int = 0
     unpaid_commitments: int = 0
     savings_reserved: int = 0
+    payday: int = 1
     savings_movements: list[dict] = field(default_factory=list)
     habit_dismissed_until: dict[HabitKey, dt.date] = field(default_factory=dict)
     habit_confirmations: dict[str, str] = field(default_factory=dict)
@@ -196,6 +200,7 @@ class InMemoryRepository:
         opening_balance: int | None = None,
         unpaid_commitments: int | None = None,
         savings_reserved: int | None = None,
+        payday: int | None = None,
     ) -> None:
         owner_id = _require_owner_id(user_id)
         with self._lock:
@@ -209,6 +214,9 @@ class InMemoryRepository:
                 changed = True
             if savings_reserved is not None:
                 ledger.savings_reserved = savings_reserved
+                changed = True
+            if payday is not None:
+                ledger.payday = payday
                 changed = True
             if changed:
                 ledger.revision += 1
@@ -305,9 +313,13 @@ class InMemoryRepository:
             "category": data.category,
             "date": data.date,
             "note": data.note,
+            "is_fixed": data.is_fixed,
             "idempotency_key": data.idempotency_key,
             "created_at": now,
         }
+        if data.is_fixed and data.kind == "expense":
+            # The bill was protected until now. Both change together, so it is never counted twice.
+            ledger.unpaid_commitments -= min(data.amount, ledger.unpaid_commitments)
         ledger.transactions[tx_id] = record
         ledger.idempotency_map[data.idempotency_key] = tx_id
         ledger.revision += 1
@@ -327,6 +339,7 @@ class InMemoryRepository:
                 "category": tx.category,
                 "date": tx.date,
                 "note": tx.note,
+                "is_fixed": tx.is_fixed,
                 "idempotency_key": tx.idempotency_key,
                 "created_at": tx.created_at,
             }
@@ -709,8 +722,8 @@ class InMemoryRepository:
 
         return self._format_goal(snapshot, current_date)
 
-    def list_savings_movements(self, user_id: str, limit: int = 100) -> list[SavingsMovementResponse]:
-        """Return deposits and withdrawals, newest first."""
+    def list_savings_movements(self, user_id: str, limit: int = 400) -> list[SavingsMovementResponse]:
+        """Return deposits and withdrawals, newest first. A year of daily deposits fits, so a streak does too."""
         owner_id = _require_owner_id(user_id)
         with self._lock:
             ledger = self._ledgers.get(owner_id)
@@ -830,6 +843,7 @@ class InMemoryRepository:
                 commitments = 0
                 reserved = 0
                 savings_allocated = 0
+                payday = 1
                 revision = 0
             else:
                 all_tx = [dict(t) for t in ledger.transactions.values()]
@@ -837,13 +851,13 @@ class InMemoryRepository:
                 commitments = ledger.unpaid_commitments
                 reserved = ledger.savings_reserved
                 savings_allocated = active_goal["allocated_amount"] if active_goal else 0
+                payday = ledger.payday
                 revision = ledger.revision
 
-            # Derive effective remaining days to month-end inclusively
             if days_remaining is not None:
                 effective_days = days_remaining
             else:
-                effective_days = calculate_days_remaining_to_month_end(current_date)
+                effective_days = calculate_days_remaining(current_date, payday)
 
         # Derive cash
         total_income = sum(t["amount"] for t in all_tx if t["kind"] == "income")
@@ -858,9 +872,11 @@ class InMemoryRepository:
             savings_reserved=reserved,
         )
 
-        # Spending recorded for today
+        # Fixed bills were set aside before their day, so they are not part of the day's spending
         spent_today = sum(
-            t["amount"] for t in all_tx if t["kind"] == "expense" and t["date"] == current_date
+            t["amount"]
+            for t in all_tx
+            if t["kind"] == "expense" and t["date"] == current_date and not t["is_fixed"]
         )
 
         # Compute start-of-day figure from unclamped discretionary_raw + spent_today
@@ -886,6 +902,7 @@ class InMemoryRepository:
             safe_to_spend=sts.safe_to_spend,
             funding_shortfall=sts.funding_shortfall,
             days_remaining=effective_days,
+            payday=payday,
             daily_budget=recovery.initial_daily_allowance,
             spent_today=spent_today,
             remaining_today=recovery.remaining_today,

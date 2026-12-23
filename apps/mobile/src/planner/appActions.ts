@@ -1,9 +1,11 @@
 import type { ChatAction } from '../api/contracts';
 import { addDays, parseLocalDate } from '../savings/goal';
+import type { DayResult } from '../savings/dayClose';
 import { dailyNeedChange } from '../savings/plan';
 import { formatShortDate, formatVND } from '../types/transaction';
 import type { AppAction, RecordedEntry } from './commands';
-import { countOccurrences, habitKey } from './engine';
+import { countOccurrences, habitKey, isPlannedOn } from './engine';
+import { changeFixedItem, type FixedItem, type FixedItemDraft, SALARY_TITLE } from './fixedItems';
 import { type AppRoute, openScreen, ROUTE_LABELS } from './routes';
 import {
   ALL_WEEKDAYS, type Habit, type HabitDraft, type PartOfDay, type PlanDraft, type PlannedEntry, type Weekday,
@@ -21,6 +23,8 @@ export interface MoneyContext {
   readonly savedVnd: number;
   /** Null while the history of savings has not been read. */
   readonly savedTodayVnd: number | null;
+  /** What is left until the next payday; below zero when savings and bills hold more than there is. */
+  readonly remainingVnd?: number;
   /** The most that can still be put into savings. */
   readonly allocatableVnd: number;
   readonly safeToSpendVnd: number;
@@ -33,6 +37,14 @@ export interface ActionContext {
   readonly today: string;
   readonly habits: readonly Habit[];
   readonly plans?: readonly PlannedEntry[];
+  /** Monthly pay and bills. */
+  readonly fixedItems?: readonly FixedItem[];
+  readonly payday?: number;
+  /** Each day's share goes into the jar by itself. */
+  readonly autoSave?: boolean | null;
+  /** The oldest day that waits for the student to decide about its rest. */
+  readonly shortDay?: DayResult | null;
+  readonly profile?: { readonly fullName: string; readonly schoolSubtitle: string; readonly occupation: string } | null;
   /** Newest first. */
   readonly entries?: readonly RecordedEntry[];
   readonly money?: MoneyContext | null;
@@ -132,15 +144,100 @@ function describeDayLimit(action: Extract<AppAction, { type: 'set_day_limit' }>,
   };
 }
 
+function describeFixedItem({ draft, itemId }: Extract<AppAction, { type: 'set_fixed_item' }>, context: ActionContext): ActionSummary {
+  const isPay = draft.kind === 'income';
+  const before = context.fixedItems?.find((item) => (isPay ? item.kind === 'income' : item.id === itemId));
+  const isPaid = Boolean(
+    before && !isPay && before.monthDay !== draft.monthDay &&
+      changeFixedItem(before, draft, context.today, context.payday ?? 1).skippedDates.length > before.skippedDates.length
+  );
+  return {
+    heading: isPay ? 'Lương hằng tháng' : `Khoản cố định: ${draft.title}`,
+    rows: [
+      { label: 'Mỗi tháng', value: change(before && formatVND(before.amountVnd), formatVND(draft.amountVnd)) },
+      { label: isPay ? 'Ngày nhận' : 'Ngày trừ', value: change(before && `Ngày ${before.monthDay}`, `Ngày ${draft.monthDay}`) },
+      isPay
+        ? { label: 'Kết quả', value: `Tháng tài chính bắt đầu từ ngày ${draft.monthDay}` }
+        : { label: 'Kết quả', value: isPaid ? 'Tháng này đã trả, tính từ tháng sau' : 'Tự ghi vào sổ, không tính vào ngân sách ngày' },
+    ],
+    confirmLabel: 'Lưu', doneLabel: isPay ? 'Đã đặt ngày lương' : 'Đã lưu khoản cố định',
+  };
+}
+
 export function describeAction(action: AppAction, context: ActionContext): ActionSummary {
   switch (action.type) {
     case 'set_theme':
-      return { heading: action.mode === 'dark' ? 'Giao diện tối' : 'Giao diện sáng', rows: [], confirmLabel: 'Đổi lại', doneLabel: 'Đã đổi' };
+      return { heading: action.mode === 'dark' ? 'Giao diện tối' : 'Giao diện sáng', rows: [], confirmLabel: 'Đổi giao diện', doneLabel: 'Đã đổi giao diện' };
     case 'set_bubble':
       return {
         heading: action.visible ? 'Hiện bong bóng trợ lý' : 'Ẩn bong bóng trợ lý',
         rows: action.visible ? [] : [{ label: 'Bật lại', value: 'Hồ sơ → Cài đặt' }],
         confirmLabel: 'Áp dụng', doneLabel: 'Đã đổi',
+      };
+    case 'set_balance_visible':
+      return { heading: action.visible ? 'Hiện số dư' : 'Ẩn số dư', rows: [], confirmLabel: 'Áp dụng', doneLabel: 'Đã đổi' };
+    case 'set_notifications':
+      return {
+        heading: action.enabled ? 'Bật thông báo' : 'Tắt thông báo',
+        rows: action.enabled ? [{ label: 'Lưu ý', value: 'Điện thoại có thể hỏi quyền thông báo' }] : [],
+        confirmLabel: 'Áp dụng', doneLabel: 'Đã đổi',
+      };
+    case 'set_reminder_time':
+      return {
+        heading: 'Đổi giờ nhắc buổi tối',
+        rows: [{ label: 'Giờ nhắc', value: `${String(action.hour).padStart(2, '0')}:${String(action.minute).padStart(2, '0')}` }],
+        confirmLabel: 'Lưu giờ nhắc', doneLabel: 'Đã đổi giờ nhắc',
+      };
+    case 'set_habit_active':
+      return {
+        heading: `${action.active ? 'Nhắc lại' : 'Tạm dừng'} thói quen: ${action.title}`,
+        rows: [{ label: 'Kết quả', value: action.active ? 'CARENTA gợi ý lại khoản này' : 'Vẫn giữ thói quen nhưng chưa gợi ý' }],
+        confirmLabel: 'Áp dụng', doneLabel: 'Đã đổi',
+      };
+    case 'answer_short_day': {
+      const day = context.shortDay;
+      return {
+        heading: action.answer === 'save' ? 'Đút hết phần dư vào heo' : 'Để phần dư chi tiêu',
+        rows: day
+          ? [
+              { label: 'Ngày', value: formatShortDate(day.date) },
+              { label: 'Phần dư', value: formatVND(day.amountVnd) },
+              { label: 'Chuỗi', value: action.answer === 'save' ? 'Được giữ' : 'Ngày đó mất chuỗi' },
+            ]
+          : [],
+        confirmLabel: 'Xác nhận', doneLabel: 'Đã xong',
+        ...(day ? {} : { warning: 'Hiện không có ngày nào đang chờ bạn quyết định.', blocked: true }),
+      };
+    }
+    case 'set_auto_save':
+      return {
+        heading: action.enabled ? 'Bật tự động đút heo' : 'Tắt tự động đút heo',
+        rows: [{ label: 'Kết quả', value: action.enabled ? 'Hết ngày còn dư thì cất đúng mục tiêu ngày' : 'Bạn tự đút heo, ngày không đút sẽ mất chuỗi' }],
+        confirmLabel: 'Áp dụng', doneLabel: 'Đã đổi',
+      };
+    case 'set_profile':
+      return {
+        heading: 'Đổi hồ sơ',
+        rows: [
+          ...(action.fullName ? [{ label: 'Họ tên', value: change(context.profile?.fullName, action.fullName) }] : []),
+          ...(action.school ? [{ label: 'Trường, lớp', value: change(context.profile?.schoolSubtitle, action.school) }] : []),
+          ...(action.occupation ? [{ label: 'Công việc', value: change(context.profile?.occupation, action.occupation) }] : []),
+        ],
+        confirmLabel: 'Lưu hồ sơ', doneLabel: 'Đã đổi hồ sơ',
+      };
+    case 'set_fixed_item':
+      return describeFixedItem(action, context);
+    case 'remove_fixed_item':
+      return {
+        heading: `Xóa khoản cố định: ${action.title}`,
+        rows: [{ label: 'Kết quả', value: 'Các tháng sau không tự trừ nữa' }],
+        confirmLabel: 'Xóa', doneLabel: 'Đã xóa khoản cố định',
+      };
+    case 'skip_plan_day':
+      return {
+        heading: `Bỏ một ngày: ${action.title}`,
+        rows: [{ label: 'Ngày', value: dayLabel(action.date, context.today) }],
+        confirmLabel: 'Bỏ ngày này', doneLabel: 'Đã bỏ ngày này',
       };
     case 'set_day_limit':
       return describeDayLimit(action, context);
@@ -292,12 +389,6 @@ export function introduceAction(action: AppAction): string {
       return 'Mình đặt lịch như sau, đến ngày sẽ tự ghi vào sổ. Bạn xem lại nhé.';
     case 'remove_habit':
       return 'Bạn muốn mình quên thói quen này?';
-    case 'set_theme':
-      return action.mode === 'dark' ? 'Mình đã chuyển sang giao diện tối.' : 'Mình đã chuyển sang giao diện sáng.';
-    case 'set_bubble':
-      return action.visible
-        ? 'Mình đã hiện lại bong bóng trợ lý.'
-        : 'Mình đã ẩn bong bóng. Bật lại trong Hồ sơ, mục Cài đặt, hoặc nhắn “hiện bong bóng”.';
     case 'set_day_limit':
       return 'Mình chỉ đổi hạn mức của ngày này, các ngày khác được tính lại. Bạn xem nhé.';
     case 'withdraw_savings':
@@ -315,7 +406,7 @@ const isDate = (value: string | null | undefined): value is string => Boolean(va
 /** Checks a proposal from Gemini again on the device; anything incomplete is dropped, not guessed. */
 export function fromChatAction(
   raw: ChatAction,
-  context: Pick<ActionContext, 'today' | 'habits' | 'plans' | 'entries'>
+  context: Pick<ActionContext, 'today' | 'habits' | 'plans' | 'entries' | 'fixedItems'>
 ): AppAction | null {
   const title = raw.title?.trim() ?? '';
   const amount = raw.amount ?? null;
@@ -359,6 +450,55 @@ export function fromChatAction(
           (!date || item.date === date)
       );
       return entry ? { type: 'remove_entry', entry } : null;
+    }
+    case 'set_theme':
+      return raw.theme ? { type: 'set_theme', mode: raw.theme } : null;
+    case 'set_bubble':
+      return typeof raw.enabled === 'boolean' ? { type: 'set_bubble', visible: raw.enabled } : null;
+    case 'set_balance_visible':
+      return typeof raw.enabled === 'boolean' ? { type: 'set_balance_visible', visible: raw.enabled } : null;
+    case 'set_auto_save':
+      return typeof raw.enabled === 'boolean' ? { type: 'set_auto_save', enabled: raw.enabled } : null;
+    case 'set_notifications':
+      return typeof raw.enabled === 'boolean' ? { type: 'set_notifications', enabled: raw.enabled } : null;
+    case 'set_reminder_time': {
+      const time = /^(\d{2}):(\d{2})$/.exec(raw.time ?? '');
+      if (!time || Number(time[1]) > 23 || Number(time[2]) > 59) return null;
+      return { type: 'set_reminder_time', hour: Number(time[1]), minute: Number(time[2]) };
+    }
+    case 'set_habit_active': {
+      const habit = context.habits.find((item) => habitKey(item.title) === habitKey(title));
+      if (!habit || typeof raw.enabled !== 'boolean') return null;
+      return { type: 'set_habit_active', habitId: habit.id, title: habit.title, active: raw.enabled };
+    }
+    case 'set_profile': {
+      const [fullName, school, occupation] = [raw.full_name, raw.school, raw.occupation].map((value) => value?.trim() || undefined);
+      if (!fullName && !school && !occupation) return null;
+      return { type: 'set_profile', ...(fullName ? { fullName } : {}), ...(school ? { school } : {}), ...(occupation ? { occupation } : {}) };
+    }
+    case 'set_fixed_item': {
+      const kind = raw.kind ?? 'expense';
+      const current = context.fixedItems?.find((item) =>
+        kind === 'income' ? item.kind === 'income' : item.kind === 'expense' && habitKey(item.title) === habitKey(title)
+      );
+      const amountVnd = amount ?? current?.amountVnd;
+      const monthDay = raw.day ?? current?.monthDay;
+      const name = current?.title ?? (title || (kind === 'income' ? SALARY_TITLE : ''));
+      if (!amountVnd || !monthDay || !name) return null;
+      const draft: FixedItemDraft = {
+        title: name, kind, amountVnd, monthDay, ...(kind === 'expense' ? { categoryId: raw.category ?? current?.categoryId ?? 'bills' } : {}),
+      };
+      return { type: 'set_fixed_item', draft, ...(current && kind === 'expense' ? { itemId: current.id } : {}) };
+    }
+    case 'remove_fixed_item': {
+      const item = context.fixedItems?.find((entry) => entry.kind === 'expense' && habitKey(entry.title) === habitKey(title));
+      return item ? { type: 'remove_fixed_item', itemId: item.id, title: item.title } : null;
+    }
+    case 'skip_plan_day': {
+      const date = isDate(raw.start_date) ? raw.start_date : null;
+      const plan = context.plans?.find((item) => habitKey(item.title) === habitKey(title));
+      if (!plan || !date || date < context.today || !isPlannedOn(plan, date)) return null;
+      return { type: 'skip_plan_day', planId: plan.id, title: plan.title, date };
     }
     case 'update_plan':
     case 'remove_plan': {

@@ -1160,7 +1160,6 @@ function VoiceCaptureModalBody({
       <KeyboardAvoidingView
         testID="voice-capture-sheet"
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        onStartShouldSetResponder={() => true}
         style={styles.sheetWrapper}
       >
         {flowState === 'recording' && !isCapturedFallback ? (

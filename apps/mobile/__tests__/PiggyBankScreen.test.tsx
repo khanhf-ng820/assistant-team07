@@ -207,7 +207,7 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
     expect(pigWaterPath(50, 0)).not.toBe(pigWaterPath(50, Math.PI));
   });
 
-  it('renders live server metrics and Protected Funds breakdown without demo data or fake history', async () => {
+  it('renders live server metrics and everything the jar protects without demo data or fake history', async () => {
     const runtime = makeRuntime();
     await render(
       <AuthProvider runtime={runtime}>
@@ -229,10 +229,10 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
     expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): 1.300.000 ₫')).toBeVisible();
     expect(screen.getByLabelText('Tiền đã chi hôm nay: 100.000 ₫')).toBeVisible();
     expect(screen.getByLabelText('Hạn mức trong ngày: 70.000 ₫')).toBeVisible();
-    expect(screen.getByLabelText('Đã đút heo: 1.000.000 ₫')).toBeVisible();
-    expect(screen.getByLabelText('Dự phòng tiết kiệm kỳ này: 200.000 ₫')).toBeVisible();
-    expect(screen.getByLabelText('Khoản cố định chưa thanh toán: 500.000 ₫')).toBeVisible();
-    expect(screen.getByLabelText('Tổng quỹ được bảo vệ: 1.700.000 ₫')).toBeVisible();
+    expect(screen.getByTestId('piggy-protected-total')).toHaveTextContent('1.700.000 ₫');
+    expect(screen.getByText(/Tiết kiệm 1\.000\.000 ₫ trên mục tiêu/)).toBeVisible();
+    expect(screen.getByTestId('piggy-bills')).toHaveTextContent('Khoản cố định chưa trả 500.000 ₫');
+    expect(screen.queryByText('Quỹ được bảo vệ')).toBeNull();
   });
 
   it('updates Safe-to-Spend, spent today, and daily budget immediately when expense or income is logged', async () => {
@@ -377,9 +377,8 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
         { today },
         { allowOfflineFallback: false }
       );
-      expect(screen.getByLabelText('Đã đút heo: 1.500.000 ₫')).toBeVisible();
-      expect(screen.getByLabelText('Dự phòng tiết kiệm kỳ này: 0 ₫')).toBeVisible();
-      expect(screen.getByLabelText('Tổng quỹ được bảo vệ: 2.000.000 ₫')).toBeVisible();
+      expect(screen.getByText(/Tiết kiệm 1\.500\.000 ₫ trên mục tiêu/)).toBeVisible();
+      expect(screen.getByTestId('piggy-protected-total')).toHaveTextContent('2.000.000 ₫');
       expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): 1.000.000 ₫')).toBeVisible();
       expect(screen.getByLabelText('Hạn mức trong ngày: 55.000 ₫')).toBeVisible();
     });
@@ -537,7 +536,6 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
     expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): chưa có dữ liệu')).toBeVisible();
     expect(screen.getByLabelText('Tiền đã chi hôm nay: chưa có dữ liệu')).toBeVisible();
     expect(screen.getByLabelText('Hạn mức trong ngày: chưa có dữ liệu')).toBeVisible();
-    expect(screen.getByLabelText('Tổng quỹ được bảo vệ: chưa có dữ liệu')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Mở thiết lập tài chính' })).toBeDisabled();
   });
 
@@ -944,16 +942,16 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
 
     await fireEvent.press(screen.getByTestId('mock-financial-setup'));
     await waitFor(() => expect(screen.getByText('Quỹ local')).toBeVisible());
-    expect(screen.getByLabelText('Tổng quỹ được bảo vệ: 666.680 ₫')).toBeVisible();
+    expect(screen.getByTestId('piggy-protected-total')).toHaveTextContent('0 ₫');
 
     await fireEvent.press(screen.getByRole('button', { name: 'Đút heo' }));
     await fireEvent.changeText(screen.getByLabelText('Số tiền đút heo'), '200000');
     await fireEvent.press(screen.getByRole('button', { name: 'Xác nhận đút heo' }));
 
     await waitFor(() => {
-      expect(screen.getByLabelText('Đã đút heo: 200.000 ₫')).toBeVisible();
+      expect(screen.getByText(/Tiết kiệm 200\.000 ₫ trên mục tiêu/)).toBeVisible();
       expect(screen.getByRole('progressbar')).toHaveAccessibilityValue({ now: 20 });
-      expect(screen.getByLabelText('Tổng quỹ được bảo vệ: 666.680 ₫')).toBeVisible();
+      expect(screen.getByTestId('piggy-protected-total')).toHaveTextContent('200.000 ₫');
     });
   });
 

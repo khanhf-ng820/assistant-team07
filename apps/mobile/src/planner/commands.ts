@@ -1,8 +1,10 @@
 import { addDays } from '../savings/goal';
 import type { CategoryId, TransactionKind } from '../types/transaction';
-import { habitKey } from './engine';
+import { habitKey, isPlannedOn } from './engine';
+import type { FixedItem } from './fixedItems';
 import { type MoneyAction, readMoneyCommand } from './moneyCommands';
 import { type AppRoute, type NavigateAction, openScreen } from './routes';
+import { readFixedCommand, readGoalName, readProfileChange, readSetting, type SettingAction } from './settingCommands';
 import { ALL_WEEKDAYS, type Habit, type HabitDraft, type PlanDraft, type PlannedEntry } from './types';
 import {
   type AmountMatch,
@@ -19,12 +21,13 @@ import {
 /** Words that ask for a goal change rather than name it, typed with or without accents ("Hàn Quốc" is not "hạn"). */
 const GOAL_WORDS = /(?<![\p{L}\d])(?:mục tiêu|muc tieu|tiết kiệm|tiet kiem|để dành|de danh|tăng|tang|giảm|giam|đổi|doi|sửa|sua|thành|thanh(?! to[aá]n)|số tiền|so tien|hạn|han|trước|truoc)(?![\p{L}\d])/giu;
 
-/** Something the assistant can do in the app. Everything except the instant ones in `ACTION_META` needs a tap to apply. */
+/** Something the assistant can do in the app. Everything except opening a screen needs a tap to apply. */
 export type AppAction =
   | NavigateAction
   | MoneyAction
-  | { readonly type: 'set_theme'; readonly mode: 'light' | 'dark' }
-  | { readonly type: 'set_bubble'; readonly visible: boolean }
+  | SettingAction
+  | { readonly type: 'set_habit_active'; readonly habitId: string; readonly title: string; readonly active: boolean }
+  | { readonly type: 'skip_plan_day'; readonly planId: string; readonly title: string; readonly date: string }
   | { readonly type: 'update_plan'; readonly planId: string; readonly draft: PlanDraft }
   | { readonly type: 'remove_plan'; readonly planId: string; readonly title: string }
   | { readonly type: 'remove_entry'; readonly entry: RecordedEntry }
@@ -60,6 +63,7 @@ export interface CommandContext {
   readonly today: string;
   readonly habits: readonly Habit[];
   readonly plans?: readonly PlannedEntry[];
+  readonly fixedItems?: readonly FixedItem[];
   /** Newest first. */
   readonly entries?: readonly RecordedEntry[];
 }
@@ -108,19 +112,6 @@ function findMentioned<T extends { readonly title: string }>(folded: string, ite
   const text = ` ${folded.replace(/[^a-z0-9]+/g, ' ')} `;
   const matches = items.filter((item) => habitKey(item.title) && text.includes(` ${habitKey(item.title)} `));
   return matches.sort((a, b) => b.title.length - a.title.length)[0] ?? null;
-}
-
-/** "Ẩn bong bóng", "bật chế độ tối": settings of the app itself. */
-function readSetting(folded: string): AppAction | null {
-  if (has(folded, 'bong bong|nut (?:tro ly|noi)|tro ly noi')) {
-    if (has(folded, 'an|tat|giau|bo|dong')) return { type: 'set_bubble', visible: false };
-    if (has(folded, 'hien|bat|mo|hien lai')) return { type: 'set_bubble', visible: true };
-  }
-  if (has(folded, 'che do|giao dien|nen|man hinh|theme')) {
-    if (has(folded, 'toi|dark')) return { type: 'set_theme', mode: 'dark' };
-    if (has(folded, 'sang|light')) return { type: 'set_theme', mode: 'light' };
-  }
-  return null;
 }
 
 const REMOVE = 'xoa|huy|bo|go';
@@ -185,6 +176,17 @@ export function interpretCommand(input: string, context: CommandContext): Comman
     if (setting) return act(setting);
   }
 
+  if (!isQuestion) {
+    const goalName = amount ? null : readGoalName(original);
+    if (goalName) return act({ type: 'set_goal', title: goalName });
+    const profile = readProfileChange(original, folded);
+    if (profile) return act(profile);
+    const fixedItems = context.fixedItems ?? [];
+    const fixed = readFixedCommand({ folded, amount, title, fixedItems, mentioned: findMentioned(folded, fixedItems) });
+    if (fixed?.type === 'ask') return { ...fixed, text: original };
+    if (fixed) return act(fixed);
+  }
+
   // Entries already in the ledger and planned entries, when the student says which of the two.
   if (!isQuestion && !mentionsHabits && has(folded, REMOVE) && has(folded, 'khoan|giao dich|ghi nham') && !has(folded, 'lich|sap toi|tuong lai')) {
     const entry = findEntryToRemove(folded, context, range && !range.isRange && range.startDate <= context.today ? range.startDate : null);
@@ -195,6 +197,12 @@ export function interpretCommand(input: string, context: CommandContext): Comman
     !mentionsHabits && (!mentioned || has(folded, 'lich|ke hoach|sap toi|tuong lai'))
       ? findMentioned(folded, (context.plans ?? []).filter((plan) => plan.endDate >= context.today))
       : null;
+  if (mentionedPlan && !isQuestion && !amount && range && !range.isRange && has(folded, `${REMOVE}|khong|nghi`)) {
+    const { id, title: planTitle } = mentionedPlan;
+    if (range.startDate >= context.today && isPlannedOn(mentionedPlan, range.startDate)) {
+      return act({ type: 'skip_plan_day', planId: id, title: planTitle, date: range.startDate });
+    }
+  }
   if (mentionedPlan && !isQuestion && !(amount && weekdays.recurring && !has(folded, CHANGE))) {
     if (has(folded, REMOVE) && !amount) return act({ type: 'remove_plan', planId: mentionedPlan.id, title: mentionedPlan.title });
     if (has(folded, CHANGE) && (amount || range || weekdays.weekdays.length > 0)) {
@@ -212,7 +220,11 @@ export function interpretCommand(input: string, context: CommandContext): Comman
     }
   }
 
-  // Habits the student names: forget or change.
+  // Habits the student names: pause, forget or change.
+  if (mentioned && !isQuestion && !amount && has(folded, 'tam (?:dung|ngung|nghi)|bat lai|nhac lai|goi y lai')) {
+    const active = !has(folded, 'tam (?:dung|ngung|nghi)');
+    return act({ type: 'set_habit_active', habitId: mentioned.id, title: mentioned.title, active });
+  }
   const stops =
     has(folded, 'xoa|quen di|ngung|dung nhac') ||
     /(?<![a-z])khong (?:con )?.*(?<![a-z])nua(?![a-z])/.test(folded) ||

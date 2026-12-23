@@ -153,13 +153,15 @@ describe('buildSavingsPlan', () => {
     id: `${date}-${amount}-${kind}`, kind, amount, reason: kind === 'deposit' ? null : 'Khám bệnh', balance_after: 0, goal_title: 'Laptop',
     date, created_at: `${date}T01:00:00.000Z`,
   });
-  const build = (savedVnd: number, movements: SavingsMovementResponse[] = []) =>
-    buildSavingsPlan({ targetVnd: 2_000_000, savedVnd, deadline: '2027-01-21', today: TODAY, movements });
+  const build = (savedVnd: number, movements: SavingsMovementResponse[] = [], monthStart = '2026-12-01') =>
+    buildSavingsPlan({ targetVnd: 2_000_000, savedVnd, deadline: '2027-01-21', today: TODAY, movements, monthStart });
 
   it("keeps today's target while the student saves, and counts withdrawals", () => {
     expect(build(500_000)).toMatchObject({ dailyVnd: 50_000, monthlyVnd: 1_500_000, missingTodayVnd: 50_000, savedTodayVnd: 0, expectedDate: null });
     expect(build(520_000, [movement(TODAY, 20_000)])).toMatchObject({ dailyVnd: 50_000, missingTodayVnd: 30_000, savedTodayVnd: 20_000 });
     expect(build(550_000, [movement(TODAY, 50_000)])).toMatchObject({ missingTodayVnd: 0 });
+    // With a payday, the month of the savings starts there too.
+    expect(build(500_000, [movement('2026-12-10', 7_000), movement(TODAY, 20_000)], '2026-12-15')).toMatchObject({ savedThisMonthVnd: 20_000 });
     expect(build(500_000, [movement(TODAY, 20_000), movement(TODAY, 20_000, 'withdrawal')])).toMatchObject({ missingTodayVnd: 50_000, savedThisMonthVnd: 0 });
   });
 

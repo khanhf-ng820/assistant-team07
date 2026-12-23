@@ -50,7 +50,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
     addTransaction,
     addConfirmedExpense,
     refreshBudgetAndGoal,
-    availableBalance,
+    remainingBalance,
     isBudgetAvailable,
     selectedDate,
     dailyBudgetLimit,
@@ -307,7 +307,7 @@ export function ManualEntryModal({ visible, onClose }: ManualEntryModalProps) {
               >
                 {isIncome
                   ? isBudgetAvailable
-                    ? `Số dư sau khi nhận: ${formatVND(availableBalance + numericAmount)}`
+                    ? `Số dư sau khi nhận: ${formatVND(remainingBalance + numericAmount)}`
                     : 'Số dư sẽ được cập nhật sau khi đồng bộ'
                   : remainingAfterExpense >= 0
                   ? `Còn ${formatVND(remainingAfterExpense)} sau khoản chi này`

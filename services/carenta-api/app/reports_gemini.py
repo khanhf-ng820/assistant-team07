@@ -10,7 +10,7 @@ import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, NamedTuple, Protocol
 
 from google import genai
 from google.genai import errors as genai_errors, types
@@ -54,12 +54,18 @@ class CoachFinances:
 
     budget: BudgetSummaryResponse
     goal: GoalResponse | None
+    own_daily_limit: int | None = None
+
+    @property
+    def daily_limit(self) -> int:
+        """The limit the student sees today: their own, or the one the budget allows."""
+        return self.budget.daily_budget if self.own_daily_limit is None else self.own_daily_limit
 
     def prompt_payload(self) -> dict[str, Any]:
         goal = self.goal
         return {
             "safe_to_spend_vnd": self.budget.safe_to_spend,
-            "daily_limit_vnd": self.budget.daily_budget,
+            "daily_limit_vnd": self.daily_limit,
             "spent_today_vnd": self.budget.spent_today,
             "days_left_in_month": self.budget.days_remaining,
             "savings_goal": goal
@@ -77,7 +83,7 @@ class CoachFinances:
             return None
         amount = action.amount // 1_000 * 1_000
         if action.type == "set_daily_limit":
-            fits = _MIN_DAILY_LIMIT_VND <= amount <= self.budget.daily_budget
+            fits = _MIN_DAILY_LIMIT_VND <= amount <= min(self.daily_limit, self.budget.daily_budget)
         else:
             fits = self.goal is not None and 0 < amount <= min(
                 self.budget.safe_to_spend + self.budget.savings_reserved, self.goal.remaining_target
@@ -336,6 +342,14 @@ class ReportCoachQuotaTracker:
                     self._user_counts[user_id] = current_user - 1
 
 
+class _CacheKey(NamedTuple):
+    user_id: str
+    period: ReportPeriod
+    today: str
+    ledger_revision: int
+    daily_limit: int | None
+
+
 class SpendingReportService:
     """Builds spending reports with Gemini AI coaching cards + revision-scoped cache."""
 
@@ -347,11 +361,8 @@ class SpendingReportService:
         self._coach = coach
         self._quota_tracker = quota_tracker or ReportCoachQuotaTracker()
         self._lock = threading.Lock()
-        self._cache: dict[tuple[str, ReportPeriod, str, int], list[CoachingNudgeItem]] = {}
-        self._in_flight: dict[
-            tuple[str, ReportPeriod, str, int],
-            asyncio.Future[list[CoachingNudgeItem] | None],
-        ] = {}
+        self._cache: dict[_CacheKey, list[CoachingNudgeItem]] = {}
+        self._in_flight: dict[_CacheKey, asyncio.Future[list[CoachingNudgeItem] | None]] = {}
 
     def set_coach(self, coach: ReportCoachProtocol | None) -> None:
         with self._lock:
@@ -368,6 +379,7 @@ class SpendingReportService:
         period: ReportPeriod = "week",
         today: dt.date | None = None,
         finances: CoachFinances | None = None,
+        refresh: bool = False,
     ) -> SpendingReportResponse:
         ref_date = today or get_current_date()
         report = build_spending_report(transactions, period=period, today=ref_date)
@@ -378,13 +390,17 @@ class SpendingReportService:
         if report.total_expense == 0 or active_coach is None:
             return report
 
-        cache_key = (user_id, period, ref_date.isoformat(), ledger_revision)
+        cache_key = _CacheKey(
+            user_id, period, ref_date.isoformat(), ledger_revision, finances.own_daily_limit if finances else None
+        )
         loop = asyncio.get_running_loop()
         leader_future: asyncio.Future[list[CoachingNudgeItem] | None] | None = None
         existing_future: asyncio.Future[list[CoachingNudgeItem] | None] | None = None
 
         with self._lock:
-            cached = self._cache.get(cache_key)
+            # After a refresh the old advice is not repeated, even when Gemini cannot answer now:
+            # the app must be able to tell that nothing new came.
+            cached = None if refresh else self._cache.get(cache_key)
             if cached is not None:
                 return report.model_copy(
                     update={"coaching_nudges": cached, "engine": "gemini_report_coach"}
@@ -408,7 +424,7 @@ class SpendingReportService:
             return report
 
         with self._lock:
-            cached = self._cache.get(cache_key)
+            cached = None if refresh else self._cache.get(cache_key)
             if cached is not None:
                 self._quota_tracker.cancel_reservation(user_id)
                 return report.model_copy(
@@ -437,7 +453,7 @@ class SpendingReportService:
             (
                 tx
                 for tx in transactions
-                if tx.kind == "expense" and report.start_date <= tx.date <= report.end_date
+                if tx.kind == "expense" and not tx.is_fixed and report.start_date <= tx.date <= report.end_date
             ),
             key=lambda tx: (tx.date, tx.created_at),
             reverse=True,

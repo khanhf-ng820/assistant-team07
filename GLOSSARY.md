@@ -21,11 +21,11 @@ Read-only display of a Student Identity's last-known cached financial snapshot (
 _Avoid_: Offline mode, Offline sync
 
 **Safe-to-Spend**:
-Integer VND discretionary funds available for the current planning period after subtracting Protected Funds from net cash.
+Integer VND discretionary funds available until the end of the Financial Month after subtracting Protected Funds from net cash, never below zero. The remaining balance shown to the student is the same figure and may be negative.
 _Avoid_: Balance, Free cash
 
 **Protected Funds**:
-The integer VND sum of unpaid commitments, allocated piggy-bank savings, and reserved period savings shielded from daily spending.
+The integer VND sum of unpaid bills and allocated piggy-bank savings shielded from daily spending; the piggy bank shows this total.
 _Avoid_: Locked balance, Reserve pool
 
 **Assistant Snapshot**:
@@ -59,6 +59,18 @@ _Avoid_: Auto expense, AI transaction
 **Planned Entry**:
 Income or expense the student scheduled for one future day or a repeating range; each day is written to the ledger once, when that day arrives.
 _Avoid_: Future transaction, Pending Capture
+
+**Financial Month**:
+The period from one payday to the day before the next; the calendar month while no monthly pay is set.
+_Avoid_: Billing cycle, Budget period
+
+**Fixed Item**:
+Monthly pay or a monthly bill: a Planned Entry with a day of the month, written to the ledger on that day and left out of the day's spending.
+_Avoid_: Subscription, Standing order
+
+**Savings Streak**:
+Consecutive days with a deposit into savings of any size; a finished day without one ends it.
+_Avoid_: Score, Level
 
 **Transport Recommendation**:
 A budget-aware comparison of travel options (public transit, ride-hail estimates, and walking) between an origin and destination for one Student Identity, paired with optional AI phrasing against Safe-to-Spend.

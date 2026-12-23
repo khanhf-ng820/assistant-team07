@@ -1,3 +1,4 @@
+import { daysLeftInCycle } from '../budget/payCycle';
 import {
   MAX_VND,
   parseLocalDate,
@@ -35,7 +36,6 @@ export interface OnboardingBudgetPreview {
   goalRecommendation: SavingsRecommendation;
   recommendedDailySavingVnd: number;
   recommendedMonthlyDeductionVnd: number;
-  periodSavingsReserveVnd: number;
   protectedVnd: number;
   discretionaryRawVnd: number;
   safeToSpendVnd: number;
@@ -73,13 +73,10 @@ export const STUDENT_GOAL_TITLE_PRESETS: readonly string[] = [
  * Uses UTC calendar arithmetic on strict YYYY-MM-DD so local device DST cannot skew counts.
  */
 export function daysRemainingInMonth(todayIso: string): number {
-  const dayNum = parseLocalDate(todayIso);
-  if (dayNum === null) {
+  if (parseLocalDate(todayIso) === null) {
     throw new Error(`Invalid ISO date: ${todayIso}`);
   }
-  const [year, month, day] = todayIso.split('-').map(Number);
-  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  return Math.max(1, daysInMonth - day + 1);
+  return daysLeftInCycle(todayIso, 1);
 }
 
 /**
@@ -110,8 +107,10 @@ export function calculateOnboardingBudgetPreview(input: {
   commitments: ReadonlyArray<Pick<CommitmentItem, 'amountVnd'>>;
   goal: OnboardingGoalDraft;
   today: string;
+  /** First day of the financial month; without a monthly pay it is the calendar month. */
+  payday?: number;
 }): OnboardingBudgetPreview {
-  const remainingDaysInMonth = daysRemainingInMonth(input.today);
+  const remainingDaysInMonth = daysLeftInCycle(input.today, input.payday ?? 1);
   const totalCommitmentsVnd = input.commitments.reduce(
     (sum, item) => sum + Math.max(0, Math.trunc(item.amountVnd)),
     0
@@ -126,16 +125,8 @@ export function calculateOnboardingBudgetPreview(input: {
 
   const recommendedDailySavingVnd = goalRecommendation.dailyVnd ?? 0;
   const recommendedMonthlyDeductionVnd = goalRecommendation.thirtyDayVnd ?? 0;
-  const periodSavingsReserveVnd =
-    goalRecommendation.status === 'on_track' || goalRecommendation.status === 'due_today'
-      ? Math.min(
-          goalRecommendation.remainingVnd,
-          recommendedDailySavingVnd * remainingDaysInMonth
-        )
-      : 0;
-
-  const protectedVnd =
-    totalCommitmentsVnd + Math.max(0, Math.trunc(input.goal.initialSavedVnd)) + periodSavingsReserveVnd;
+  // The daily saving comes out of what each day leaves over, so it is not set aside in advance (ADR-0010).
+  const protectedVnd = totalCommitmentsVnd + Math.max(0, Math.trunc(input.goal.initialSavedVnd));
   const discretionaryRawVnd = Math.trunc(input.monthlyAllowanceVnd) - protectedVnd;
   const safeToSpendVnd = Math.max(0, discretionaryRawVnd);
   const fundingShortfallVnd = Math.max(0, -discretionaryRawVnd);
@@ -148,7 +139,6 @@ export function calculateOnboardingBudgetPreview(input: {
     goalRecommendation,
     recommendedDailySavingVnd,
     recommendedMonthlyDeductionVnd,
-    periodSavingsReserveVnd,
     protectedVnd,
     discretionaryRawVnd,
     safeToSpendVnd,

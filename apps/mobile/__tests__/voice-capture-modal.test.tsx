@@ -164,6 +164,8 @@ describe('VoiceCaptureModal & VoiceCaptureContext flow', () => {
       await fireEvent.press(screen.getByRole('button', { name: 'Mở cài đặt' }));
       expect(openSettingsSpy).toHaveBeenCalledTimes(1);
 
+      // A sheet that claims the touch can only be scrolled by its buttons on Android.
+      expect(screen.getByTestId('voice-capture-sheet').props.onStartShouldSetResponder).toBeUndefined();
       const voiceSheet = within(screen.getByTestId('voice-capture-sheet'));
       await fireEvent.press(voiceSheet.getByRole('button', { name: 'Nhập thủ công' }));
       await waitFor(() => {

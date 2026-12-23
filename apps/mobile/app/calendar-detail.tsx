@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Header } from '../src/components/Header';
 import { MonthCalendar } from '../src/components/calendar/MonthCalendar';
 import { MonthlyBudgetSummaryCard } from '../src/components/dashboard/MonthlyBudgetSummaryCard';
+import { StreakCard } from '../src/components/savings/StreakCard';
 import { type ComponentColors, useThemedStyles } from '../src/context/ThemeContext';
 
 export default function CalendarDetailScreen() {
@@ -18,6 +19,7 @@ export default function CalendarDetailScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        <StreakCard />
         <MonthCalendar mode="detailed" />
 
         {/* Monthly Budget Summary */}

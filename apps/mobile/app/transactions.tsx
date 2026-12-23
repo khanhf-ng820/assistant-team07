@@ -269,7 +269,7 @@ export default function TransactionsHistoryScreen() {
                         ) : (
                           <View style={[styles.badgePill, { backgroundColor: palette.primaryTint }]}>
                             <Text style={[styles.badgeText, { color: palette.primaryDark }]}>
-                              {category.badgeLabel}
+                              {tx.fixed ? 'Cố định' : category.badgeLabel}
                             </Text>
                           </View>
                         )}

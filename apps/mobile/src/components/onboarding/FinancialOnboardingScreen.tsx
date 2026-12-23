@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { replaceBills, unpaidBillsOn } from '../../planner/fixedItems';
+import { useOptionalPlanner } from '../../planner/PlannerContext';
 import { useLedger } from '../../context/LedgerContext';
 import {
   CommitmentItem,
@@ -38,7 +40,8 @@ export function FinancialOnboardingScreen({
   onBack,
 }: FinancialOnboardingScreenProps) {
   const styles = useThemedStyles(makeStyles);
-  const { applyOnboardingProfile, onboardingProfile } = useLedger();
+  const { applyOnboardingProfile, availableBalance, onboardingProfile, payday } = useLedger();
+  const planner = useOptionalPlanner();
   const activeToday = useMemo(() => today ?? todayInVietnam(), [today]);
 
   const [step, setStep] = useState<OnboardingStep>(1);
@@ -55,14 +58,17 @@ export function FinancialOnboardingScreen({
 
   // Step 1: Monthly allowance / current funds
   const [allowanceText, setAllowanceText] = useState<string>(
-    onboardingProfile ? String(onboardingProfile.monthlyAllowanceVnd) : '4500000'
+    // The money there is now, not the sum of an earlier setup: saving this step replaces the balance.
+    onboardingProfile ? String(Math.max(0, planner ? availableBalance : onboardingProfile.monthlyAllowanceVnd)) : '4500000'
   );
   const [allowanceError, setAllowanceError] = useState<string | null>(null);
 
   // Step 2: Recurring fixed commitments
-  const [commitments, setCommitments] = useState<CommitmentItem[]>(
-    onboardingProfile?.commitments ?? []
-  );
+  const [commitments, setCommitments] = useState<CommitmentItem[]>(() => {
+    const bills = (planner?.fixedItems ?? []).filter(({ kind }) => kind === 'expense');
+    if (bills.length === 0) return onboardingProfile?.commitments ?? [];
+    return bills.map(({ id, title, amountVnd, monthDay }) => ({ id, title, amountVnd, dueDay: monthDay }));
+  });
   const [commitTitle, setCommitTitle] = useState<string>('');
   const [commitAmountText, setCommitAmountText] = useState<string>('');
   const [commitDueDayText, setCommitDueDayText] = useState<string>('5');
@@ -85,6 +91,12 @@ export function FinancialOnboardingScreen({
   const [isDeadlinePickerOpen, setIsDeadlinePickerOpen] = useState<boolean>(false);
 
   const parsedAllowanceVnd = parseVnd(allowanceText) ?? 0;
+  // A bill that was already paid this month is not taken from the balance again.
+  const unpaid = useMemo(() => {
+    if (!planner) return commitments;
+    const plans = replaceBills([...planner.plans, ...planner.fixedItems], commitments, activeToday);
+    return unpaidBillsOn(plans, activeToday).map(({ plan }) => plan);
+  }, [activeToday, commitments, planner]);
 
   const validatedGoalPreview = useMemo(() => {
     const goalCheck = validateOnboardingGoal({
@@ -98,9 +110,10 @@ export function FinancialOnboardingScreen({
 
     return calculateOnboardingBudgetPreview({
       monthlyAllowanceVnd: parsedAllowanceVnd,
-      commitments,
+      commitments: unpaid,
       goal: goalCheck.goal,
       today: activeToday,
+      payday,
     });
   }, [
     goalTitle,
@@ -109,7 +122,8 @@ export function FinancialOnboardingScreen({
     goalDeadline,
     activeToday,
     parsedAllowanceVnd,
-    commitments,
+    payday,
+    unpaid,
   ]);
 
   const handleHeaderBack = () => {
@@ -221,7 +235,12 @@ export function FinancialOnboardingScreen({
     };
 
     try {
-      const result = await applyOnboardingProfile(profile, activeToday);
+      // The bills first: if saving stops half-way, the next try still knows them.
+      const bills = planner ? await planner.replaceBills(commitments) : ({ ok: true } as const);
+      const unpaidVnd = unpaid.reduce((sum, { amountVnd }) => sum + amountVnd, 0);
+      const result = bills.ok
+        ? await applyOnboardingProfile(profile, activeToday, planner ? { fixed: { payday, unpaidVnd } } : undefined)
+        : bills;
       if (!result.ok) {
         if (isMountedRef.current) {
           setGoalError(result.error);

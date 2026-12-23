@@ -7,8 +7,6 @@ interface ActionMeta {
   readonly icon: AppIconName;
   /** Changes the budget or ledger, so it is refused while the server's budget is unavailable. */
   readonly writesBudget?: boolean;
-  /** Changes no money and is undone the same way it was done, so it happens without a card to confirm. */
-  readonly isInstant?: boolean;
   /** Deletes something; the confirm button warns with its colour. */
   readonly isRemoval?: boolean;
   /** Offered on its own card when it is said to the recorder of the + button, which otherwise drafts an entry. */
@@ -17,9 +15,19 @@ interface ActionMeta {
 
 /** What the screens need to know about each action. A new action does not compile until it is described here. */
 export const ACTION_META: Readonly<Record<AppActionType, ActionMeta>> = {
-  navigate: { icon: 'route', isInstant: true },
-  set_theme: { icon: 'moon', isInstant: true },
-  set_bubble: { icon: 'spark', isInstant: true },
+  navigate: { icon: 'route' },
+  set_theme: { icon: 'moon' },
+  set_bubble: { icon: 'spark' },
+  set_balance_visible: { icon: 'eye' },
+  set_notifications: { icon: 'bell' },
+  set_reminder_time: { icon: 'clock' },
+  answer_short_day: { icon: 'piggy', writesBudget: true },
+  set_habit_active: { icon: 'repeat' },
+  set_profile: { icon: 'user' },
+  set_auto_save: { icon: 'piggy' },
+  set_fixed_item: { icon: 'calendar', writesBudget: true, spoken: { title: 'Khoản cố định hằng tháng', done: 'Đã lưu khoản cố định' } },
+  remove_fixed_item: { icon: 'trash', writesBudget: true, isRemoval: true },
+  skip_plan_day: { icon: 'calendar' },
   set_goal: { icon: 'target', writesBudget: true },
   set_daily_limit: { icon: 'wallet', writesBudget: true, spoken: { title: 'Đổi hạn mức', done: 'Đã đổi hạn mức' } },
   set_day_limit: { icon: 'clock', writesBudget: true, spoken: { title: 'Đổi hạn mức', done: 'Đã đổi hạn mức' } },

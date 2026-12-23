@@ -14,6 +14,7 @@ import { radius, spacing, typography } from '../../theme';
 import { formatShortDate, formatVND } from '../../types/transaction';
 import { AppIcon, type AppIconName, CATEGORY_ICONS } from '../AppIcon';
 import { Button } from '../Button';
+import { FixedItemsCard } from '../fixed/FixedItems';
 import { Header } from '../Header';
 import { PressableScale } from '../PressableScale';
 import { PlanPostingNotice } from './PlanPostingNotice';
@@ -232,6 +233,8 @@ export function PlansScreen({ onBack }: { onBack: () => void }) {
         </View>
       </View>
       <PlanPostingNotice planner={planner} />
+      <FixedItemsCard onMessage={showSuccessToast} />
+      <Text accessibilityRole="header" style={styles.sectionTitle}>Lịch thu chi khác</Text>
       {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
       {current.length === 0 ? (
         <View style={styles.empty}>

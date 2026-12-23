@@ -214,6 +214,8 @@ describe('assistant bubble', () => {
     expect(screen.queryByTestId('assistant-bubble')).toBeNull();
 
     await say('ẩn bong bóng');
+    expect(session().assistantBubble?.visible).not.toBe(false);
+    await fireEvent.press(await screen.findByTestId('action-confirm'));
     await waitFor(() => expect(session().assistantBubble?.visible).toBe(false));
     await fireEvent.press(screen.getByTestId('ai-chat-back-button'));
     const toggle = await screen.findByTestId('profile-assistant-bubble');

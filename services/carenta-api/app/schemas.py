@@ -17,6 +17,11 @@ class TransactionBase(BaseModel):
     category: str = Field(min_length=1, max_length=50, description="Spending or income category")
     date: dt.date = Field(description="Transaction date (YYYY-MM-DD)")
     note: str | None = Field(default=None, max_length=255, description="Optional note")
+    is_fixed: bool = Field(
+        default=False,
+        strict=True,
+        description="Monthly pay or bill: part of the balance and history, but not of a day's spending",
+    )
 
 
 class TransactionCreate(TransactionBase):
@@ -128,9 +133,10 @@ class BudgetSummaryResponse(BaseModel):
     protected: int = Field(description="Total protected funds (commitments + savings)")
     safe_to_spend: int = Field(description="Safe-to-Spend (Tiền còn lại, UC04) in integer VND")
     funding_shortfall: int = Field(description="Funding shortfall if commitments exceed cash")
-    days_remaining: int = Field(description="Remaining days in planning period (inclusive to month-end)")
+    days_remaining: int = Field(description="Days left before the next payday, today included")
+    payday: int = Field(default=1, description="Day of the month (1-31) on which a financial month starts")
     daily_budget: int = Field(description="Initial daily allowance (Hạn mức trong ngày)")
-    spent_today: int = Field(description="Total discretionary spending recorded for today")
+    spent_today: int = Field(description="Spending recorded for today, without fixed monthly bills")
     remaining_today: int = Field(description="Remaining allowance for today (negative if overspent)")
     is_overspent_today: bool = Field(description="True if spending today exceeded daily budget")
     overspent_amount_today: int = Field(description="Overspent amount today in integer VND")

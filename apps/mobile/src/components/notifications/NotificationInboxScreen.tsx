@@ -17,6 +17,7 @@ import {
   type NotificationInboxItem,
 } from '../../notifications/notificationInbox';
 import { useOptionalPlanner } from '../../planner/PlannerContext';
+import { useOptionalDayClose } from '../../savings/DayCloseContext';
 import { radius, spacing, type ThemePalette, typography } from '../../theme';
 import { shiftIsoDate } from '../../types/transaction';
 import { PressableScale } from '../PressableScale';
@@ -56,6 +57,7 @@ export function NotificationInboxScreen({
   const categoryBadges = useMemo(() => getCategoryBadges(palette), [palette]);
   const ledger = useOptionalLedger();
   const planner = useOptionalPlanner();
+  const dayClose = useOptionalDayClose();
 
   const seededItems = useMemo(() => {
     if (initialItems) {
@@ -67,7 +69,13 @@ export function NotificationInboxScreen({
       return buildLiveInboxItems({
         today: planner.today,
         isBudgetAvailable: ledger.isBudgetAvailable,
-        availableBalance: ledger.availableBalance,
+        remainingBalance: ledger.remainingBalance,
+        savings: {
+          waiting: dayClose?.pending ?? [],
+          savedYesterdayVnd: (ledger.savingsMovements ?? [])
+            .filter(({ kind, date }) => kind === 'deposit' && date === shiftIsoDate(planner.today, -1))
+            .reduce((sum, { amount }) => sum + amount, 0),
+        },
         dailyLimitVnd: ledger.dailyBudgetLimit,
         transactions: ledger.transactions,
         goal: goal && { title: goal.title, targetVnd: goal.target_amount, savedVnd: goal.allocated_amount },
@@ -80,7 +88,7 @@ export function NotificationInboxScreen({
       todaySpentVnd: ledger ? ledger.getSummaryForDate(ledger.selectedDate).totalSpent : 45_000,
       transactions: ledger?.transactions ?? [],
     });
-  }, [initialItems, ledger, planner]);
+  }, [dayClose?.pending, initialItems, ledger, planner]);
 
   const [readIds, setReadIds] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedFilter, setSelectedFilter] = useState<NotificationFilterTab>('all');

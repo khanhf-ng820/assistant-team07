@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useLedger } from '../context/LedgerContext';
-import { MAX_VND, todayInVietnam } from '../savings/goal';
+import { addDays, MAX_VND, todayInVietnam } from '../savings/goal';
 import { useOptionalSession } from '../session/SessionContext';
 import { createSerialQueue } from '../storage/serialQueue';
 import type { CategoryId } from '../types/transaction';
@@ -14,6 +14,19 @@ import {
   isAnalysisDue,
   occurrencesBetween,
 } from './engine';
+import {
+  changeFixedItem,
+  type FixedItem,
+  type FixedItemDraft,
+  fixedItemsOf,
+  isFixedItem,
+  newFixedItem,
+  paydayOf,
+  replaceBills,
+  SALARY_ID,
+  salaryOf,
+  unpaidBillsVnd,
+} from './fixedItems';
 import {
   EMPTY_PLANNER_DATA,
   type Habit,
@@ -39,7 +52,13 @@ export interface SuggestionEdit {
 export interface PlannerContextValue {
   readonly today: string;
   readonly habits: readonly Habit[];
+  /** One-time and weekly entries; monthly pay and bills are in `fixedItems`. */
   readonly plans: readonly PlannedEntry[];
+  readonly fixedItems: readonly FixedItem[];
+  /** The monthly pay; its day starts the financial month. */
+  readonly salary: FixedItem | null;
+  /** Everything due before today is in the ledger, except entries that wait for the student. */
+  readonly isCaughtUp: boolean;
   readonly suggestions: readonly HabitSuggestionItem[];
   readonly lastAnalyzedAt: string | null;
   /** Why a planned entry that is due has not reached the ledger yet. */
@@ -62,6 +81,9 @@ export interface PlannerContextValue {
   /** Days already written to the ledger or skipped stay as they are. */
   readonly updatePlan: (id: string, draft: PlanDraft) => Promise<WriteResult>;
   readonly removePlan: (id: string) => Promise<WriteResult>;
+  /** Adds or changes the monthly pay (there is one) or a bill, found by `id` or by its name. */
+  readonly saveFixedItem: (draft: FixedItemDraft, id?: string) => Promise<WriteResult>;
+  readonly replaceBills: (bills: Parameters<typeof replaceBills>[1]) => Promise<WriteResult>;
   readonly skipOccurrence: (planId: string, date: string) => Promise<WriteResult>;
   readonly occurrences: (from: string, to: string) => PlannedOccurrence[];
 }
@@ -81,6 +103,12 @@ function validatePlan(draft: PlanDraft): string | null {
   const occurrences = countOccurrences(draft);
   if (occurrences === 0) return 'Khoảng thời gian này không có ngày nào được chọn.';
   return occurrences > 366 ? 'Chỉ đặt lịch tối đa một năm.' : null;
+}
+
+function validateFixedItem(draft: FixedItemDraft): string | null {
+  if (!draft.title.trim()) return 'Nhập tên khoản cố định.';
+  if (!validAmount(draft.amountVnd)) return 'Nhập số tiền lớn hơn 0.';
+  return Number.isInteger(draft.monthDay) && draft.monthDay >= 1 && draft.monthDay <= 31 ? null : 'Chọn ngày từ 1 đến 31.';
 }
 
 function newId(prefix: string): string {
@@ -210,6 +238,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
           const result = await recordEntry({
             key: `plan-${plan.id}-${date}`, kind: plan.kind, amountVnd: plan.amountVnd,
             categoryId: plan.categoryId, note: plan.title, date, time: '08:00', confirmLargeAmount: plan.largeAmountConfirmed,
+            fixed: isFixedItem(plan),
           });
           if (!result.ok && result.needsLargeConfirmation) {
             large.add(plan.id);
@@ -239,10 +268,56 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       if (!isMountedRef.current) return;
       setLargePlanIds([...large]);
       setPostingError(failure && `Chưa ghi được khoản đã đặt lịch. ${failure}`);
-      if (posted > 0) showSuccessToast(`Đã ghi ${posted} khoản theo lịch chi`);
+      if (posted > 0) showSuccessToast(`Đã ghi ${posted} khoản theo lịch`);
     };
     void post();
   }, [canPost, data.plans, mutate, recordEntry, showSuccessToast, today]);
+
+  const isCaughtUp = useMemo(
+    () => occurrencesBetween(data.plans, FIRST_DAY, addDays(today, -1)).every(({ plan }) => largePlanIds.includes(plan.id)),
+    [data.plans, largePlanIds, today]
+  );
+
+  // The server works out the budget but only the phone knows the payday and the bills (ADR-0010).
+  const { budgetSummary, syncFixedBudget } = ledger;
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const triedSyncRef = useRef('');
+  useEffect(() => {
+    // While an entry is being written, the server and the plans describe different moments.
+    if (!data.hasFixedItems || !canPost || postingRef.current || !budgetSummary || budgetSummary.engine === 'local') return;
+    const wanted = { payday: paydayOf(data.plans), unpaidVnd: unpaidBillsVnd(data.plans, today) };
+    const isSame =
+      (budgetSummary.payday ?? 1) === wanted.payday && budgetSummary.unpaid_commitments === wanted.unpaidVnd &&
+      budgetSummary.savings_reserved === 0;
+    // The same difference is sent once, so a server that does not take it is not asked for ever.
+    const attempt = [today, wanted.payday, wanted.unpaidVnd, budgetSummary.payday, budgetSummary.unpaid_commitments].join('|');
+    if (isSame || triedSyncRef.current === attempt) return;
+    triedSyncRef.current = attempt;
+    void syncFixedBudget(wanted).then((result) => {
+      if (isMountedRef.current) setSyncError(result.ok ? null : `Chưa cập nhật được ngày lương và khoản cố định. ${result.error}`);
+    });
+  }, [budgetSummary, canPost, data.hasFixedItems, data.plans, largePlanIds, syncFixedBudget, today]);
+
+  const saveFixedItem = useCallback<PlannerContextValue['saveFixedItem']>(
+    async (input, id) => {
+      const draft = { ...input, title: input.title.trim().slice(0, TITLE_MAX) };
+      const error = validateFixedItem(draft);
+      if (error) return refuse(error);
+      const now = todayInVietnam();
+      return mutate((current) => {
+        const existing = fixedItemsOf(current.plans).find((item) =>
+          draft.kind === 'income' ? item.id === SALARY_ID : id ? item.id === id : item.kind === 'expense' && habitKey(item.title) === habitKey(draft.title)
+        );
+        if (id && !existing) return refuse('Khoản cố định này không còn nữa.');
+        const item = existing
+          ? changeFixedItem(existing, draft, now, paydayOf(current.plans))
+          : newFixedItem(draft.kind === 'income' ? SALARY_ID : newId('f'), draft, now);
+        const others = current.plans.filter((plan) => plan.id !== item.id);
+        return { ...current, hasFixedItems: true, plans: [...others, item] };
+      });
+    },
+    [mutate]
+  );
 
   const addPlan = useCallback<PlannerContextValue['addPlan']>(
     async (draft, source) => {
@@ -390,10 +465,16 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     () => ({
       today,
       habits: data.habits,
-      plans: data.plans,
+      plans: data.plans.filter((plan) => !isFixedItem(plan)),
+      fixedItems: fixedItemsOf(data.plans),
+      salary: salaryOf(data.plans),
+      isCaughtUp,
+      saveFixedItem,
+      replaceBills: (bills) =>
+        mutate((current) => ({ ...current, hasFixedItems: true, plans: replaceBills(current.plans, bills, todayInVietnam()) })),
       suggestions,
       lastAnalyzedAt: data.lastAnalyzedAt,
-      postingError,
+      postingError: postingError ?? syncError,
       largePlans: data.plans.filter((plan) => largePlanIds.includes(plan.id) && !plan.largeAmountConfirmed),
       confirmLargePlan: (id) =>
         mutate((current) => ({
@@ -438,8 +519,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       occurrences: (from, to) => occurrencesBetween(data.plans, from, to),
     }),
     [
-      addHabit, addPlan, analyzeNow, confirmSuggestion, data, largePlanIds, mutate, postingError, resolve, suggestions, today,
-      updateHabit, updatePlan,
+      addHabit, addPlan, analyzeNow, confirmSuggestion, data, isCaughtUp, largePlanIds, mutate, postingError, resolve,
+      saveFixedItem, suggestions, syncError, today, updateHabit, updatePlan,
     ]
   );
 

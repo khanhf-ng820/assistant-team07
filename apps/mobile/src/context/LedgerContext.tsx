@@ -15,26 +15,29 @@ import type {
 } from '../api/contracts';
 import { isApiError } from '../api/errors';
 import { useOptionalAuth } from '../auth/AuthContext';
+import { computeDailyAllowance } from '../budget/allowance';
+import { daysLeftInCycle, payCycleOf, type PayCycle } from '../budget/payCycle';
 import {
   buildDailyExpenseSummary,
   DAILY_BUDGET_LIMIT,
-  deriveMonthlyBudgetSummary,
+  derivePeriodSummary,
   generateMonthSummaries,
   INITIAL_AVAILABLE_BALANCE,
   INITIAL_TRANSACTIONS,
 } from '../fixtures/initialLedger';
 import {
   calculateOnboardingBudgetPreview,
-  daysRemainingInMonth,
   type OnboardingProfile,
 } from '../onboarding/financialOnboarding';
+import { paydayOf, unpaidBillsVnd, upcomingFixedVnd } from '../planner/fixedItems';
+import type { PlannedEntry } from '../planner/types';
 import {
   getCachedTxTimeOverride,
   loadTxTimeOverridesWithStatus,
   removeTxTimeOverride,
   setTxTimeOverride,
 } from '../ledger/txTimeStore';
-import { MAX_VND, parseLocalDate, recommendSavings, todayInVietnam } from '../savings/goal';
+import { addDays, MAX_VND, parseLocalDate, recommendSavings, todayInVietnam } from '../savings/goal';
 import {
   AiExpenseDraft,
   formatVietnamTimeFromTimestamp,
@@ -46,6 +49,7 @@ import {
   CategoryId,
   DailyExpenseSummary,
   formatVND,
+  isDailyExpense,
   isIncomeTransaction,
   type TransactionKind,
   MonthlyBudgetSummary,
@@ -97,7 +101,8 @@ export const BUDGET_READ_ONLY_MESSAGE =
 /** Shortest reason accepted for taking money out of savings; the same as on the server. */
 export const MIN_WITHDRAWAL_REASON_LENGTH = 3;
 export const MAX_WITHDRAWAL_REASON_LENGTH = 200;
-const MAX_SAVINGS_MOVEMENTS = 200;
+/** More than a year of daily deposits, so a long streak is never cut short. */
+const MAX_SAVINGS_MOVEMENTS = 400;
 
 /** One key per confirmation; reuse it for a retry of the same amount and reason. */
 export const newMovementKey = () => `savings-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -117,22 +122,12 @@ function computeNetCashDelta(transactions: readonly Transaction[]): number {
   );
 }
 
+/** Spending of one day; monthly bills were set aside before and do not count. */
 function computeExpenseForDate(transactions: readonly Transaction[], date: string): number {
   return transactions.reduce(
-    (sum, tx) => (!isIncomeTransaction(tx) && tx.date === date ? sum + tx.amount : sum),
+    (sum, tx) => (isDailyExpense(tx) && tx.date === date ? sum + tx.amount : sum),
     0
   );
-}
-
-/** Today's allowance: what is free this period, counting today's spending back in, spread over the days left. */
-export function computeDailyAllowance(input: {
-  readonly cash: number;
-  readonly protectedFunds: number;
-  readonly spentToday: number;
-  readonly daysRemaining: number;
-}): number {
-  const discretionary = input.cash - input.protectedFunds + input.spentToday;
-  return Math.max(0, Math.floor(discretionary / input.daysRemaining));
 }
 
 function buildLocalGoalResponse(input: {
@@ -179,7 +174,13 @@ export type DeleteTransactionResult =
   | { readonly ok: false; readonly error: string };
 
 interface LedgerDataContextType {
+  /** Cash: everything received minus everything spent, savings and unpaid bills included. */
   availableBalance: number;
+  /** What can really be used until the next payday; below zero when savings and bills hold more than there is. */
+  remainingBalance: number;
+  /** Day of the month on which the financial month starts. */
+  payday: number;
+  payCycle: PayCycle;
   isBalanceVisible: boolean;
   toggleBalanceVisibility: () => void;
   selectedDate: string;
@@ -223,7 +224,13 @@ interface LedgerDataContextType {
   refreshBudgetAndGoal: () => Promise<void>;
   saveActiveGoal: (draft: SaveActiveGoalDraft, today?: string) => Promise<GoalMutationResult>;
   /** `key` makes a retry of the same confirmation safe. */
-  allocateToActiveGoal: (amountVnd: number, today?: string, key?: string) => Promise<GoalMutationResult>;
+  allocateToActiveGoal: (
+    amountVnd: number,
+    today?: string,
+    key?: string,
+    /** The day the saving belongs to, when a finished day is settled later. */
+    movementDate?: string
+  ) => Promise<GoalMutationResult>;
   /** Takes money out of savings. The reason is required and kept in `savingsMovements`. */
   withdrawFromActiveGoal: (amountVnd: number, reason: string, today?: string, key?: string) => Promise<GoalMutationResult>;
   /** Deposits and withdrawals, newest first; null until the server's history has been read. */
@@ -235,8 +242,22 @@ interface LedgerDataContextType {
   applyOnboardingProfile: (
     profile: OnboardingProfile,
     today?: string,
-    options?: { seedTransactions?: readonly Transaction[] }
+    options?: ApplyProfileOptions
   ) => Promise<ApplyOnboardingProfileResult>;
+  /** Tells the server the payday and the bills still to be paid, which only the phone knows (ADR-0010). */
+  syncFixedBudget: (budget: FixedBudget) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>;
+}
+
+export interface FixedBudget {
+  readonly payday: number;
+  readonly unpaidVnd: number;
+}
+
+export interface ApplyProfileOptions {
+  readonly seedTransactions?: readonly Transaction[];
+  /** Cash at the start, when the monthly pay is recorded as an entry of its own. */
+  readonly openingBalanceVnd?: number;
+  readonly fixed?: FixedBudget;
 }
 
 export interface ManualEntryPrefill {
@@ -310,6 +331,7 @@ export function mapApiTransactionToLocal(
     note: tx.note ?? CATEGORIES[categoryId].name,
     time,
     createdAt: tx.created_at,
+    ...(tx.is_fixed ? { fixed: true } : {}),
   };
 }
 
@@ -324,21 +346,16 @@ export interface LedgerProviderProps {
   dailySpendTargetVnd?: number | null;
   /** Limits for single days (YYYY-MM-DD); they leave every other day unchanged. */
   dayLimits?: Readonly<Record<string, number>>;
+  /** The limits finished days really had. */
+  pastLimits?: Readonly<Record<string, number>>;
+  /** Planned entries, for the payday and the bills still to be paid. */
+  plans?: readonly PlannedEntry[];
+  /** False for data of earlier versions, whose bills are only known as one sum. */
+  hasFixedItems?: boolean;
 }
 
 const NO_DAY_LIMITS: Readonly<Record<string, number>> = {};
-
-function restoredDailyBudget(snapshot: LocalLedgerSnapshot, today: string): number {
-  return computeDailyAllowance({
-    cash: snapshot.balanceBeforeRecordedExpenses + computeNetCashDelta(snapshot.transactions),
-    protectedFunds:
-      snapshot.unpaidCommitments +
-      snapshot.savingsReserved +
-      (snapshot.activeGoal?.allocated_amount ?? 0),
-    spentToday: computeExpenseForDate(snapshot.transactions, today),
-    daysRemaining: daysRemainingInMonth(today),
-  });
-}
+const NO_PLANS: readonly PlannedEntry[] = [];
 
 export function LedgerProvider({
   children,
@@ -348,6 +365,9 @@ export function LedgerProvider({
   onSnapshotChange,
   dailySpendTargetVnd = null,
   dayLimits = NO_DAY_LIMITS,
+  pastLimits = NO_DAY_LIMITS,
+  plans = NO_PLANS,
+  hasFixedItems = false,
 }: LedgerProviderProps) {
   const auth = useOptionalAuth();
   const savedLedger = auth?.isApiConfigured ? null : (initialSnapshot ?? null);
@@ -376,19 +396,16 @@ export function LedgerProvider({
     () => allTransactions.filter((tx) => !isIncomeTransaction(tx)),
     [allTransactions]
   );
-  const [dailyBudgetLimit, setDailyBudgetLimit] = useState<number>(() =>
-    savedLedger ? restoredDailyBudget(savedLedger, defaultDate) : DAILY_BUDGET_LIMIT
-  );
+  const [dailyBudgetLimit, setDailyBudgetLimit] = useState<number>(DAILY_BUDGET_LIMIT);
+  const payday = paydayOf(plans);
   const [activeGoal, setActiveGoal] = useState<GoalResponse | null>(
     savedLedger?.activeGoal ?? null
   );
   const [serverBudgetAnchor, setServerBudgetAnchor] = useState<ServerBudgetAnchor | null>(null);
-  const [localUnpaidCommitments, setLocalUnpaidCommitments] = useState<number>(
+  const [savedUnpaidCommitments, setSavedUnpaidCommitments] = useState<number>(
     savedLedger?.unpaidCommitments ?? 0
   );
-  const [localSavingsReserved, setLocalSavingsReserved] = useState<number>(
-    savedLedger?.savingsReserved ?? 0
-  );
+  const localUnpaidCommitments = hasFixedItems ? unpaidBillsVnd(plans, defaultDate) : savedUnpaidCommitments;
   const [isOfflineFallback, setIsOfflineFallback] = useState<boolean>(false);
   const [budgetSyncError, setBudgetSyncError] = useState<string | null>(null);
   const [isHydratingBudget, setIsHydratingBudget] = useState<boolean>(false);
@@ -464,7 +481,8 @@ export function LedgerProvider({
       balanceBeforeRecordedExpenses,
       activeGoal,
       unpaidCommitments: localUnpaidCommitments,
-      savingsReserved: localSavingsReserved,
+      // Savings come from what a day leaves over (ADR-0010), so nothing is reserved in advance any more.
+      savingsReserved: 0,
       onboardingProfile,
       savingsMovements: savingsMovements ?? [],
     });
@@ -473,7 +491,6 @@ export function LedgerProvider({
     allTransactions,
     auth?.isApiConfigured,
     balanceBeforeRecordedExpenses,
-    localSavingsReserved,
     localUnpaidCommitments,
     onSnapshotChange,
     onboardingProfile,
@@ -1021,7 +1038,7 @@ export function LedgerProvider({
         : localUnpaidCommitments;
       const nextReserved = serverBudgetAnchor
         ? serverBudgetAnchor.summary.savings_reserved
-        : localSavingsReserved;
+        : 0;
       const nextAllocated =
         activeGoal?.allocated_amount ??
         (serverBudgetAnchor ? serverBudgetAnchor.summary.savings_allocated : 0);
@@ -1035,7 +1052,7 @@ export function LedgerProvider({
         : computeExpenseForDate(nextTransactions, referenceTodayRef.current);
       const effectiveDays = serverBudgetAnchor
         ? Math.max(1, serverBudgetAnchor.summary.days_remaining)
-        : daysRemainingInMonth(referenceTodayRef.current);
+        : daysLeftInCycle(referenceTodayRef.current, payday);
       setDailyBudgetLimit(
         computeDailyAllowance({
           cash: nextBalance,
@@ -1048,8 +1065,8 @@ export function LedgerProvider({
     [
       activeGoal?.allocated_amount,
       balanceBeforeRecordedExpenses,
-      localSavingsReserved,
       localUnpaidCommitments,
+      payday,
       serverBudgetAnchor,
     ]
   );
@@ -1081,7 +1098,7 @@ export function LedgerProvider({
     async (
       profile: OnboardingProfile,
       today?: string,
-      options?: { seedTransactions?: readonly Transaction[] }
+      options?: ApplyProfileOptions
     ): Promise<ApplyOnboardingProfileResult> => {
       const effectiveToday = today ?? todayInVietnam();
       const preview = calculateOnboardingBudgetPreview({
@@ -1089,7 +1106,10 @@ export function LedgerProvider({
         commitments: profile.commitments,
         goal: profile.goal,
         today: effectiveToday,
+        payday: options?.fixed?.payday ?? payday,
       });
+      const openingBalanceVnd = options?.openingBalanceVnd ?? profile.monthlyAllowanceVnd;
+      const unpaidVnd = options?.fixed?.unpaidVnd ?? preview.totalCommitmentsVnd;
 
       // ADR-0001: When FastAPI is configured, financial writes must persist through FastAPI first
       // and require an active authenticated/local_dev session (never write while signed_out/restoring).
@@ -1104,9 +1124,10 @@ export function LedgerProvider({
         let budgetPersisted = false;
         try {
           await auth.apiClient.configureBudget({
-            opening_balance: profile.monthlyAllowanceVnd,
-            unpaid_commitments: preview.totalCommitmentsVnd,
-            savings_reserved: preview.periodSavingsReserveVnd,
+            opening_balance: openingBalanceVnd,
+            unpaid_commitments: unpaidVnd,
+            savings_reserved: 0,
+            ...(options?.fixed ? { payday: options.fixed.payday } : {}),
           });
           budgetPersisted = true;
 
@@ -1134,11 +1155,14 @@ export function LedgerProvider({
           if (allocationDelta > 0) {
             savedGoal = await auth.apiClient.allocateToActiveGoal(
               { amount: allocationDelta },
-              effectiveToday
+              // Money that was in the jar before this month is not a saving of today.
+              options?.openingBalanceVnd === undefined
+                ? effectiveToday
+                : addDays(payCycleOf(effectiveToday, options.fixed?.payday ?? payday).start, -1)
             );
           }
 
-          let authoritativeBalance = profile.monthlyAllowanceVnd;
+          let authoritativeBalance = openingBalanceVnd;
           let authoritativeDailyLimit = Math.max(0, preview.dailyAllowanceVnd);
           try {
             const summaryResult = await auth.apiClient.getBudgetSummary(
@@ -1200,8 +1224,7 @@ export function LedgerProvider({
       // Local demo mode fallback when no API backend is configured
       profileWriteGenRef.current += 1;
       setOnboardingProfile(profile);
-      setLocalUnpaidCommitments(preview.totalCommitmentsVnd);
-      setLocalSavingsReserved(preview.periodSavingsReserveVnd);
+      setSavedUnpaidCommitments(unpaidVnd);
       setActiveGoal(
         buildLocalGoalResponse({
           id: activeGoal?.id,
@@ -1218,15 +1241,15 @@ export function LedgerProvider({
         setLedger({
           transactions: [...seedTransactions],
           balanceBeforeRecordedExpenses:
-            profile.monthlyAllowanceVnd - computeNetCashDelta(seedTransactions),
+            openingBalanceVnd - computeNetCashDelta(seedTransactions),
         });
       } else {
-        reconcileBalance(profile.monthlyAllowanceVnd);
+        reconcileBalance(openingBalanceVnd);
       }
       setDailyBudgetLimit(Math.max(0, preview.dailyAllowanceVnd));
       return { ok: true, persistedToApi: false };
     },
-    [activeGoal?.id, auth, isApiSessionReady, reconcileBalance, referenceToday]
+    [activeGoal?.id, auth, isApiSessionReady, payday, reconcileBalance, referenceToday]
   );
 
   const syncServerBudgetAndGoal = useCallback(
@@ -1323,6 +1346,21 @@ export function LedgerProvider({
       throw new Error(STALE_BUDGET_SNAPSHOT_MESSAGE);
     },
     [applyGoalProfile, auth, isApiSessionReady, reconcileBalance, referenceToday]
+  );
+
+  const syncFixedBudget = useCallback<LedgerDataContextType['syncFixedBudget']>(
+    async ({ payday: nextPayday, unpaidVnd }) => {
+      if (!auth?.isApiConfigured) return { ok: true };
+      if (!isApiSessionReady || isBudgetReadOnly) return { ok: false, error: BUDGET_READ_ONLY_MESSAGE };
+      try {
+        await auth.apiClient.configureBudget({ payday: nextPayday, unpaid_commitments: unpaidVnd, savings_reserved: 0 });
+        await syncServerBudgetAndGoal();
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: isApiError(err) ? err.userMessage : 'Chưa cập nhật được ngân sách trên máy chủ.' };
+      }
+    },
+    [auth, isApiSessionReady, isBudgetReadOnly, syncServerBudgetAndGoal]
   );
 
   const refreshBudgetAndGoal = useCallback(async (): Promise<void> => {
@@ -1465,19 +1503,13 @@ export function LedgerProvider({
       });
       profileWriteGenRef.current += 1;
       setActiveGoal(localGoal);
-      // A new target changes how much must be set aside, so the daily allowance follows it.
       if (onboardingProfile) {
-        const nextReserved = Math.min(
-          localGoal.remaining_target,
-          localGoal.suggested_daily_saving * daysRemainingInMonth(effectiveToday)
-        );
-        setLocalSavingsReserved(nextReserved);
         setDailyBudgetLimit(
           computeDailyAllowance({
             cash: balanceBeforeRecordedExpenses + computeNetCashDelta(allTransactionsRef.current),
-            protectedFunds: localUnpaidCommitments + nextReserved + localGoal.allocated_amount,
+            protectedFunds: localUnpaidCommitments + localGoal.allocated_amount,
             spentToday: computeExpenseForDate(allTransactionsRef.current, effectiveToday),
-            daysRemaining: daysRemainingInMonth(effectiveToday),
+            daysRemaining: daysLeftInCycle(effectiveToday, payday),
           })
         );
       }
@@ -1506,6 +1538,7 @@ export function LedgerProvider({
       isBudgetReadOnly,
       localUnpaidCommitments,
       onboardingProfile,
+      payday,
       referenceToday,
       serverBudgetAnchor,
       syncServerBudgetAndGoal,
@@ -1547,7 +1580,12 @@ export function LedgerProvider({
   );
 
   const allocateToActiveGoal = useCallback(
-    async (amountVnd: number, today?: string, key: string = newMovementKey()): Promise<GoalMutationResult> => {
+    async (
+      amountVnd: number,
+      today?: string,
+      key: string = newMovementKey(),
+      movementDate?: string
+    ): Promise<GoalMutationResult> => {
       const effectiveToday = today ?? referenceToday;
       if (!activeGoal) {
         return { ok: false, error: 'Chưa có mục tiêu tiết kiệm đang hoạt động.' };
@@ -1594,7 +1632,7 @@ export function LedgerProvider({
         try {
           const updatedGoal = await auth.apiClient.allocateToActiveGoal(
             { amount: amountVnd, idempotency_key: key },
-            effectiveToday
+            movementDate ?? effectiveToday
           );
           profileWriteGenRef.current += 1;
           setActiveGoal(updatedGoal);
@@ -1659,7 +1697,6 @@ export function LedgerProvider({
         return { ok: true, goal: activeGoal, persistedToApi: false };
       }
       const nextAllocated = currentAllocated + amountVnd;
-      const nextReserved = localSavingsReserved - Math.min(amountVnd, localSavingsReserved);
       const localGoal = buildLocalGoalResponse({
         id: activeGoal.id,
         title: activeGoal.title,
@@ -1671,14 +1708,13 @@ export function LedgerProvider({
       });
       const nextDailyBudget = computeDailyAllowance({
         cash: currentCash,
-        protectedFunds: localUnpaidCommitments + nextAllocated + nextReserved,
+        protectedFunds: localUnpaidCommitments + nextAllocated,
         spentToday: computeExpenseForDate(allTransactionsRef.current, effectiveToday),
-        daysRemaining: daysRemainingInMonth(effectiveToday),
+        daysRemaining: daysLeftInCycle(effectiveToday, payday),
       });
 
       profileWriteGenRef.current += 1;
       setActiveGoal(localGoal);
-      setLocalSavingsReserved(nextReserved);
       setDailyBudgetLimit(nextDailyBudget);
       setOnboardingProfile((prev) =>
         prev
@@ -1690,7 +1726,7 @@ export function LedgerProvider({
       );
       addLocalMovement({
         id: key, kind: 'deposit', amount: amountVnd, reason: null, balance_after: nextAllocated,
-        goal_title: activeGoal.title, date: effectiveToday,
+        goal_title: activeGoal.title, date: movementDate ?? effectiveToday,
       });
       return { ok: true, goal: localGoal, persistedToApi: false };
     },
@@ -1702,8 +1738,8 @@ export function LedgerProvider({
       balanceBeforeRecordedExpenses,
       isApiSessionReady,
       isBudgetReadOnly,
-      localSavingsReserved,
       localUnpaidCommitments,
+      payday,
       referenceToday,
       refreshSavingsMovements,
       savingsMovements,
@@ -1779,10 +1815,9 @@ export function LedgerProvider({
       setDailyBudgetLimit(
         computeDailyAllowance({
           cash: balanceBeforeRecordedExpenses + computeNetCashDelta(allTransactionsRef.current),
-          // The reserve stays as it was, so the money taken out can really be spent.
-          protectedFunds: localUnpaidCommitments + nextAllocated + localSavingsReserved,
+          protectedFunds: localUnpaidCommitments + nextAllocated,
           spentToday: computeExpenseForDate(allTransactionsRef.current, effectiveToday),
-          daysRemaining: daysRemainingInMonth(effectiveToday),
+          daysRemaining: daysLeftInCycle(effectiveToday, payday),
         })
       );
       setOnboardingProfile((prev) =>
@@ -1801,8 +1836,8 @@ export function LedgerProvider({
       balanceBeforeRecordedExpenses,
       isApiSessionReady,
       isBudgetReadOnly,
-      localSavingsReserved,
       localUnpaidCommitments,
+      payday,
       referenceToday,
       refreshSavingsMovements,
       savingsMovements,
@@ -2117,14 +2152,25 @@ export function LedgerProvider({
     [balanceBeforeRecordedExpenses, allTransactions]
   );
 
+  const payCycle = useMemo(() => payCycleOf(referenceToday, payday), [payday, referenceToday]);
+  // Without a server the allowance is always worked out from the ledger of this moment, so a new day,
+  // an entry for an earlier day, or a changed bill can never leave an old number behind.
+  const isLocalBudget = !auth?.isApiConfigured && (savedLedger !== null || onboardingProfile !== null);
+  const localAllowance = computeDailyAllowance({
+    cash: availableBalance,
+    protectedFunds: localUnpaidCommitments + (activeGoal?.allocated_amount ?? 0),
+    spentToday: computeExpenseForDate(allTransactions, referenceToday),
+    daysRemaining: daysLeftInCycle(referenceToday, payday),
+  });
+
   // Live budget metrics shared across Piggy Bank, Stats, and Onboarding
-  const calculatedDailyBudget = Math.max(0, dailyBudgetLimit);
+  const calculatedDailyBudget = isLocalBudget ? localAllowance : Math.max(0, dailyBudgetLimit);
   const usualDailyBudget = dailySpendTargetVnd ?? calculatedDailyBudget;
   const todayLimitVnd = dayLimits[referenceToday] ?? null;
   const chosenDailyBudget = todayLimitVnd ?? usualDailyBudget;
   const getDailyLimit = useCallback(
-    (date: string) => dayLimits[date] ?? usualDailyBudget,
-    [dayLimits, usualDailyBudget]
+    (date: string) => dayLimits[date] ?? (date < referenceToday ? pastLimits[date] : undefined) ?? usualDailyBudget,
+    [dayLimits, pastLimits, referenceToday, usualDailyBudget]
   );
   const derivedBudget = useMemo(() => {
     /** With a limit for today only, what today may still use is set aside before the other days share the rest. */
@@ -2177,6 +2223,7 @@ export function LedgerProvider({
         protectedFunds: nextProtectedFunds,
         spentToday: nextSpentToday,
         safeToSpend: nextSafeToSpend,
+        remainingBalance: discretionaryRaw,
         effectiveDailyBudgetLimit: nextDailyBudgetLimit,
         budgetSummary: summary,
       };
@@ -2184,13 +2231,13 @@ export function LedgerProvider({
 
     const nextUnpaidCommitments = localUnpaidCommitments;
     const nextSavingsAllocated = activeGoal?.allocated_amount ?? 0;
-    const nextSavingsReserved = localSavingsReserved;
+    const nextSavingsReserved = 0;
     const nextProtectedFunds =
       nextUnpaidCommitments + nextSavingsAllocated + nextSavingsReserved;
     const discretionaryRaw = availableBalance - nextProtectedFunds;
     const nextSafeToSpend = Math.max(0, discretionaryRaw);
     const nextShortfall = Math.max(0, -discretionaryRaw);
-    const effectiveDays = daysRemainingInMonth(referenceToday);
+    const effectiveDays = daysLeftInCycle(referenceToday, payday);
     const nextDailyBudgetLimit = chosenDailyBudget;
     const nextRemainingToday = nextDailyBudgetLimit - todayExpense;
     const isOverspentToday = nextRemainingToday < 0;
@@ -2210,6 +2257,7 @@ export function LedgerProvider({
       safe_to_spend: nextSafeToSpend,
       funding_shortfall: nextShortfall,
       days_remaining: effectiveDays,
+      payday,
       daily_budget: nextDailyBudgetLimit,
       spent_today: todayExpense,
       remaining_today: nextRemainingToday,
@@ -2226,6 +2274,7 @@ export function LedgerProvider({
       protectedFunds: nextProtectedFunds,
       spentToday: todayExpense,
       safeToSpend: nextSafeToSpend,
+      remainingBalance: discretionaryRaw,
       effectiveDailyBudgetLimit: nextDailyBudgetLimit,
       budgetSummary: isBudgetAvailable ? summary : null,
     };
@@ -2235,8 +2284,8 @@ export function LedgerProvider({
     availableBalance,
     chosenDailyBudget,
     isBudgetAvailable,
-    localSavingsReserved,
     localUnpaidCommitments,
+    payday,
     referenceToday,
     serverBudgetAnchor,
     todayLimitVnd,
@@ -2249,10 +2298,18 @@ export function LedgerProvider({
     return generateMonthSummaries(activeYear, activeMonth, allTransactions, getDailyLimit);
   }, [activeYear, activeMonth, allTransactions, getDailyLimit]);
 
-  // Monthly summary derived directly and coherently from the daily aggregation
+  // Totals of the financial month that belongs to the month shown in the calendar
   const monthlySummary = useMemo(() => {
-    return deriveMonthlyBudgetSummary(activeYear, activeMonth, dailySummaries);
-  }, [activeYear, activeMonth, dailySummaries]);
+    const now = parseIsoDate(referenceToday);
+    const shift = activeYear * 12 + activeMonth - (now.year * 12 + now.month);
+    const cycle = payCycleOf(referenceToday, payday, shift);
+    // Pay and bills of this financial month count from its first day; earlier ones are in the ledger.
+    const upcoming = (kind: TransactionKind) => (shift === 0 ? upcomingFixedVnd(plans, cycle, kind) : 0);
+    return derivePeriodSummary(activeYear, activeMonth, cycle, allTransactions, getDailyLimit, {
+      spentVnd: upcoming('expense'),
+      incomeVnd: upcoming('income'),
+    });
+  }, [activeYear, activeMonth, allTransactions, getDailyLimit, payday, plans, referenceToday]);
 
   const getSummaryForDate = useCallback(
     (date: string): DailyExpenseSummary => {
@@ -2315,6 +2372,10 @@ export function LedgerProvider({
       savingsHistoryError,
       onboardingProfile,
       applyOnboardingProfile,
+      syncFixedBudget,
+      remainingBalance: derivedBudget.remainingBalance,
+      payday,
+      payCycle,
     };
   }, [
     availableBalance,
@@ -2354,6 +2415,9 @@ export function LedgerProvider({
     savingsHistoryError,
     onboardingProfile,
     applyOnboardingProfile,
+    syncFixedBudget,
+    payday,
+    payCycle,
   ]);
 
   const uiValue = useMemo<LedgerUIContextType>(() => {

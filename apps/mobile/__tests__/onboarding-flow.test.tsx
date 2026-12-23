@@ -152,6 +152,7 @@ describe('FinancialOnboardingScreen Flow (Slice 4 #54)', () => {
 
     await fireEvent.press(screen.getByTestId('commitment-preset-Tiền trọ'));
     await fireEvent.press(screen.getByTestId('commitment-preset-Học phí / Tài liệu'));
+    await fireEvent.press(screen.getByTestId('commitment-preset-Điện nước & Internet'));
     await fireEvent.press(screen.getByTestId('onboarding-next-step-button'));
 
     await fireEvent.press(screen.getByTestId('deadline-preset-1m'));

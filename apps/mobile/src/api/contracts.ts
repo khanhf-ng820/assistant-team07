@@ -51,10 +51,19 @@ export interface DevicePlan {
   weekdays: number[];
 }
 
+export interface DeviceFixedItem {
+  title: string;
+  kind: TransactionKind;
+  amount: number;
+  day: number;
+}
+
 /** What only the phone knows (ADR-0007). */
 export interface DeviceContext {
   habits: DeviceHabit[];
   plans: DevicePlan[];
+  fixed_items: DeviceFixedItem[];
+  auto_save: boolean | null;
   daily_limit: number | null;
   today_limit: number | null;
 }
@@ -73,7 +82,9 @@ export interface ChatCategorySummary {
 
 export type ChatActionType =
   | 'navigate' | 'set_goal' | 'set_daily_limit' | 'set_day_limit' | 'save_money' | 'withdraw_savings' | 'add_plan'
-  | 'update_plan' | 'remove_plan' | 'add_habit' | 'update_habit' | 'remove_habit' | 'record' | 'remove_entry';
+  | 'update_plan' | 'remove_plan' | 'add_habit' | 'update_habit' | 'remove_habit' | 'record' | 'remove_entry'
+  | 'set_fixed_item' | 'remove_fixed_item' | 'skip_plan_day' | 'set_profile' | 'set_theme' | 'set_bubble' | 'set_auto_save'
+  | 'set_notifications' | 'set_balance_visible' | 'set_reminder_time' | 'set_habit_active';
 
 /** Something Gemini proposes; the student confirms it in the app before anything changes. */
 export interface ChatAction {
@@ -93,6 +104,15 @@ export interface ChatAction {
   part_of_day?: string | null;
   route?: string | null;
   destination?: string | null;
+  /** set_fixed_item: day of the month. */
+  day?: number | null;
+  enabled?: boolean | null;
+  theme?: 'light' | 'dark' | null;
+  /** set_reminder_time: HH:mm. */
+  time?: string | null;
+  full_name?: string | null;
+  school?: string | null;
+  occupation?: string | null;
 }
 
 export interface ChatTurnResponse {
@@ -116,7 +136,9 @@ function parseChatScope(value: unknown): ChatScope {
 
 const CHAT_ACTION_TYPES: ReadonlySet<string> = new Set<ChatActionType>([
   'navigate', 'set_goal', 'set_daily_limit', 'set_day_limit', 'save_money', 'withdraw_savings', 'add_plan', 'update_plan',
-  'remove_plan', 'add_habit', 'update_habit', 'remove_habit', 'record', 'remove_entry',
+  'remove_plan', 'add_habit', 'update_habit', 'remove_habit', 'record', 'remove_entry', 'set_fixed_item', 'remove_fixed_item',
+  'skip_plan_day', 'set_profile', 'set_theme', 'set_bubble', 'set_auto_save', 'set_notifications', 'set_balance_visible',
+  'set_reminder_time', 'set_habit_active',
 ]);
 
 function parseChatAction(value: unknown): ChatAction {
@@ -137,6 +159,16 @@ function parseChatAction(value: unknown): ChatAction {
   if (row.clear_limit !== null && row.clear_limit !== undefined && typeof row.clear_limit !== 'boolean') {
     unexpected('Invalid chat action clear_limit');
   }
+  if (row.day !== null && row.day !== undefined) {
+    const day = asSafeInteger(row, 'day', label);
+    if (day < 1 || day > 31) unexpected('Invalid chat action day');
+  }
+  if (row.enabled !== null && row.enabled !== undefined && typeof row.enabled !== 'boolean') {
+    unexpected('Invalid chat action enabled');
+  }
+  if (row.theme !== null && row.theme !== undefined && row.theme !== 'light' && row.theme !== 'dark') {
+    unexpected('Invalid chat action theme');
+  }
   const weekdays = row.weekdays ?? null;
   if (weekdays !== null && !(Array.isArray(weekdays) && weekdays.every((day) => Number.isInteger(day) && day >= 0 && day <= 6))) {
     unexpected('Invalid chat action weekdays');
@@ -156,6 +188,13 @@ function parseChatAction(value: unknown): ChatAction {
     part_of_day: asNullableString(row, 'part_of_day', label) ?? null,
     route: asNullableString(row, 'route', label) ?? null,
     destination: asNullableString(row, 'destination', label) ?? null,
+    day: (row.day ?? null) as number | null,
+    enabled: (row.enabled ?? null) as boolean | null,
+    theme: (row.theme ?? null) as 'light' | 'dark' | null,
+    time: asNullableString(row, 'time', label) ?? null,
+    full_name: asNullableString(row, 'full_name', label) ?? null,
+    school: asNullableString(row, 'school', label) ?? null,
+    occupation: asNullableString(row, 'occupation', label) ?? null,
   };
 }
 
@@ -229,6 +268,8 @@ export interface TransactionCreate {
   date: string;
   note?: string | null;
   idempotency_key: string;
+  /** Monthly pay or a monthly bill: not part of a day's spending. */
+  is_fixed?: boolean;
   /** MU01 (#56): resend as true after the user confirms an abnormally large amount. */
   confirm_large_amount?: boolean;
 }
@@ -240,6 +281,8 @@ export interface TransactionResponse {
   category: string;
   date: string;
   note?: string | null;
+  /** Monthly pay or a monthly bill. Missing in answers cached by earlier versions. */
+  is_fixed?: boolean;
   idempotency_key: string;
   created_at: string;
 }
@@ -325,6 +368,8 @@ export interface BudgetSummaryResponse {
   safe_to_spend: number;
   funding_shortfall: number;
   days_remaining: number;
+  /** Missing in answers cached by earlier versions; the financial month then starts on day 1. */
+  payday?: number;
   daily_budget: number;
   spent_today: number;
   remaining_today: number;
@@ -339,6 +384,7 @@ export interface BudgetConfigRequest {
   opening_balance?: number | null;
   unpaid_commitments?: number | null;
   savings_reserved?: number | null;
+  payday?: number | null;
 }
 
 export interface BudgetConfigResponse {
@@ -347,6 +393,15 @@ export interface BudgetConfigResponse {
 }
 
 export type ReportPeriod = 'week' | 'month' | 'year';
+
+export interface SpendingReportQuery {
+  period?: ReportPeriod;
+  today?: string;
+  /** The student's own limit for today, so advice never asks for less than they already chose. */
+  daily_limit?: number;
+  /** Asks Gemini again instead of repeating its last answer. */
+  refresh?: boolean;
+}
 
 export interface ReportBarItem {
   label: string;
@@ -678,6 +733,7 @@ export function parseTransaction(body: unknown): TransactionResponse {
     category: asString(obj, 'category', 'TransactionResponse'),
     date: asString(obj, 'date', 'TransactionResponse'),
     note: asNullableString(obj, 'note', 'TransactionResponse'),
+    ...(obj.is_fixed === undefined ? {} : { is_fixed: asBoolean(obj, 'is_fixed', 'TransactionResponse') }),
     idempotency_key: asString(obj, 'idempotency_key', 'TransactionResponse'),
     created_at: asString(obj, 'created_at', 'TransactionResponse'),
   };
@@ -791,6 +847,7 @@ export function parseBudgetSummary(body: unknown): BudgetSummaryResponse {
     safe_to_spend: asSafeInteger(obj, 'safe_to_spend', 'BudgetSummaryResponse'),
     funding_shortfall: asSafeInteger(obj, 'funding_shortfall', 'BudgetSummaryResponse'),
     days_remaining: asSafeInteger(obj, 'days_remaining', 'BudgetSummaryResponse'),
+    ...(obj.payday === undefined ? {} : { payday: asSafeInteger(obj, 'payday', 'BudgetSummaryResponse') }),
     daily_budget: asSafeInteger(obj, 'daily_budget', 'BudgetSummaryResponse'),
     spent_today: asSafeInteger(obj, 'spent_today', 'BudgetSummaryResponse'),
     remaining_today: asSafeInteger(obj, 'remaining_today', 'BudgetSummaryResponse'),

@@ -8,6 +8,7 @@ import { useOptionalAuth } from '../src/auth/AuthContext';
 import { AiCoachingCard } from '../src/components/reports/AiCoachingCard';
 import { SpendingChartsCard } from '../src/components/reports/SpendingChartsCard';
 import { SolutionPanel } from '../src/components/solutions/SolutionPanel';
+import { ownDailyLimit } from '../src/components/solutions/useSolutions';
 import { useLedger } from '../src/context/LedgerContext';
 import { useAppActions } from '../src/planner/useAppActions';
 import { buildLocalSpendingReport } from '../src/reports/spendingReport';
@@ -19,7 +20,9 @@ export default function ReportsScreen() {
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const auth = useOptionalAuth();
-  const { historyTransactions: transactions } = useLedger();
+  const ledger = useLedger();
+  const { historyTransactions: transactions } = ledger;
+  const ownLimitVnd = ownDailyLimit(ledger);
   const appActions = useAppActions();
   const [period, setPeriod] = useState<ReportPeriod>('week');
   const [serverEntry, setServerEntry] = useState<{
@@ -33,7 +36,8 @@ export default function ReportsScreen() {
     () => transactions.map((t) => `${t.id}:${t.kind}:${t.amount}:${t.date}:${t.categoryId}`).join('|'),
     [transactions]
   );
-  const requestKey = `${period}:${referenceToday}:${txFingerprint}`;
+  // Advice depends on the budget too, not only on the entries.
+  const requestKey = `${period}:${referenceToday}:${ledger.dailyBudgetLimit}:${ledger.remainingBalance}:${txFingerprint}`;
 
   const localReport = useMemo(
     () => buildLocalSpendingReport(transactions, period, referenceToday),
@@ -51,7 +55,7 @@ export default function ReportsScreen() {
 
     let cancelled = false;
     void auth.apiClient
-      .getSpendingReport({ period, today: referenceToday }, { allowOfflineFallback: false })
+      .getSpendingReport({ period, today: referenceToday, daily_limit: ownLimitVnd }, { allowOfflineFallback: false })
       .then((res) => {
         if (!cancelled) {
           setServerEntry({ key: requestKey, report: res.data });
@@ -66,7 +70,7 @@ export default function ReportsScreen() {
     return () => {
       cancelled = true;
     };
-  }, [auth, isApiSessionReady, period, referenceToday, requestKey]);
+  }, [auth, isApiSessionReady, ownLimitVnd, period, referenceToday, requestKey]);
 
   const serverReport = serverEntry?.key === requestKey ? serverEntry.report : null;
   const loadingAi = isApiSessionReady && serverReport === null && failedKey !== requestKey;

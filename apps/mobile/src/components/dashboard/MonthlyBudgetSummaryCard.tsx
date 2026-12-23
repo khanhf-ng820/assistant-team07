@@ -3,14 +3,20 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useLedger } from '../../context/LedgerContext';
 import { type } from '../../theme';
 import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
-import { formatVND } from '../../types/transaction';
+import { formatShortDate, formatVND } from '../../types/transaction';
 
 export function MonthlyBudgetSummaryCard() {
   const styles = useThemedStyles(makeStyles);
-  const { monthlySummary } = useLedger();
+  const { monthlySummary, payday } = useLedger();
+  const { fixedIncome, fixedSpent, startDate, endDate } = monthlySummary;
 
   return (
     <View style={styles.card} testID="monthly-budget-summary-card">
+      {payday === 1 ? null : (
+        <Text style={styles.period} testID="monthly-period">
+          Tháng tài chính {formatShortDate(startDate)} – {formatShortDate(endDate)}
+        </Text>
+      )}
       {/* Row 1: Monthly adherence metric (carenta-implementation-plan §4 line 123) */}
       <View style={styles.row}>
         <Text style={styles.title}>Ngày trong hạn mức</Text>
@@ -31,12 +37,16 @@ export function MonthlyBudgetSummaryCard() {
         </Text>
       </View>
 
+      {fixedSpent > 0 ? <Text style={styles.part} testID="monthly-fixed-spent">Gồm cố định {formatVND(fixedSpent)}</Text> : null}
+
       <View style={styles.row}>
         <Text style={styles.label}>Tổng thu nhập</Text>
         <Text style={styles.highlightTeal} testID="monthly-total-income">
           +{formatVND(monthlySummary.totalIncome)}
         </Text>
       </View>
+
+      {fixedIncome > 0 ? <Text style={styles.part} testID="monthly-fixed-income">Gồm lương {formatVND(fixedIncome)}</Text> : null}
 
       {/* Row 3: Days Over Budget */}
       <View style={styles.row}>
@@ -72,6 +82,8 @@ const makeStyles = (colors: ComponentColors) => StyleSheet.create({
     shadowRadius: 10,
     elevation: 2,
   },
+  part: { ...type.caption, fontSize: 12, color: colors.muted, textAlign: 'right', marginTop: -4 },
+  period: { ...type.caption, color: colors.muted },
   row: {
     flexDirection: 'row',
     justifyContent: 'space-between',
