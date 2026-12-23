@@ -31,6 +31,8 @@ export interface DayCloseContextValue {
 
 const DayCloseContext = createContext<DayCloseContextValue | null>(null);
 const SAVE_ERROR = 'Chưa lưu được trên máy. Vui lòng thử lại.';
+const READ_ERROR = 'Chưa đọc lại được dữ liệu từ máy chủ. Vui lòng thử lại.';
+const MISMATCH_ERROR = 'Số tiền trong heo chưa khớp với lịch sử nạp và rút.';
 const failure = (error: string): WriteResult => ({ ok: false, error });
 
 /** Settles every finished day once: how much it left over, and how much of that goes into the jar. */
@@ -62,16 +64,29 @@ export function DayCloseProvider({ children }: { children: React.ReactNode }) {
   const newest = savingsMovements?.[0];
   const isOutOfStep = Boolean(isServerBudget && goal && newest && newest.balance_after !== goal.allocated_amount);
   const outOfStep = isOutOfStep ? `${newest?.id}:${goal?.allocated_amount}` : null;
-  const readAgain = useCallback(
-    () => Promise.all([refreshBudgetAndGoal(), refreshSavingsMovements()]),
-    [refreshBudgetAndGoal, refreshSavingsMovements]
-  );
+  /** Reads both again. A failure stays visible, and only the newest attempt on this screen may change it. */
+  const newestRead = useRef(0);
+  const readAgain = useCallback(async () => {
+    const attempt = ++newestRead.current;
+    const isCurrent = () => isMounted.current && attempt === newestRead.current;
+    try {
+      const results = await Promise.all([refreshBudgetAndGoal(), refreshSavingsMovements()]);
+      if (isCurrent()) setError(results.every(Boolean) ? null : READ_ERROR);
+    } catch {
+      if (isCurrent()) setError(READ_ERROR);
+    }
+  }, [refreshBudgetAndGoal, refreshSavingsMovements]);
   const askedFor = useRef<string | null>(null);
+  /** The difference that was still there after reading again. */
+  const [stuckOn, setStuckOn] = useState<string | null>(null);
   useEffect(() => {
     if (!outOfStep || askedFor.current === outOfStep) return;
     askedFor.current = outOfStep;
-    void readAgain();
+    void readAgain().then(() => {
+      if (isMounted.current) setStuckOn(outOfStep);
+    });
   }, [outOfStep, readAgain]);
+  const shownError = error ?? (outOfStep !== null && stuckOn === outOfStep ? MISMATCH_ERROR : null);
   // Closing a day with half-read data would skip its saving for good, so it waits instead.
   const isReady =
     isBudgetAvailable && !isBudgetReadOnly && !isHydratingBudget && isCaughtUp && !isOutOfStep &&
@@ -188,11 +203,11 @@ export function DayCloseProvider({ children }: { children: React.ReactNode }) {
       pending: state.pending,
       answer,
       limitAfter,
-      error,
-      retry: () => void readAgain().finally(() => setError(null)),
+      error: shownError,
+      retry: () => void readAgain(),
       streak,
     }),
-    [answer, error, limitAfter, nextDate, readAgain, state, streak, write]
+    [answer, limitAfter, nextDate, readAgain, shownError, state, streak, write]
   );
   return <DayCloseContext.Provider value={value}>{children}</DayCloseContext.Provider>;
 }

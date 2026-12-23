@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { type ComponentColors, useThemedStyles } from '../../context/ThemeContext';
 import { formatVnd } from '../../format';
@@ -6,29 +6,24 @@ import type { DayResult } from '../../savings/dayClose';
 import type { DayCloseContextValue, ShortDayAnswer } from '../../savings/DayCloseContext';
 import { radius, typography } from '../../theme';
 import { formatShortDate } from '../../types/transaction';
+import { useSubmit } from '../planner/useSubmit';
 import { PressableScale } from '../PressableScale';
 
 /** A day left less than its saving goal: put all of it into the jar, or keep it to spend. */
 export function ShortDayQuestion({ day, dayClose }: { day: DayResult; dayClose: DayCloseContextValue }) {
   const styles = useThemedStyles(makeStyles);
-  const isSaving = useRef(false);
-  const [busy, setBusy] = useState<ShortDayAnswer | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const answer = async (choice: ShortDayAnswer) => {
-    if (isSaving.current) return;
-    isSaving.current = true;
-    setBusy(choice);
-    const result = await dayClose.answer(day, choice);
-    isSaving.current = false;
-    setBusy(null);
-    setError(result.ok ? null : result.error);
+  const { busy: isBusy, error, submit } = useSubmit();
+  const [choice, setChoice] = useState<ShortDayAnswer | null>(null);
+  const busy = isBusy ? choice : null;
+  const answer = (next: ShortDayAnswer) => {
+    setChoice(next);
+    void submit(() => dayClose.answer(day, next));
   };
   const choiceButton = (choice: ShortDayAnswer, title: string, effect: string) => (
     <PressableScale
       testID={`short-day-${choice}-${day.date}`} accessibilityRole="button" accessibilityLabel={`${title}. ${effect}`}
       accessibilityState={{ disabled: busy !== null, busy: busy === choice }} disabled={busy !== null}
-      onPress={() => void answer(choice)} style={[styles.choice, choice === 'save' && styles.primary, busy !== null && styles.busy]}
+      onPress={() => answer(choice)} style={[styles.choice, choice === 'save' && styles.primary, busy !== null && styles.busy]}
     >
       <Text style={[styles.choiceTitle, choice === 'save' && styles.primaryText]}>{busy === choice ? 'Đang lưu…' : title}</Text>
       <Text style={[styles.choiceHint, choice === 'save' && styles.primaryText]}>{effect}</Text>

@@ -4,6 +4,7 @@ import * as Reanimated from 'react-native-reanimated';
 import { PiggyBankScreen } from '../src/components/PiggyBankScreen';
 import { PiggyIllustration, pigWaterPath } from '../src/components/PiggyIllustration';
 import { AuthProvider } from '../src/auth/AuthContext';
+import { newFixedItem } from '../src/planner/fixedItems';
 import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
 import type { BudgetSummaryResponse, GoalResponse } from '../src/api/contracts';
 import { ApiError } from '../src/api/errors';
@@ -536,7 +537,21 @@ describe('PiggyBankScreen (live LedgerContext integration)', () => {
     expect(screen.getByLabelText('Tiền còn lại (Safe-to-Spend): chưa có dữ liệu')).toBeVisible();
     expect(screen.getByLabelText('Tiền đã chi hôm nay: chưa có dữ liệu')).toBeVisible();
     expect(screen.getByLabelText('Hạn mức trong ngày: chưa có dữ liệu')).toBeVisible();
+    expect(screen.getByTestId('piggy-protected-total')).toHaveTextContent('—');
+    expect(screen.queryByTestId('piggy-bills')).toBeNull();
     expect(screen.getByRole('button', { name: 'Mở thiết lập tài chính' })).toBeDisabled();
+  });
+
+  it('shows the protected bills also without a savings goal', async () => {
+    const rent = newFixedItem('f1', { title: 'Tiền trọ', kind: 'expense', amountVnd: 1_500_000, monthDay: 28 }, '2026-07-01');
+    await render(
+      <LedgerProvider initialDate="2026-07-12" initialTransactions={[]} plans={[rent]} hasFixedItems>
+        <PiggyBankScreen today="2026-07-12" />
+      </LedgerProvider>
+    );
+    expect(screen.getByTestId('empty-goal-card')).toBeVisible();
+    expect(screen.getByTestId('piggy-protected-total')).toHaveTextContent('1.500.000 ₫');
+    expect(screen.getByTestId('piggy-bills')).toHaveTextContent('Khoản cố định chưa trả 1.500.000 ₫');
   });
 
   it('does not let an in-flight refresh overwrite a ledger mutation that happened meanwhile', async () => {

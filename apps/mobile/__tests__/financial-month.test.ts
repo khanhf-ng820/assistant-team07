@@ -1,4 +1,4 @@
-import { dateOfMonthDay, daysLeftInCycle, payCycleOf } from '../src/budget/payCycle';
+import { dateOfMonthDay, daysLeftInFinancialMonth, financialMonthOf } from '../src/budget/financialMonth';
 import { derivePeriodSummary } from '../src/fixtures/initialLedger';
 import {
   changeFixedItem, type FixedItemDraft, newFixedItem, paydayOf, replaceBills, SALARY_ID, unpaidBillsVnd, upcomingFixedVnd, withFixedItems,
@@ -13,19 +13,19 @@ const pay: FixedItemDraft = { title: 'Lương tháng', kind: 'income', amountVnd
 
 describe('financial month', () => {
   it('starts on payday and ends the day before the next one', () => {
-    expect(payCycleOf('2026-12-23', 1)).toEqual({ start: '2026-12-01', end: '2026-12-31' });
-    expect(payCycleOf('2026-12-24', 25)).toEqual({ start: '2026-11-25', end: '2026-12-24' });
-    expect(payCycleOf('2026-12-25', 25)).toEqual({ start: '2026-12-25', end: '2027-01-24' });
-    expect(payCycleOf('2026-12-25', 25, -1)).toEqual({ start: '2026-11-25', end: '2026-12-24' });
-    expect(daysLeftInCycle('2026-12-24', 25)).toBe(1);
-    expect(daysLeftInCycle('2026-12-25', 25)).toBe(31);
+    expect(financialMonthOf('2026-12-23', 1)).toEqual({ start: '2026-12-01', end: '2026-12-31' });
+    expect(financialMonthOf('2026-12-24', 25)).toEqual({ start: '2026-11-25', end: '2026-12-24' });
+    expect(financialMonthOf('2026-12-25', 25)).toEqual({ start: '2026-12-25', end: '2027-01-24' });
+    expect(financialMonthOf('2026-12-25', 25, -1)).toEqual({ start: '2026-11-25', end: '2026-12-24' });
+    expect(daysLeftInFinancialMonth('2026-12-24', 25)).toBe(1);
+    expect(daysLeftInFinancialMonth('2026-12-25', 25)).toBe(31);
   });
 
   it('uses the last day of a month that has no such day', () => {
     expect(dateOfMonthDay(2027, 2, 31)).toBe('2027-02-28');
     expect(dateOfMonthDay(2028, 2, 30)).toBe('2028-02-29');
-    expect(payCycleOf('2027-02-27', 31)).toEqual({ start: '2027-01-31', end: '2027-02-27' });
-    expect(payCycleOf('2027-02-28', 31)).toEqual({ start: '2027-02-28', end: '2027-03-30' });
+    expect(financialMonthOf('2027-02-27', 31)).toEqual({ start: '2027-01-31', end: '2027-02-27' });
+    expect(financialMonthOf('2027-02-28', 31)).toEqual({ start: '2027-02-28', end: '2027-03-30' });
   });
 });
 
@@ -90,7 +90,7 @@ describe('totals of a financial month', () => {
 
   it('include pay and bills but never judge a day by them', () => {
     const plans = [newFixedItem('f2', { ...rent, title: 'Internet', amountVnd: 200_000, monthDay: 28 }, '2026-12-01')];
-    const cycle = payCycleOf('2026-12-23', 1);
+    const cycle = financialMonthOf('2026-12-23', 1);
     const summary = derivePeriodSummary(2026, 12, cycle, [
       tx('pay', '2026-12-01', 6_000_000, { kind: 'income', fixed: true }),
       tx('gift', '2026-12-10', 100_000, { kind: 'income' }),

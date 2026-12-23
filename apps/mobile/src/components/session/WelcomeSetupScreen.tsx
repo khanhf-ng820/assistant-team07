@@ -6,7 +6,7 @@ import { useLedger } from '../../context/LedgerContext';
 import { type ComponentColors, useComponentColors, useThemeMode, useThemedStyles } from '../../context/ThemeContext';
 import { buildDemoTransactions } from '../../fixtures/demoHistory';
 import { formatVndDigits } from '../../format';
-import { payCycleOf } from '../../budget/payCycle';
+import { financialMonthOf } from '../../budget/financialMonth';
 import { addMonthsClamped, validateOnboardingGoal } from '../../onboarding/financialOnboarding';
 import { type FixedItem, newFixedItem, SALARY_ID, SALARY_TITLE, unpaidBillsVnd } from '../../planner/fixedItems';
 import { DEFAULT_STUDENT_PROFILE, validateStudentProfile, type StudentProfileData } from '../../profile/studentProfile';
@@ -112,7 +112,7 @@ export function WelcomeSetupScreen({ profile, onComplete, onSaveFixedItems, toda
           activeGoal?.target_amount !== goal.goal.targetVnd ||
           activeGoal?.deadline !== goal.goal.deadline;
         // Both start with this financial month, so its pay and bills are in the ledger from the first day.
-        const { start } = payCycleOf(today, payday);
+        const { start } = financialMonthOf(today, payday);
         const fixedItems = [
           newFixedItem(SALARY_ID, { title: SALARY_TITLE, kind: 'income', amountVnd: checked.profile.monthlyIncomeVnd, monthDay: payday }, start),
           ...(fixedVnd > 0

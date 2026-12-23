@@ -2,13 +2,14 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import type { BudgetSummaryResponse, SpendingReportResponse, TransactionResponse } from '../src/api/contracts';
 import { ApiError } from '../src/api/errors';
 import { AuthProvider } from '../src/auth/AuthContext';
+import ReportsScreen from '../app/reports';
 import { SolutionPanel } from '../src/components/solutions/SolutionPanel';
 import { LedgerProvider } from '../src/context/LedgerContext';
 import { PlannerProvider } from '../src/planner/PlannerContext';
 import type { AuthSnapshot, CarentaRuntime } from '../src/runtime/carentaRuntime';
 import * as goalModule from '../src/savings/goal';
 
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), back: jest.fn() }) }));
 jest.mock('../src/planner/reminders', () => ({
   ...jest.requireActual<object>('../src/planner/reminders'),
   syncHabitReminders: jest.fn(async () => {}), cancelPlannerReminders: jest.fn(async () => {}),
@@ -32,7 +33,7 @@ const report = (title: string | null): { data: SpendingReportResponse } => ({
   } as SpendingReportResponse,
 });
 
-async function open(getSpendingReport: jest.Mock, dailySpendTargetVnd: number | null = null) {
+async function open(getSpendingReport: jest.Mock, content: React.ReactNode = <SolutionPanel />) {
   const runtime = {
     getSnapshot: () => snapshot, subscribe: () => () => {}, restore: async () => {},
     apiClient: {
@@ -50,11 +51,11 @@ async function open(getSpendingReport: jest.Mock, dailySpendTargetVnd: number | 
   } as unknown as AuthSnapshot;
   const tree = (target: number | null) => (
     <AuthProvider runtime={runtime}>
-      <LedgerProvider initialDate={TODAY} dailySpendTargetVnd={target}><PlannerProvider><SolutionPanel /></PlannerProvider></LedgerProvider>
+      <LedgerProvider initialDate={TODAY} dailySpendTargetVnd={target}><PlannerProvider>{content}</PlannerProvider></LedgerProvider>
     </AuthProvider>
   );
-  const view = await render(tree(dailySpendTargetVnd));
-  return { changeLimit: (target: number) => view.rerender(tree(target)) };
+  const view = await render(tree(null));
+  return { view, changeLimit: (target: number) => view.rerender(tree(target)) };
 }
 beforeEach(() => jest.spyOn(goalModule, 'todayInVietnam').mockReturnValue(TODAY));
 afterEach(() => jest.restoreAllMocks());
@@ -93,4 +94,50 @@ it('drops advice for an old limit, also when its answer comes late', async () =>
   await act(async () => answerLate(report('Cho hạn mức cũ')));
   expect(screen.queryByText('Cho hạn mức cũ')).toBeNull();
   expect(screen.getByText('Cho hạn mức mới')).toBeVisible();
+});
+
+it('keeps the phone and Gemini apart when there is no server to ask', async () => {
+  await render(
+    <LedgerProvider initialDate={TODAY}><PlannerProvider><SolutionPanel /></PlannerProvider></LedgerProvider>
+  );
+  await fireEvent.press(screen.getByTestId('solution-refresh'));
+  expect(await screen.findByText(/^Đã tính lại trên máy lúc \d{2}:\d{2}, không hỏi Gemini\.$/)).toBeVisible();
+  expect(screen.getByTestId('solution-source')).toHaveTextContent('Tính từ sổ chi của bạn');
+});
+
+it('lets a late failure of an old request change nothing', async () => {
+  let failLate!: (error: Error) => void;
+  const ask = jest.fn()
+    .mockImplementationOnce(() => new Promise((_, reject) => { failLate = reject; }))
+    .mockResolvedValue(report('Gợi ý mới'));
+  await open(ask);
+  await waitFor(() => expect(ask).toHaveBeenCalledTimes(1), { timeout: 4_000 });
+  // The refresh is about the same numbers, so only the order of the requests tells them apart.
+  await fireEvent.press(screen.getByTestId('solution-refresh'));
+  expect(await screen.findByText('Gợi ý mới')).toBeVisible();
+  await act(async () => failLate(new Error('late')));
+  expect(screen.queryByTestId('solution-notice')).toBeNull();
+  expect(screen.getByText('Gợi ý mới')).toBeVisible();
+});
+
+it('asks nothing more after the screen was closed during a refresh', async () => {
+  const ask = jest.fn().mockResolvedValue(report('Gợi ý cũ'));
+  const { view } = await open(ask);
+  await screen.findByText('Gợi ý cũ', {}, { timeout: 4_000 });
+  const calls = ask.mock.calls.length;
+  await act(async () => {
+    void fireEvent.press(screen.getByTestId('solution-refresh'));
+    void view.unmount();
+  });
+  expect(ask.mock.calls.length).toBe(calls);
+});
+
+it('refreshes the cards of the reports screen too, for the period that is shown', async () => {
+  const ask = jest.fn().mockResolvedValueOnce(report('Thẻ cũ')).mockResolvedValue(report('Thẻ mới'));
+  await open(ask, <ReportsScreen />);
+  expect(await screen.findByText('Thẻ cũ')).toBeVisible();
+  await fireEvent.press(screen.getByTestId('solution-refresh'));
+  expect(await screen.findByText('Thẻ mới')).toBeVisible();
+  expect(screen.queryByText('Thẻ cũ')).toBeNull();
+  expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ period: 'week', refresh: true }), expect.anything());
 });

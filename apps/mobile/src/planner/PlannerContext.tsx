@@ -290,11 +290,14 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       (budgetSummary.payday ?? 1) === wanted.payday && budgetSummary.unpaid_commitments === wanted.unpaidVnd &&
       budgetSummary.savings_reserved === 0;
     // The same difference is sent once, so a server that does not take it is not asked for ever.
-    const attempt = [today, wanted.payday, wanted.unpaidVnd, budgetSummary.payday, budgetSummary.unpaid_commitments].join('|');
+    const attempt = [today, wanted.payday, wanted.unpaidVnd, budgetSummary.payday, budgetSummary.unpaid_commitments, budgetSummary.savings_reserved].join('|');
     if (isSame || triedSyncRef.current === attempt) return;
     triedSyncRef.current = attempt;
     void syncFixedBudget(wanted).then((result) => {
-      if (isMountedRef.current) setSyncError(result.ok ? null : `Chưa cập nhật được ngày lương và khoản cố định. ${result.error}`);
+      if (!isMountedRef.current) return;
+      // It did not arrive, so the next budget that is read may try again.
+      if (!result.ok && triedSyncRef.current === attempt) triedSyncRef.current = '';
+      setSyncError(result.ok ? null : `Chưa cập nhật được ngày lương và khoản cố định. ${result.error}`);
     });
   }, [budgetSummary, canPost, data.hasFixedItems, data.plans, largePlanIds, syncFixedBudget, today]);
 

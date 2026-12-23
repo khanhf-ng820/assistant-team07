@@ -1,4 +1,4 @@
-import { daysLeftInCycle } from '../budget/payCycle';
+import { daysLeftInFinancialMonth } from '../budget/financialMonth';
 import {
   MAX_VND,
   parseLocalDate,
@@ -76,7 +76,7 @@ export function daysRemainingInMonth(todayIso: string): number {
   if (parseLocalDate(todayIso) === null) {
     throw new Error(`Invalid ISO date: ${todayIso}`);
   }
-  return daysLeftInCycle(todayIso, 1);
+  return daysLeftInFinancialMonth(todayIso, 1);
 }
 
 /**
@@ -110,7 +110,7 @@ export function calculateOnboardingBudgetPreview(input: {
   /** First day of the financial month; without a monthly pay it is the calendar month. */
   payday?: number;
 }): OnboardingBudgetPreview {
-  const remainingDaysInMonth = daysLeftInCycle(input.today, input.payday ?? 1);
+  const remainingDaysInMonth = daysLeftInFinancialMonth(input.today, input.payday ?? 1);
   const totalCommitmentsVnd = input.commitments.reduce(
     (sum, item) => sum + Math.max(0, Math.trunc(item.amountVnd)),
     0

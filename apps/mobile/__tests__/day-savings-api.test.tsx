@@ -82,7 +82,7 @@ function makeServer(options: { hasGoal?: boolean } = {}) {
 }
 
 function Probe() {
-  const { remainingBalance, dailyBudgetLimit, payday, unpaidCommitments } = useLedger();
+  const { remainingBalance, dailyBudgetLimit, payday, unpaidCommitments, refreshBudgetAndGoal } = useLedger();
   const { postingError } = usePlanner();
   const dayClose = useOptionalDayClose();
   return (
@@ -90,6 +90,7 @@ function Probe() {
       <Text testID="budget">{`${remainingBalance} ${dailyBudgetLimit} ${payday} ${unpaidCommitments}`}</Text>
       <Text testID="error">{dayClose?.error ?? postingError ?? 'none'}</Text>
       <Text testID="streak">{String(dayClose?.streak.current)}</Text>
+      <Text testID="refresh" onPress={() => void refreshBudgetAndGoal()}>refresh</Text>
       <Text testID="retry" onPress={() => dayClose?.retry()}>retry</Text>
     </>
   );
@@ -155,6 +156,39 @@ it('saves the finished day on the server once, also when the first answer is los
   }
   expect(state.allocated).toBe(548_388);
   await waitFor(() => expect(screen.getByTestId('streak')).toHaveTextContent('1'));
+});
+
+it('keeps saying that a day is not settled while reading again fails', async () => {
+  const { api } = makeServer();
+  api.allocateToActiveGoal.mockRejectedValue(lost());
+  await open(api);
+  await waitFor(() => expect(screen.getByTestId('error')).toHaveTextContent('Mất mạng.'));
+  api.listSavingsMovements.mockRejectedValue(lost());
+  await fireEvent.press(screen.getByTestId('retry'));
+  await waitFor(() => expect(screen.getByTestId('error')).toHaveTextContent(/Chưa đọc lại được dữ liệu/));
+  expect(closedThrough()).toBe('2026-12-20');
+});
+
+it('says when the goal and the history still disagree after reading both again', async () => {
+  const { api, state } = makeServer();
+  await api.allocateToActiveGoal({ amount: 1_000, idempotency_key: 'k' }, '2026-12-19');
+  state.allocated += 5_000;
+  await open(api);
+  await waitFor(() => expect(screen.getByTestId('error')).toHaveTextContent(/chưa khớp với lịch sử/));
+  expect(closedThrough()).toBe('2026-12-20');
+  expect(api.allocateToActiveGoal).toHaveBeenCalledTimes(1);
+});
+
+it('sends the budget again when only an old reserve came back', async () => {
+  const { api, state } = makeServer();
+  state.reserved = 100_000;
+  await open(api);
+  await waitFor(() => expect(state.reserved).toBe(0));
+  state.reserved = 70_000;
+  state.revision += 1;
+  await fireEvent.press(screen.getByTestId('refresh'));
+  await waitFor(() => expect(api.configureBudget).toHaveBeenCalledTimes(2));
+  expect(state.reserved).toBe(0);
 });
 
 it('does not close a day while the goal cannot be read', async () => {

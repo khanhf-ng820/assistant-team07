@@ -1,4 +1,4 @@
-import { type PayCycle, payCycleOf } from '../budget/payCycle';
+import { type FinancialMonth, financialMonthOf } from '../budget/financialMonth';
 import { addDays } from '../savings/goal';
 import type { LocalLedgerSnapshot } from '../context/LedgerContext';
 import type { CategoryId, TransactionKind } from '../types/transaction';
@@ -42,7 +42,7 @@ export function newFixedItem(id: string, draft: FixedItemDraft, startDate: strin
 
 /** A bill that was already paid in this financial month is not due again in it after its day changes. */
 export function changeFixedItem(item: FixedItem, draft: FixedItemDraft, today: string, payday: number): FixedItem {
-  const cycle = payCycleOf(today, payday);
+  const cycle = financialMonthOf(today, payday);
   const changed: FixedItem = {
     ...item, title: draft.title, amountVnd: draft.amountVnd, monthDay: draft.monthDay,
     categoryId: item.kind === 'income' ? 'other' : (draft.categoryId ?? item.categoryId),
@@ -55,7 +55,7 @@ export function changeFixedItem(item: FixedItem, draft: FixedItemDraft, today: s
 
 /** Bills of the financial month that were still to be paid at the end of `date`. */
 export function unpaidBillsOn(plans: readonly PlannedEntry[], date: string): PlannedOccurrence[] {
-  const { start, end } = payCycleOf(date, paydayOf(plans));
+  const { start, end } = financialMonthOf(date, paydayOf(plans));
   return occurrencesBetween(fixedItemsOf(plans).filter(({ kind }) => kind === 'expense'), start, end, { includePosted: true })
     .filter((due) => !due.plan.postedDates.includes(due.date) || due.date > date);
 }
@@ -64,7 +64,7 @@ export const unpaidBillsVnd = (plans: readonly PlannedEntry[], date: string): nu
   unpaidBillsOn(plans, date).reduce((sum, { plan }) => sum + plan.amountVnd, 0);
 
 /** Pay and bills of a cycle that are not in the ledger yet. */
-export const upcomingFixedVnd = (plans: readonly PlannedEntry[], cycle: PayCycle, kind: TransactionKind): number =>
+export const upcomingFixedVnd = (plans: readonly PlannedEntry[], cycle: FinancialMonth, kind: TransactionKind): number =>
   occurrencesBetween(fixedItemsOf(plans).filter((item) => item.kind === kind), cycle.start, cycle.end)
     .reduce((sum, { plan }) => sum + plan.amountVnd, 0);
 
@@ -75,7 +75,7 @@ export function replaceBills(
   today: string
 ): PlannedEntry[] {
   const payday = paydayOf(plans);
-  const { start } = payCycleOf(today, payday);
+  const { start } = financialMonthOf(today, payday);
   const others = plans.filter((plan) => !isFixedItem(plan) || plan.kind === 'income');
   return [
     ...others,

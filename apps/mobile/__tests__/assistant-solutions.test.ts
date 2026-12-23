@@ -1,6 +1,6 @@
 import type { ChatAction, CoachingNudgeItem, SavingsMovementResponse } from '../src/api/contracts';
 import { restingPlace, settingsForDrop } from '../src/components/assistant/AssistantBubble';
-import { toSolution } from '../src/components/solutions/useSolutions';
+import { toSolution } from '../src/components/solutions/toSolution';
 import { type ActionContext, describeAction, fromChatAction } from '../src/planner/appActions';
 import { buildPlan, buildSolutions, describePlan, planActions } from '../src/planner/solutions';
 import type { Habit, PlannedEntry } from '../src/planner/types';

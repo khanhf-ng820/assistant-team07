@@ -4,7 +4,7 @@ import { useLedger } from '../../context/LedgerContext';
 import { useThemeMode } from '../../context/ThemeContext';
 import { type } from '../../theme';
 import { formatVND } from '../../types/transaction';
-import { daysLeftInCycle } from '../../budget/payCycle';
+import { daysLeftInFinancialMonth } from '../../budget/financialMonth';
 import { todayInVietnam } from '../../savings/goal';
 import { PressableScale } from '../PressableScale';
 import { ThemeToggleButton } from '../ThemeToggleButton';
@@ -31,7 +31,7 @@ export function GreetingHeader({
   const {
     availableBalance, dailyBudgetLimit, isBalanceVisible, payday, remainingBalance, spentToday, toggleBalanceVisibility,
   } = useLedger();
-  const daysLeft = daysLeftInCycle(today ?? todayInVietnam(), payday);
+  const daysLeft = daysLeftInFinancialMonth(today ?? todayInVietnam(), payday);
   const { palette } = useThemeMode();
   const isNegativeBalance = remainingBalance < 0;
   const isOverLimit = spentToday > dailyBudgetLimit;

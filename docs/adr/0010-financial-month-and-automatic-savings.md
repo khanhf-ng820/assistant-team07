@@ -22,7 +22,7 @@ This is the one change of money that does not ask each time, so it is an excepti
 
 The Savings Streak is worked out from the deposits, not stored. Limits of finished days are stored, so a past day never changes its colour.
 
-**The assistant asks before every change,** the theme and the bubble included; only opening a screen happens at once. It can also change the profile (name, school, job), payday and bills, one day of a plan, a paused habit, the reminder time, notifications, the automatic saving, and whether the balance is shown. Signing in or out, passwords, and phone permissions stay with the student.
+**The assistant asks before every change,** the theme and the bubble included; only opening a screen happens at once. It can also change the profile (name, school, job), payday and bills, one day of a plan, a paused habit, the reminder time, notifications, the automatic saving, whether the balance is shown, and the answer about a day that left too little. The last one is known only to the phone, so Gemini does not propose it. Signing in or out, passwords, and phone permissions stay with the student.
 
 **Data for Gemini.** Pay, bills, and the automatic-saving switch join habits and plans under the `routine` consent scope, whose text names them. The profile is never sent.
 

@@ -1,6 +1,6 @@
 import type { GoalResponse, SavingsMovementResponse } from '../api/contracts';
 import { computeDailyAllowance } from '../budget/allowance';
-import { daysLeftInCycle } from '../budget/payCycle';
+import { daysLeftInFinancialMonth } from '../budget/financialMonth';
 import { paydayOf, unpaidBillsVnd } from '../planner/fixedItems';
 import type { PlannedEntry } from '../planner/types';
 import { isDailyExpense, isIncomeTransaction, type Transaction } from '../types/transaction';
@@ -85,7 +85,7 @@ export function closeDay(input: DayInput): ClosedDay {
   const limitVnd =
     input.ownLimitVnd ??
     computeDailyAllowance({
-      cash: freeThen, protectedFunds: 0, spentToday: spentVnd, daysRemaining: daysLeftInCycle(date, paydayOf(plans)),
+      cash: freeThen, protectedFunds: 0, spentToday: spentVnd, daysRemaining: daysLeftInFinancialMonth(date, paydayOf(plans)),
     });
   // Money spent on later days, before the app was opened again, cannot be saved any more.
   const freeNow = input.cashVnd - input.unpaidVnd - savedNow;

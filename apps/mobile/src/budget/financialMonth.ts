@@ -2,7 +2,7 @@ import { addDays, parseLocalDate } from '../savings/goal';
 import { formatIsoDate, parseIsoDate } from '../types/transaction';
 
 /** The financial month: it starts on payday and ends the day before the next one. */
-export interface PayCycle {
+export interface FinancialMonth {
   readonly start: string;
   readonly end: string;
 }
@@ -19,7 +19,7 @@ function paydayMonthsAfter(year: number, month: number, months: number, payday: 
 }
 
 /** The cycle that contains `date`, or the one `shift` months before or after it. */
-export function payCycleOf(date: string, payday: number, shift = 0): PayCycle {
+export function financialMonthOf(date: string, payday: number, shift = 0): FinancialMonth {
   const { year, month } = parseIsoDate(date);
   const hasStarted = dateOfMonthDay(year, month, payday) <= date;
   const first = (hasStarted ? 0 : -1) + shift;
@@ -30,9 +30,9 @@ export function payCycleOf(date: string, payday: number, shift = 0): PayCycle {
 }
 
 /** Days until the next payday, `date` included. */
-export function daysLeftInCycle(date: string, payday: number): number {
+export function daysLeftInFinancialMonth(date: string, payday: number): number {
   const today = parseLocalDate(date);
-  const end = parseLocalDate(payCycleOf(date, payday).end);
+  const end = parseLocalDate(financialMonthOf(date, payday).end);
   if (today === null || end === null) throw new Error(`Invalid ISO date: ${date}`);
   return end - today + 1;
 }

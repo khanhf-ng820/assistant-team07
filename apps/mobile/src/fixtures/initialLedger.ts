@@ -1,4 +1,4 @@
-import type { PayCycle } from '../budget/payCycle';
+import type { FinancialMonth } from '../budget/financialMonth';
 import { addDays } from '../savings/goal';
 import {
   CategoryId,
@@ -123,7 +123,7 @@ export function generateMonthSummaries(
 export function derivePeriodSummary(
   year: number,
   month: number,
-  period: PayCycle,
+  period: FinancialMonth,
   transactions: readonly Transaction[],
   getDailyLimit: (date: string) => number,
   upcoming: { readonly spentVnd: number; readonly incomeVnd: number } = { spentVnd: 0, incomeVnd: 0 }

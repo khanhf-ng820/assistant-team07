@@ -46,7 +46,7 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
     savingsMovements,
     refreshSavingsMovements,
     savingsHistoryError,
-    payCycle,
+    financialMonth,
   } = useLedger();
   const [allocating, setAllocating] = useState(false);
   /** Amount the form starts with, when the student taps "Cất phần của hôm nay". */
@@ -73,7 +73,7 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
   const plan = activeGoal
     ? buildSavingsPlan({
         targetVnd: activeGoal.target_amount, savedVnd, deadline: activeGoal.deadline, today: effectiveToday,
-        movements: savingsMovements ?? [], monthStart: payCycle.start,
+        movements: savingsMovements ?? [], monthStart: financialMonth.start,
       })
     : null;
   const startSaving = (amountVnd: number | null) => {
@@ -82,6 +82,17 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
   };
   // Never present fixture/initial values as financial data before a real or cached budget loads.
   const shown = (value: number): number | null => (isBudgetAvailable ? value : null);
+
+  const protectedTotal = (
+    <View style={styles.savedColumn}>
+      <Text style={styles.saved} testID="piggy-protected-total">{isBudgetAvailable ? formatVnd(protectedFunds) : UNAVAILABLE_VALUE}</Text>
+      <Text style={styles.caption}>Heo đang giữ</Text>
+    </View>
+  );
+  const bills =
+    isBudgetAvailable && unpaidCommitments > 0 ? (
+      <Text style={styles.body} testID="piggy-bills">Khoản cố định chưa trả {formatVnd(unpaidCommitments)}</Text>
+    ) : null;
 
   async function handleAllocate(amountVnd: number, key: string): Promise<GoalSaveResult> {
     const result = await allocateToActiveGoal(amountVnd, effectiveToday, key);
@@ -147,10 +158,7 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
             <View style={styles.pigContent}>
               <View style={styles.pig}><PiggyIllustration progress={percent} animate={isFocused} width={160} height={112} /></View>
               <View style={styles.savedRow}>
-                <View style={styles.savedColumn}>
-                  <Text style={styles.saved} testID="piggy-protected-total">{isBudgetAvailable ? formatVnd(protectedFunds) : UNAVAILABLE_VALUE}</Text>
-                  <Text style={styles.caption}>Heo đang giữ</Text>
-                </View>
+                {protectedTotal}
                 <View style={styles.percentColumn}>
                   <Text style={styles.percent}>{percent}%</Text>
                   <Text style={styles.caption}>Hoàn thành mục tiêu</Text>
@@ -168,9 +176,7 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
               <Text style={styles.body}>
                 Tiết kiệm {formatVnd(savedVnd)} trên mục tiêu {formatVnd(activeGoal.target_amount)} · hạn {formatShortDate(activeGoal.deadline)}
               </Text>
-              {isBudgetAvailable && unpaidCommitments > 0 ? (
-                <Text style={styles.body} testID="piggy-bills">Khoản cố định chưa trả {formatVnd(unpaidCommitments)}</Text>
-              ) : null}
+              {bills}
             </View>
 
             <View style={styles.goalActions}>
@@ -204,6 +210,9 @@ export function PiggyBankScreen({ today, onOpenFinancialSetup, isFocused = true 
               Đặt một mục tiêu để theo dõi tiến độ và tự động bảo vệ khoản tiền dành dụm của bạn.
             </Text>
             <View style={styles.pig}><PiggyIllustration animate={isFocused} /></View>
+            {/* Bills are protected with or without a goal. */}
+            {protectedTotal}
+            {bills}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Mở thiết lập tài chính"
