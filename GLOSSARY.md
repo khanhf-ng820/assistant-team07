@@ -41,12 +41,16 @@ An idempotent execution record for a periodic backend check (evening check-in or
 _Avoid_: Cron ping, Worker task
 
 **Capture Draft**:
-An unsaved, user-editable expense proposal produced by OCR or Voice Capture that never alters cash balances or Safe-to-Spend until explicitly confirmed by the Student Identity.
+An unsaved, user-editable expense proposal produced by OCR, Voice Capture, or Notification Capture that never alters cash balances or Safe-to-Spend until explicitly confirmed by the Student Identity.
 _Avoid_: AI transaction, Parsed transaction, Auto-saved expense
 
 **Voice Capture**:
 A bounded Vietnamese audio recording (at most 30 seconds) about money spent or received, converted into a recognized transcript and Capture Draft, or into a proposed Planned Entry or Habit when the student describes a schedule.
 _Avoid_: Voice note, Voice transaction, Itemized voice split
+
+**Notification Capture**:
+An opt-in, Android-only on-device reader that parses expense notifications from allowlisted Vietnamese banking and e-wallet apps into a local Capture Draft and offers a confirmation notification to record the expense without opening CARENTA; raw notification text never leaves the device.
+_Avoid_: Auto-logged expense, Notification scraper, Pending Capture
 
 **Habit**:
 A spending routine of one Student Identity (what, which weekdays, part of day, and an amount when known), learned from the ledger or stated by the student, and always editable by them.
