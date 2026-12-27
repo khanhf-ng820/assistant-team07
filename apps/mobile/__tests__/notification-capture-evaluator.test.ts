@@ -249,6 +249,12 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         text: 'Khuyến mãi thanh toán - giảm ngay 50.000đ với voucher MOMO50 tại Highlands Coffee',
       },
       {
+        label: 'gift promotion banner mentioning payment',
+        packageName: 'com.mservice.momotransfer',
+        title: 'Quà tặng hấp dẫn',
+        text: 'Quà tặng 50.000đ cho bạn mới khi thanh toán qua MoMo',
+      },
+      {
         label: 'login security alert',
         packageName: 'vn.com.techcombank.bb.app',
         title: 'Cảnh báo bảo mật',
@@ -289,6 +295,24 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         packageName: 'com.mbmobile',
         title: 'Thông báo tài khoản',
         text: 'Tài khoản thanh toán 0987654321 đã được cập nhật',
+      },
+      {
+        label: 'signed fractional amount instead of backtracking to integer prefix',
+        packageName: 'com.mservice.momotransfer',
+        title: 'Thanh toán thành công',
+        text: 'Bạn đã thanh toán -12.50đ tại Merchant',
+      },
+      {
+        label: 'signed USD currency',
+        packageName: 'com.VCB',
+        title: 'Thanh toán thẻ quốc tế',
+        text: 'Bạn đã thanh toán -50 USD tại App Store',
+      },
+      {
+        label: 'signed EUR currency',
+        packageName: 'com.VCB',
+        title: 'Thanh toán thẻ quốc tế',
+        text: 'Bạn đã thanh toán -20 EUR tại App Store',
       },
     ])('ignores $label', ({ packageName, title, text }) => {
       const result = evaluateNotificationCapture(
@@ -334,6 +358,27 @@ describe('Notification Capture evaluator (Seam 1)', () => {
       }
     });
 
+    it('applies OTP filtering and amount extraction to the same bounded text when title fills the limit', () => {
+      const result = evaluateNotificationCapture(
+        {
+          packageName: 'com.VCB',
+          title: 'x'.repeat(2000),
+          text: 'Mã OTP xác nhận thanh toán -50.000đ: 123456',
+          postTime: BASE_POST_TIME,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: createEmptyNotificationCaptureTray(),
+          nowMs: BASE_POST_TIME,
+        }
+      );
+
+      expect(result.status).toBe('ignored');
+      if (result.status === 'ignored') {
+        expect(result.reason).toBe('not_expense');
+      }
+    });
+
     it('does not falsely ignore expenses containing +84 phone numbers or +1 notes', () => {
       const result = evaluateNotificationCapture(
         {
@@ -353,6 +398,57 @@ describe('Notification Capture evaluator (Seam 1)', () => {
       if (result.status !== 'captured') return;
 
       expect(result.draft.amount).toBe(45000);
+    });
+
+    it('captures genuine currency-free negative debit formats', () => {
+      const result = evaluateNotificationCapture(
+        {
+          packageName: 'com.mbmobile',
+          title: 'Biến động số dư',
+          text: 'GD: -50.000',
+          postTime: BASE_POST_TIME,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: createEmptyNotificationCaptureTray(),
+          nowMs: BASE_POST_TIME,
+        }
+      );
+
+      expect(result.status).toBe('captured');
+      if (result.status !== 'captured') return;
+
+      expect(result.draft.amount).toBe(50000);
+    });
+
+    it.each([
+      {
+        label: 'gift memo after Nội dung:',
+        text: 'Bạn vừa thanh toán -100.000đ tại Fahasa. Nội dung: mua quà tặng',
+      },
+      {
+        label: 'gift merchant after tại',
+        text: 'Bạn vừa thanh toán -100.000đ tại Cửa hàng Quà Tặng ABC',
+      },
+    ])('does not reject completed debit when promo keyword appears in $label', ({ text }) => {
+      const result = evaluateNotificationCapture(
+        {
+          packageName: 'com.mservice.momotransfer',
+          title: 'Thanh toán thành công',
+          text,
+          postTime: BASE_POST_TIME,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: createEmptyNotificationCaptureTray(),
+          nowMs: BASE_POST_TIME,
+        }
+      );
+
+      expect(result.status).toBe('captured');
+      if (result.status !== 'captured') return;
+
+      expect(result.draft.amount).toBe(100000);
     });
   });
 
@@ -465,6 +561,80 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         expect(duplicate.reason).toBe('duplicate');
       }
       expect(duplicate.tray.items).toHaveLength(1);
+    });
+
+    it('suppresses reposted notifications when only the balance clause changes', () => {
+      const first = evaluateNotificationCapture(
+        {
+          packageName: 'com.mservice.momotransfer',
+          title: 'Thanh toán thành công',
+          text: 'Bạn vừa thanh toán -45.000đ tại Highlands Coffee. Số dư ví: 1.500.000đ',
+          postTime: BASE_POST_TIME,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: createEmptyNotificationCaptureTray(),
+          nowMs: BASE_POST_TIME,
+        }
+      );
+      expect(first.status).toBe('captured');
+
+      const repost = evaluateNotificationCapture(
+        {
+          packageName: 'com.mservice.momotransfer',
+          title: 'Thanh toán thành công',
+          text: 'Bạn vừa thanh toán -45.000đ tại Highlands Coffee. Số dư ví: 1.455.000đ',
+          postTime: BASE_POST_TIME + 30_000,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: first.tray,
+          nowMs: BASE_POST_TIME + 30_000,
+        }
+      );
+
+      expect(repost.status).toBe('ignored');
+      if (repost.status === 'ignored') {
+        expect(repost.reason).toBe('duplicate');
+      }
+      expect(repost.tray.items).toHaveLength(1);
+    });
+
+    it('suppresses delayed duplicate deliveries when postTimes are within the dedup window', () => {
+      const first = evaluateNotificationCapture(
+        {
+          packageName: 'com.mservice.momotransfer',
+          title: 'Thanh toán thành công',
+          text: 'Bạn vừa thanh toán -45.000đ tại Highlands Coffee',
+          postTime: BASE_POST_TIME,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: createEmptyNotificationCaptureTray(),
+          nowMs: BASE_POST_TIME,
+        }
+      );
+      expect(first.status).toBe('captured');
+
+      const delayedRepost = evaluateNotificationCapture(
+        {
+          packageName: 'com.mservice.momotransfer',
+          title: 'Thanh toán thành công',
+          text: 'Bạn vừa thanh toán -45.000đ tại Highlands Coffee',
+          postTime: BASE_POST_TIME + 119_000,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: first.tray,
+          nowMs: BASE_POST_TIME + 121_000,
+        }
+      );
+
+      expect(delayedRepost.status).toBe('ignored');
+      if (delayedRepost.status === 'ignored') {
+        expect(delayedRepost.reason).toBe('duplicate');
+      }
+      expect(delayedRepost.tray.items).toHaveLength(1);
     });
 
     it('accepts identical notification after the dedup window has elapsed', () => {
@@ -734,6 +904,74 @@ describe('Notification Capture evaluator (Seam 1)', () => {
 
       expect(captured.status).toBe('captured');
       expect(captured.tray.items).toHaveLength(1);
+    });
+
+    it('keeps newer drafts when an older notification arrives out of order with nowMs omitted', () => {
+      const newer = evaluateNotificationCapture(
+        {
+          packageName: 'com.mservice.momotransfer',
+          title: 'Thanh toán thành công',
+          text: 'Bạn vừa thanh toán -45.000đ tại Highlands Coffee',
+          postTime: BASE_POST_TIME + 10_000,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: createEmptyNotificationCaptureTray(),
+        }
+      );
+      expect(newer.status).toBe('captured');
+
+      const older = evaluateNotificationCapture(
+        {
+          packageName: 'com.VCB',
+          title: 'Biến động số dư',
+          text: 'TK 1012345678 -55,000 VND. ND: Circle K',
+          postTime: BASE_POST_TIME,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: newer.tray,
+        }
+      );
+      expect(older.status).toBe('captured');
+      expect(older.tray.items).toHaveLength(2);
+      expect(older.tray.items.map((item) => item.postTime)).toEqual([
+        BASE_POST_TIME + 10_000,
+        BASE_POST_TIME,
+      ]);
+    });
+
+    it('evicts drafts whose capture time is ahead of an explicit backward clock rollback', () => {
+      const captured = evaluateNotificationCapture(
+        {
+          packageName: 'com.mservice.momotransfer',
+          title: 'Thanh toán thành công',
+          text: 'Bạn vừa thanh toán -45.000đ tại Highlands Coffee',
+          postTime: BASE_POST_TIME,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: createEmptyNotificationCaptureTray(),
+          nowMs: BASE_POST_TIME,
+        }
+      );
+      expect(captured.status).toBe('captured');
+
+      const afterRollback = evaluateNotificationCapture(
+        {
+          packageName: 'com.VCB',
+          title: 'Biến động số dư',
+          text: 'TK 1012345678 -55,000 VND. ND: Circle K',
+          postTime: BASE_POST_TIME - 60_000,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: captured.tray,
+          nowMs: BASE_POST_TIME - 60_000,
+        }
+      );
+      expect(afterRollback.status).toBe('captured');
+      expect(afterRollback.tray.items.map((item) => item.sourceId)).toEqual(['vietcombank']);
     });
   });
 });

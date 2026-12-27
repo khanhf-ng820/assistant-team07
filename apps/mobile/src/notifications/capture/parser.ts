@@ -131,8 +131,16 @@ const DEBIT_VERBS = [
 const BALANCE_CLAUSE_PATTERN =
   /(?:số dư(?: hiện tại| ví| khả dụng)?|so du(?: hien tai| vi| kha dung)?|sd)\s*[:-]?\s*[+-]?\s*\d[\d.,]*\s*(?:vn[dđ]|đ|₫|d)?/giu;
 
+const MEMO_OR_MERCHANT_CLAUSE_PATTERN =
+  /(?:nội dung|noi dung|nd)\s*:\s*[^.;\n]*|(?:^|[\s.,;:(])(?:tại|tai)\s+[^.;\n]*/giu;
+
+const UNSUPPORTED_CURRENCY_SUFFIX_PATTERN =
+  /^\s*(?:usd|eur|gbp|jpy|krw|sgd|aud|cad|chf|cny|rmb|thb|hkd|twd|myr|idr|php|inr|[$€£¥₩฿])(?=$|[\s.,;:!?()[\]])/iu;
+
+const UNSUPPORTED_CURRENCY_PREFIX_PATTERN = /^[$€£¥₩฿]/u;
+
 const AMOUNT_PATTERN =
-  /(?:[+-−]\s*)?(\d{1,3}(?:[.,]\d{3})+|\d+)(?!\.\d{1,2}(?:$|[^\d])|,\d{1,2}(?:$|[^\d]))\s*(?:vn[dđ]|đ|₫)(?=$|[\s.,;:!?()[\]])|(?:[+-−]\s*)(\d{1,3}(?:[.,]\d{3})+|\d+)(?!\.\d{1,2}(?:$|[^\d])|,\d{1,2}(?:$|[^\d]))/giu;
+  /(?:^|[^\d.,])([+-−])?\s*(\d{1,3}(?:[.,]\d{3})+|\d+)(?!\d|[.,]\d)\s*(?:vn[dđ]|đ|₫)(?=$|[\s.,;:!?()[\]])|(?:^|[^\d.,])([+-−])\s*(\d{1,3}(?:[.,]\d{3})+|\d+)(?!\d|[.,]\d)(?=$|[\s.,;:!?()[\]])/giu;
 
 const NOTE_MARKER_PATTERN =
   /(?:nội dung|noi dung|nd)\s*:\s*([^.;\n]+)|(?:ref\s+[a-z0-9-]+\s+[-:]?\s*)([^.;\n]+)|(?:^|[\s.,;:(])(?:tại|tai|cho|đến|den)\s+([^.;\n]+)/iu;
@@ -158,9 +166,13 @@ function cleanDisplayText(value: string): string {
   return stripControlChars(bounded).replace(/\s+/g, ' ').trim();
 }
 
+function normalizeAlreadyBoundedText(value: string): string {
+  return stripControlChars(value).replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
 /** Bounds untrusted input to linear time, collapses whitespace, trims, and lowercases. */
 export function normalizeNotificationText(value: string): string {
-  return cleanDisplayText(value).toLowerCase();
+  return normalizeAlreadyBoundedText(value.slice(0, MAX_NOTIFICATION_TEXT_LENGTH));
 }
 
 function selectNotificationBody(payload: RawAndroidNotification): string {
@@ -184,10 +196,20 @@ function extractAmount(strippedText: string): { amount: number; hasNegativeSign:
   let match: RegExpExecArray | null;
   while ((match = AMOUNT_PATTERN.exec(strippedText)) !== null) {
     const full = match[0];
-    const rawNumber = match[1] ?? match[2] ?? '';
-    const hasCurrency = /(?:vn[dđ]|đ|₫)/iu.test(full);
-    const hasNegativeSign = /^[-−]\s*/u.test(full);
+    const sign = match[1] ?? match[3] ?? '';
+    const rawNumber = match[2] ?? match[4] ?? '';
+    const hasCurrency = match[2] !== undefined;
+    const hasNegativeSign = sign === '-' || sign === '−';
     if (!hasCurrency && !hasNegativeSign) continue;
+    if (!hasCurrency) {
+      const trailing = strippedText.slice(match.index + full.length);
+      if (
+        UNSUPPORTED_CURRENCY_PREFIX_PATTERN.test(full) ||
+        UNSUPPORTED_CURRENCY_SUFFIX_PATTERN.test(trailing)
+      ) {
+        continue;
+      }
+    }
     const amount = parseIntegerVnd(rawNumber);
     if (amount !== null) {
       return { amount, hasNegativeSign };
@@ -398,17 +420,16 @@ export function parseExpenseNotification(
   const combinedRaw = [rawTitle, rawBody].filter((part) => part.length > 0).join(' ');
   if (!combinedRaw) return null;
 
-  const normalizedText = normalizeNotificationText(combinedRaw);
+  const normalizedText = normalizeAlreadyBoundedText(combinedRaw);
   if (
     OTP_KEYWORDS.some((kw) => normalizedText.includes(kw)) ||
-    LOGIN_SECURITY_KEYWORDS.some((kw) => normalizedText.includes(kw)) ||
-    PROMO_KEYWORDS.some((kw) => normalizedText.includes(kw))
+    LOGIN_SECURITY_KEYWORDS.some((kw) => normalizedText.includes(kw))
   ) {
     return null;
   }
 
   const strippedRaw = combinedRaw.replace(BALANCE_CLAUSE_PATTERN, ' ');
-  const strippedNormalized = normalizeNotificationText(strippedRaw);
+  const strippedNormalized = normalizeAlreadyBoundedText(strippedRaw);
   if (
     POSITIVE_AMOUNT_PATTERN.test(strippedRaw) ||
     INCOME_VERBS.some((verb) => strippedNormalized.includes(verb))
@@ -424,6 +445,13 @@ export function parseExpenseNotification(
     return null;
   }
 
+  const promoCheckText = normalizeAlreadyBoundedText(
+    strippedRaw.replace(MEMO_OR_MERCHANT_CLAUSE_PATTERN, ' ')
+  );
+  if (PROMO_KEYWORDS.some((kw) => promoCheckText.includes(kw))) {
+    return null;
+  }
+
   const note = extractNote(rawBody, rawTitle, source);
   const { category, categoryLabel } = classifyExpenseCategory(`${combinedRaw} ${note}`);
 
@@ -432,6 +460,6 @@ export function parseExpenseNotification(
     category,
     categoryLabel,
     note,
-    normalizedText,
+    normalizedText: strippedNormalized,
   };
 }

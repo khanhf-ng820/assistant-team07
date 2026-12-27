@@ -22,6 +22,7 @@ export interface NotificationCaptureDraft {
   /** Local clock time in Asia/Ho_Chi_Minh ('HH:mm'). */
   readonly time: string;
   readonly postTime: number;
+  readonly capturedAtMs?: number;
   readonly idempotency_key: string;
 }
 
@@ -87,16 +88,20 @@ export function clearNotificationCaptureTray(): NotificationCaptureTrayState {
 export function pruneNotificationCaptureTray(
   tray: NotificationCaptureTrayState,
   nowMs: number,
-  dedupWindowMs: number = DEFAULT_DEDUP_WINDOW_MS
+  dedupWindowMs: number = DEFAULT_DEDUP_WINDOW_MS,
+  fingerprintRefMs: number = nowMs
 ): NotificationCaptureTrayState {
   const items = tray.items
-    .filter((item) => nowMs - item.postTime <= TRAY_RETENTION_MS)
+    .filter((item) => {
+      const ageMs = nowMs - (item.capturedAtMs ?? item.postTime);
+      return ageMs >= 0 && ageMs <= TRAY_RETENTION_MS;
+    })
     .slice()
     .sort((a, b) => b.postTime - a.postTime)
     .slice(0, TRAY_MAX_ITEMS);
 
   const recentFingerprints = tray.recentFingerprints.filter(
-    (entry) => Math.abs(nowMs - entry.postTime) <= dedupWindowMs
+    (entry) => Math.abs(fingerprintRefMs - entry.postTime) <= dedupWindowMs
   );
 
   return { items, recentFingerprints };
@@ -116,9 +121,19 @@ export function evaluateNotificationCapture(
   payload: RawAndroidNotification,
   options: EvaluateNotificationOptions
 ): NotificationEvaluationResult {
-  const nowMs = options.nowMs ?? payload.postTime;
+  const latestCapturedAt = options.tray.items.reduce(
+    (max, item) => Math.max(max, item.capturedAtMs ?? item.postTime),
+    payload.postTime
+  );
+  const nowMs = options.nowMs ?? latestCapturedAt;
   const dedupWindowMs = options.dedupWindowMs ?? DEFAULT_DEDUP_WINDOW_MS;
-  const prunedTray = pruneNotificationCaptureTray(options.tray, nowMs, dedupWindowMs);
+  const fingerprintRefMs = Math.min(nowMs, payload.postTime);
+  const prunedTray = pruneNotificationCaptureTray(
+    options.tray,
+    nowMs,
+    dedupWindowMs,
+    fingerprintRefMs
+  );
 
   const source = getNotificationSourceByPackage(payload.packageName);
   if (!source) {
@@ -139,7 +154,7 @@ export function evaluateNotificationCapture(
   }
 
   const fingerprint = `${payload.packageName}|${parsed.amount}|${parsed.normalizedText}`;
-  const isDuplicate = prunedTray.recentFingerprints.some(
+  const isDuplicate = options.tray.recentFingerprints.some(
     (entry) =>
       entry.fingerprint === fingerprint &&
       Math.abs(payload.postTime - entry.postTime) <= dedupWindowMs
@@ -163,6 +178,7 @@ export function evaluateNotificationCapture(
     date: todayInVietnamIso(postDate),
     time: formatVietnamTimeFromTimestamp(postDate.toISOString()) ?? '00:00',
     postTime: payload.postTime,
+    capturedAtMs: nowMs,
     idempotency_key: idempotencyKey,
   };
 
@@ -175,7 +191,8 @@ export function evaluateNotificationCapture(
       ],
     },
     nowMs,
-    dedupWindowMs
+    dedupWindowMs,
+    fingerprintRefMs
   );
 
   return { status: 'captured', draft, tray: nextTray };
