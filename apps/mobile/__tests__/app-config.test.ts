@@ -19,6 +19,7 @@ it('enables iOS development, Android export, and required capture and notificati
       'expo-secure-store',
       './plugins/withCaptureShortcuts',
       './plugins/withRideHailQueries',
+      './plugins/withNotificationCapture',
       'expo-camera',
       'expo-image-picker',
       'expo-audio',
