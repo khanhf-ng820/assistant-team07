@@ -1,0 +1,118 @@
+name: CARENTA Android Native
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - apps/mobile/modules/**
+      - apps/mobile/plugins/**
+      - apps/mobile/app.config.ts
+      - apps/mobile/package.json
+      - apps/mobile/package-lock.json
+      - .github/workflows/carenta-android-native.yml
+  workflow_dispatch:
+    inputs:
+      build_apk:
+        description: Build and upload Dev Client debug APK artifact
+        type: boolean
+        default: true
+
+jobs:
+  android-prebuild-and-kotlin-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install mobile dependencies
+        run: npm ci
+
+      - name: Prebuild Android project (clean)
+        env:
+          EXPO_NO_TELEMETRY: "1"
+          CI: "1"
+        run: npx expo prebuild --platform android --non-interactive --clean
+
+      - name: Re-run prebuild to verify manifest idempotency
+        env:
+          EXPO_NO_TELEMETRY: "1"
+          CI: "1"
+        run: npx expo prebuild --platform android --non-interactive
+
+      - name: Verify generated AndroidManifest entries
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          node -e '
+            const fs = require("fs");
+            const xml = fs.readFileSync(process.argv[1], "utf8");
+            const listener = "expo.modules.notificationcapture.CarentaNotificationListenerService";
+            const receiver = "expo.modules.notificationcapture.NotificationCaptureActionReceiver";
+            const perm = "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE";
+
+            const listenerMatches = xml.match(new RegExp(listener.replace(/\./g, "\\."), "g")) || [];
+            if (listenerMatches.length !== 1) {
+              throw new Error(`Expected 1 ${listener} entry, found ${listenerMatches.length}`);
+            }
+            const receiverMatches = xml.match(new RegExp(receiver.replace(/\./g, "\\."), "g")) || [];
+            if (receiverMatches.length !== 1) {
+              throw new Error(`Expected 1 ${receiver} entry, found ${receiverMatches.length}`);
+            }
+            if (!xml.includes(perm)) {
+              throw new Error(`Missing ${perm}`);
+            }
+            const serviceBlockMatch = xml.match(
+              new RegExp(`<service[^>]*${listener.replace(/\./g, "\\.")}[^>]*>`)
+            );
+            if (!serviceBlockMatch) {
+              throw new Error("Could not locate listener <service> opening tag");
+            }
+            if (serviceBlockMatch[0].includes("foregroundServiceType")) {
+              throw new Error("NotificationListenerService must not declare foregroundServiceType");
+            }
+            if (!serviceBlockMatch[0].includes(`android:exported="true"`)) {
+              throw new Error("NotificationListenerService must declare android:exported=\"true\"");
+            }
+            const receiverBlockMatch = xml.match(
+              new RegExp(`<receiver[^>]*${receiver.replace(/\./g, "\\.")}[^>]*>`)
+            );
+            if (!receiverBlockMatch) {
+              throw new Error("Could not locate action <receiver> opening tag");
+            }
+            if (!receiverBlockMatch[0].includes(`android:exported="false"`)) {
+              throw new Error("NotificationCaptureActionReceiver must declare android:exported=\"false\"");
+            }
+            console.log("AndroidManifest.xml checks passed.");
+          ' "$MANIFEST"
+
+      - name: Run Kotlin JVM unit tests for notification-capture module
+        working-directory: apps/mobile/android
+        run: ./gradlew :notification-capture:testDebugUnitTest --stacktrace
+
+      - name: Build Android Dev Client debug APK
+        if: (github.event_name == 'workflow_dispatch' && inputs.build_apk) || contains(github.event.pull_request.labels.*.name, 'build-android-apk')
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Upload Android Dev Client debug APK artifact
+        if: (github.event_name == 'workflow_dispatch' && inputs.build_apk) || contains(github.event.pull_request.labels.*.name, 'build-android-apk')
+        uses: actions/upload-artifact@v4
+        with:
+          name: carenta-android-dev-client-debug-apk
+          path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
