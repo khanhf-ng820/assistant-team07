@@ -255,6 +255,12 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         text: 'Quà tặng 50.000đ cho bạn mới khi thanh toán qua MoMo',
       },
       {
+        label: 'promotion suffix after merchant clause without negative sign',
+        packageName: 'com.mservice.momotransfer',
+        title: 'Thanh toán ngay',
+        text: 'Thanh toán 50.000đ tại Highlands Coffee để nhận ưu đãi voucher giảm ngay',
+      },
+      {
         label: 'login security alert',
         packageName: 'vn.com.techcombank.bb.app',
         title: 'Cảnh báo bảo mật',
@@ -635,6 +641,57 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         expect(delayedRepost.reason).toBe('duplicate');
       }
       expect(delayedRepost.tray.items).toHaveLength(1);
+    });
+
+    it('preserves fresh dedup fingerprints when an older out-of-order notification arrives', () => {
+      const first = evaluateNotificationCapture(
+        {
+          packageName: 'com.mservice.momotransfer',
+          title: 'Thanh toán thành công',
+          text: 'Bạn vừa thanh toán -45.000đ tại Highlands Coffee',
+          postTime: BASE_POST_TIME,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: createEmptyNotificationCaptureTray(),
+          nowMs: BASE_POST_TIME,
+        }
+      );
+      expect(first.status).toBe('captured');
+
+      const olderOutOfOrder = evaluateNotificationCapture(
+        {
+          packageName: 'com.whatsapp',
+          title: 'Old message',
+          text: 'hello',
+          postTime: BASE_POST_TIME - DEFAULT_DEDUP_WINDOW_MS - 60_000,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: first.tray,
+          nowMs: BASE_POST_TIME + 10_000,
+        }
+      );
+      expect(olderOutOfOrder.status).toBe('ignored');
+
+      const repost = evaluateNotificationCapture(
+        {
+          packageName: 'com.mservice.momotransfer',
+          title: 'Thanh toán thành công',
+          text: 'Bạn vừa thanh toán -45.000đ tại Highlands Coffee',
+          postTime: BASE_POST_TIME + 20_000,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: olderOutOfOrder.tray,
+          nowMs: BASE_POST_TIME + 20_000,
+        }
+      );
+      expect(repost.status).toBe('ignored');
+      if (repost.status === 'ignored') {
+        expect(repost.reason).toBe('duplicate');
+      }
+      expect(repost.tray.items).toHaveLength(1);
     });
 
     it('accepts identical notification after the dedup window has elapsed', () => {

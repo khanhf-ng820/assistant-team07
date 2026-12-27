@@ -131,8 +131,10 @@ const DEBIT_VERBS = [
 const BALANCE_CLAUSE_PATTERN =
   /(?:số dư(?: hiện tại| ví| khả dụng)?|so du(?: hien tai| vi| kha dung)?|sd)\s*[:-]?\s*[+-]?\s*\d[\d.,]*\s*(?:vn[dđ]|đ|₫|d)?/giu;
 
-const MEMO_OR_MERCHANT_CLAUSE_PATTERN =
-  /(?:nội dung|noi dung|nd)\s*:\s*[^.;\n]*|(?:^|[\s.,;:(])(?:tại|tai)\s+[^.;\n]*/giu;
+const MEMO_CLAUSE_PATTERN = /(?:nội dung|noi dung|nd)\s*:\s*[^.;\n]*/giu;
+
+const MERCHANT_CLAUSE_PATTERN =
+  /(?:^|[\s.,;:(])(?:tại|tai)\s+[^.;\n]*?(?=$|[.;\n]|\s+(?:để|de|nhận|nhan|với|voi)\s+)/giu;
 
 const UNSUPPORTED_CURRENCY_SUFFIX_PATTERN =
   /^\s*(?:usd|eur|gbp|jpy|krw|sgd|aud|cad|chf|cny|rmb|thb|hkd|twd|myr|idr|php|inr|[$€£¥₩฿])(?=$|[\s.,;:!?()[\]])/iu;
@@ -161,18 +163,17 @@ function stripControlChars(value: string): string {
   return out;
 }
 
-function cleanDisplayText(value: string): string {
-  const bounded = value.slice(0, MAX_NOTIFICATION_TEXT_LENGTH);
-  return stripControlChars(bounded).replace(/\s+/g, ' ').trim();
+function cleanAlreadyBoundedText(value: string): string {
+  return stripControlChars(value).replace(/\s+/g, ' ').trim();
 }
 
-function normalizeAlreadyBoundedText(value: string): string {
-  return stripControlChars(value).replace(/\s+/g, ' ').trim().toLowerCase();
+function cleanDisplayText(value: string): string {
+  return cleanAlreadyBoundedText(value.slice(0, MAX_NOTIFICATION_TEXT_LENGTH));
 }
 
 /** Bounds untrusted input to linear time, collapses whitespace, trims, and lowercases. */
 export function normalizeNotificationText(value: string): string {
-  return normalizeAlreadyBoundedText(value.slice(0, MAX_NOTIFICATION_TEXT_LENGTH));
+  return cleanDisplayText(value).toLowerCase();
 }
 
 function selectNotificationBody(payload: RawAndroidNotification): string {
@@ -420,7 +421,7 @@ export function parseExpenseNotification(
   const combinedRaw = [rawTitle, rawBody].filter((part) => part.length > 0).join(' ');
   if (!combinedRaw) return null;
 
-  const normalizedText = normalizeAlreadyBoundedText(combinedRaw);
+  const normalizedText = cleanAlreadyBoundedText(combinedRaw).toLowerCase();
   if (
     OTP_KEYWORDS.some((kw) => normalizedText.includes(kw)) ||
     LOGIN_SECURITY_KEYWORDS.some((kw) => normalizedText.includes(kw))
@@ -429,7 +430,7 @@ export function parseExpenseNotification(
   }
 
   const strippedRaw = combinedRaw.replace(BALANCE_CLAUSE_PATTERN, ' ');
-  const strippedNormalized = normalizeAlreadyBoundedText(strippedRaw);
+  const strippedNormalized = cleanAlreadyBoundedText(strippedRaw).toLowerCase();
   if (
     POSITIVE_AMOUNT_PATTERN.test(strippedRaw) ||
     INCOME_VERBS.some((verb) => strippedNormalized.includes(verb))
@@ -445,9 +446,10 @@ export function parseExpenseNotification(
     return null;
   }
 
-  const promoCheckText = normalizeAlreadyBoundedText(
-    strippedRaw.replace(MEMO_OR_MERCHANT_CLAUSE_PATTERN, ' ')
-  );
+  const promoSource = extracted.hasNegativeSign
+    ? strippedRaw.replace(MEMO_CLAUSE_PATTERN, ' ').replace(MERCHANT_CLAUSE_PATTERN, ' ')
+    : strippedRaw.replace(MEMO_CLAUSE_PATTERN, ' ');
+  const promoCheckText = cleanAlreadyBoundedText(promoSource).toLowerCase();
   if (PROMO_KEYWORDS.some((kw) => promoCheckText.includes(kw))) {
     return null;
   }

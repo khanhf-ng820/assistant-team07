@@ -88,8 +88,7 @@ export function clearNotificationCaptureTray(): NotificationCaptureTrayState {
 export function pruneNotificationCaptureTray(
   tray: NotificationCaptureTrayState,
   nowMs: number,
-  dedupWindowMs: number = DEFAULT_DEDUP_WINDOW_MS,
-  fingerprintRefMs: number = nowMs
+  dedupWindowMs: number = DEFAULT_DEDUP_WINDOW_MS
 ): NotificationCaptureTrayState {
   const items = tray.items
     .filter((item) => {
@@ -101,7 +100,7 @@ export function pruneNotificationCaptureTray(
     .slice(0, TRAY_MAX_ITEMS);
 
   const recentFingerprints = tray.recentFingerprints.filter(
-    (entry) => Math.abs(fingerprintRefMs - entry.postTime) <= dedupWindowMs
+    (entry) => Math.abs(nowMs - entry.postTime) <= dedupWindowMs
   );
 
   return { items, recentFingerprints };
@@ -127,13 +126,7 @@ export function evaluateNotificationCapture(
   );
   const nowMs = options.nowMs ?? latestCapturedAt;
   const dedupWindowMs = options.dedupWindowMs ?? DEFAULT_DEDUP_WINDOW_MS;
-  const fingerprintRefMs = Math.min(nowMs, payload.postTime);
-  const prunedTray = pruneNotificationCaptureTray(
-    options.tray,
-    nowMs,
-    dedupWindowMs,
-    fingerprintRefMs
-  );
+  const prunedTray = pruneNotificationCaptureTray(options.tray, nowMs, dedupWindowMs);
 
   const source = getNotificationSourceByPackage(payload.packageName);
   if (!source) {
@@ -191,8 +184,7 @@ export function evaluateNotificationCapture(
       ],
     },
     nowMs,
-    dedupWindowMs,
-    fingerprintRefMs
+    dedupWindowMs
   );
 
   return { status: 'captured', draft, tray: nextTray };
