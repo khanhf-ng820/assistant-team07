@@ -102,7 +102,8 @@ const INCOME_VERBS = [
   'chuyen den tai khoan',
 ];
 
-const POSITIVE_AMOUNT_PATTERN = /\+\s*\d[\d.,]*/u;
+const POSITIVE_AMOUNT_PATTERN =
+  /(?:^|[\s:(\[])\+\s*(?:\d{1,3}(?:[.,]\d{3})+|\d+)\s*(?:vn[dđ]|đ|₫)(?=$|[\s.,;:!?()[\]])|(?:^|[\s:(\[])\+\s*\d{1,3}(?:[.,]\d{3})+(?=$|[\s.,;:!?()[\]])/iu;
 
 const DEBIT_VERBS = [
   'đã thanh toán',
@@ -152,15 +153,14 @@ function stripControlChars(value: string): string {
   return out;
 }
 
-/** Bounds untrusted input to linear time, collapses whitespace, trims, and lowercases. */
-export function normalizeNotificationText(value: string): string {
-  const bounded = value.slice(0, MAX_NOTIFICATION_TEXT_LENGTH);
-  return stripControlChars(bounded).replace(/\s+/g, ' ').trim().toLowerCase();
-}
-
 function cleanDisplayText(value: string): string {
   const bounded = value.slice(0, MAX_NOTIFICATION_TEXT_LENGTH);
   return stripControlChars(bounded).replace(/\s+/g, ' ').trim();
+}
+
+/** Bounds untrusted input to linear time, collapses whitespace, trims, and lowercases. */
+export function normalizeNotificationText(value: string): string {
+  return cleanDisplayText(value).toLowerCase();
 }
 
 function selectNotificationBody(payload: RawAndroidNotification): string {
@@ -187,8 +187,6 @@ function extractAmount(strippedText: string): { amount: number; hasNegativeSign:
     const rawNumber = match[1] ?? match[2] ?? '';
     const hasCurrency = /(?:vn[dđ]|đ|₫)/iu.test(full);
     const hasNegativeSign = /^[-−]\s*/u.test(full);
-    const hasPositiveSign = /^\+\s*/u.test(full);
-    if (hasPositiveSign) continue;
     if (!hasCurrency && !hasNegativeSign) continue;
     const amount = parseIntegerVnd(rawNumber);
     if (amount !== null) {

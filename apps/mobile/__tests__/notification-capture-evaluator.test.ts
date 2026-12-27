@@ -333,6 +333,27 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         expect(result.reason).toBe('not_expense');
       }
     });
+
+    it('does not falsely ignore expenses containing +84 phone numbers or +1 notes', () => {
+      const result = evaluateNotificationCapture(
+        {
+          packageName: 'com.mservice.momotransfer',
+          title: 'Thanh toán thành công',
+          text: 'Bạn vừa thanh toán -45.000đ tại Quan com combo +1. LH +84901234567',
+          postTime: BASE_POST_TIME,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: createEmptyNotificationCaptureTray(),
+          nowMs: BASE_POST_TIME,
+        }
+      );
+
+      expect(result.status).toBe('captured');
+      if (result.status !== 'captured') return;
+
+      expect(result.draft.amount).toBe(45000);
+    });
   });
 
   describe('category heuristic and Khác fallback', () => {
@@ -675,11 +696,7 @@ describe('Notification Capture evaluator (Seam 1)', () => {
     });
 
     it('empties both drafts and dedup fingerprints on sign-out clear', () => {
-      const cleared = clearNotificationCaptureTray();
-      expect(cleared.items).toEqual([]);
-      expect(cleared.recentFingerprints).toEqual([]);
-
-      const captured = evaluateNotificationCapture(
+      const populated = evaluateNotificationCapture(
         {
           packageName: 'com.mservice.momotransfer',
           title: 'Thanh toán thành công',
@@ -688,8 +705,30 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         },
         {
           enabledPackages: DEFAULT_ENABLED_PACKAGES,
-          tray: cleared,
+          tray: createEmptyNotificationCaptureTray(),
           nowMs: BASE_POST_TIME,
+        }
+      );
+      expect(populated.status).toBe('captured');
+      expect(populated.tray.items).toHaveLength(1);
+      expect(populated.tray.recentFingerprints).toHaveLength(1);
+
+      const cleared = clearNotificationCaptureTray();
+      expect(cleared.items).toEqual([]);
+      expect(cleared.recentFingerprints).toEqual([]);
+
+      // After clearing on sign-out, an immediate identical notification is evaluated against an empty tray.
+      const captured = evaluateNotificationCapture(
+        {
+          packageName: 'com.mservice.momotransfer',
+          title: 'Thanh toán thành công',
+          text: 'Bạn vừa thanh toán -45.000đ tại Highlands Coffee',
+          postTime: BASE_POST_TIME + 1000,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: cleared,
+          nowMs: BASE_POST_TIME + 1000,
         }
       );
 
