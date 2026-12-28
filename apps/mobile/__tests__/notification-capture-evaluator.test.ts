@@ -285,6 +285,12 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         text: 'Tài khoản ghi có 1.000.000 VNĐ. ND: Hoc bong HK1',
       },
       {
+        label: 'incoming transfer phrased with chuyển đến tài khoản without negative sign',
+        packageName: 'com.VCB',
+        title: 'Biến động số dư',
+        text: 'Chuyển đến tài khoản 0123456789 số tiền 500.000đ',
+      },
+      {
         label: 'zero amount',
         packageName: 'com.mservice.momotransfer',
         title: 'Thanh toán thành công',
@@ -319,6 +325,66 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         packageName: 'com.VCB',
         title: 'Thanh toán thẻ quốc tế',
         text: 'Bạn đã thanh toán -20 EUR tại App Store',
+      },
+      {
+        label: 'prefixed USD currency before signed amount',
+        packageName: 'com.VCB',
+        title: 'Thanh toán thẻ quốc tế',
+        text: 'Bạn đã thanh toán USD -50 tại App Store',
+      },
+      {
+        label: 'prefixed EUR currency before signed amount',
+        packageName: 'com.VCB',
+        title: 'Thanh toán thẻ quốc tế',
+        text: 'Bạn đã thanh toán EUR -25 tại Store',
+      },
+      {
+        label: 'punctuation-separated prefixed USD currency before signed amount',
+        packageName: 'com.VCB',
+        title: 'Thanh toán thẻ quốc tế',
+        text: 'Bạn đã thanh toán USD:-50 tại App Store',
+      },
+      {
+        label: 'reference code without VND amount',
+        packageName: 'com.mservice.momotransfer',
+        title: 'Thanh toán đơn hàng',
+        text: 'Thanh toán đơn hàng DH-12345 tại Ministop',
+      },
+      {
+        label: 'letter prefix before unmarked amount without debit verb',
+        packageName: 'com.mservice.momotransfer',
+        title: 'Thông báo',
+        text: 'x50.000đ tại Ministop',
+      },
+      {
+        label: 'failed payment notification',
+        packageName: 'com.mservice.momotransfer',
+        title: 'Thanh toán',
+        text: 'Giao dịch thanh toán 50.000đ thất bại do không đủ số dư',
+      },
+      {
+        label: 'unsuccessful payment with negative sign',
+        packageName: 'com.mservice.momotransfer',
+        title: 'Thanh toán',
+        text: 'thanh toán không thành công -50.000đ tại Ministop',
+      },
+      {
+        label: 'bill payment due request',
+        packageName: 'com.VCB',
+        title: 'Nhắc thanh toán',
+        text: 'Yêu cầu thanh toán hóa đơn điện 350.000đ đến hạn ngày 30/12',
+      },
+      {
+        label: 'unaccented declined payment',
+        packageName: 'com.mservice.momotransfer',
+        title: 'Thong bao',
+        text: 'Giao dich thanh toan 50.000 VND bi tu choi',
+      },
+      {
+        label: 'unaccented bill payment request due',
+        packageName: 'com.VCB',
+        title: 'Nhac thanh toan',
+        text: 'Yeu cau thanh toan hoa don 200.000 VND den han',
       },
     ])('ignores $label', ({ packageName, title, text }) => {
       const result = evaluateNotificationCapture(
@@ -427,20 +493,21 @@ describe('Notification Capture evaluator (Seam 1)', () => {
       expect(result.draft.amount).toBe(50000);
     });
 
-    it.each([
-      {
-        label: 'gift memo after Nội dung:',
-        text: 'Bạn vừa thanh toán -100.000đ tại Fahasa. Nội dung: mua quà tặng',
-      },
-      {
-        label: 'gift merchant after tại',
-        text: 'Bạn vừa thanh toán -100.000đ tại Cửa hàng Quà Tặng ABC',
-      },
-    ])('does not reject completed debit when promo keyword appears in $label', ({ text }) => {
+    function expectCapturedAmount({
+      packageName,
+      title,
+      text,
+      expectedAmount,
+    }: {
+      packageName: string;
+      title: string;
+      text: string;
+      expectedAmount: number;
+    }): void {
       const result = evaluateNotificationCapture(
         {
-          packageName: 'com.mservice.momotransfer',
-          title: 'Thanh toán thành công',
+          packageName,
+          title,
           text,
           postTime: BASE_POST_TIME,
         },
@@ -454,8 +521,77 @@ describe('Notification Capture evaluator (Seam 1)', () => {
       expect(result.status).toBe('captured');
       if (result.status !== 'captured') return;
 
-      expect(result.draft.amount).toBe(100000);
+      expect(result.draft.amount).toBe(expectedAmount);
+    }
+
+    it.each([
+      {
+        label: 'order code DH-12345 before VND amount',
+        packageName: 'com.mservice.momotransfer',
+        title: 'Thanh toán đơn hàng',
+        text: 'Thanh toán đơn hàng DH-12345 số tiền 50.000đ tại Ministop',
+        expectedAmount: 50000,
+      },
+      {
+        label: 'reference code FT-123456 before negative VND amount',
+        packageName: 'com.VCB',
+        title: 'Biến động số dư',
+        text: 'Ref FT-123456 GD: -50,000VND',
+        expectedAmount: 50000,
+      },
+    ])('ignores reference code and captures $label', expectCapturedAmount);
+
+    it.each([
+      {
+        label: 'gift memo after Nội dung:',
+        text: 'Bạn vừa thanh toán -100.000đ tại Fahasa. Nội dung: mua quà tặng',
+      },
+      {
+        label: 'gift merchant after tại',
+        text: 'Bạn vừa thanh toán -100.000đ tại Cửa hàng Quà Tặng ABC',
+      },
+    ])('does not reject completed debit when promo keyword appears in $label', ({ text }) => {
+      expectCapturedAmount({
+        packageName: 'com.mservice.momotransfer',
+        title: 'Thanh toán thành công',
+        text,
+        expectedAmount: 100000,
+      });
     });
+
+    it.each([
+      {
+        label: 'Hotpot Story with VND amount',
+        packageName: 'com.mservice.momotransfer',
+        title: 'Thanh toán thành công',
+        text: 'Bạn đã thanh toán 200.000đ tại Hotpot Story',
+        expectedAmount: 200000,
+      },
+      {
+        label: 'Manwah Hotpot with negative VND amount',
+        packageName: 'com.VCB',
+        title: 'Biến động số dư',
+        text: 'TK 0123 -350.000 VND tại Manwah Hotpot',
+        expectedAmount: 350000,
+      },
+    ])('does not falsely match otp inside $label', expectCapturedAmount);
+
+    it.each([
+      {
+        label: 'income phrase inside memo clause',
+        packageName: 'com.VCB',
+        title: 'Biến động số dư',
+        text: 'TK 0123 -50.000 VND. ND: nhan tien com trua',
+        expectedAmount: 50000,
+      },
+      {
+        label: 'outgoing transfer with Chuyển đến tài khoản and negative amount',
+        packageName: 'com.VCB',
+        title: 'Chuyển tiền thành công',
+        text: 'Bạn đã chuyển tiền -500.000đ. Chuyển đến tài khoản 0123456789 NGUYEN VAN A',
+        expectedAmount: 500000,
+      },
+    ])('does not drop outgoing debit on $label', expectCapturedAmount);
   });
 
   describe('category heuristic and Khác fallback', () => {
@@ -504,6 +640,16 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         text: 'Bạn vừa thanh toán -70.000đ tại Nguyen Van Minh',
         expectedCategory: 'other',
         expectedLabel: 'Khác',
+      },
+      {
+        text: 'Bạn vừa thanh toán -100.000đ tại Business Center',
+        expectedCategory: 'other',
+        expectedLabel: 'Khác',
+      },
+      {
+        text: 'Bạn vừa thanh toán -15.000đ tại Bus 19',
+        expectedCategory: 'transport',
+        expectedLabel: 'Di chuyển',
       },
     ])(
       'maps "$text" to $expectedCategory ($expectedLabel)',
@@ -692,6 +838,58 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         expect(repost.reason).toBe('duplicate');
       }
       expect(repost.tray.items).toHaveLength(1);
+    });
+
+    it('suppresses delayed repost after an intervening notification crosses the match window', () => {
+      const first = evaluateNotificationCapture(
+        {
+          packageName: 'com.mservice.momotransfer',
+          title: 'Thanh toán thành công',
+          text: 'Bạn vừa thanh toán -45.000đ tại Highlands Coffee',
+          postTime: BASE_POST_TIME,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: createEmptyNotificationCaptureTray(),
+          nowMs: BASE_POST_TIME,
+        }
+      );
+      expect(first.status).toBe('captured');
+
+      const intervening = evaluateNotificationCapture(
+        {
+          packageName: 'com.VCB',
+          title: 'Biến động số dư',
+          text: 'TK 1012345678 -55,000 VND. ND: Circle K',
+          postTime: BASE_POST_TIME + 121_000,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: first.tray,
+          nowMs: BASE_POST_TIME + 121_000,
+        }
+      );
+      expect(intervening.status).toBe('captured');
+
+      const delayedRepost = evaluateNotificationCapture(
+        {
+          packageName: 'com.mservice.momotransfer',
+          title: 'Thanh toán thành công',
+          text: 'Bạn vừa thanh toán -45.000đ tại Highlands Coffee',
+          postTime: BASE_POST_TIME + 119_000,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: intervening.tray,
+          nowMs: BASE_POST_TIME + 121_000,
+        }
+      );
+
+      expect(delayedRepost.status).toBe('ignored');
+      if (delayedRepost.status === 'ignored') {
+        expect(delayedRepost.reason).toBe('duplicate');
+      }
+      expect(delayedRepost.tray.items).toHaveLength(2);
     });
 
     it('accepts identical notification after the dedup window has elapsed', () => {

@@ -6,6 +6,7 @@ import { getNotificationSourceByPackage, type NotificationSourceId } from './sou
 export const TRAY_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const TRAY_MAX_ITEMS = 20;
 export const DEFAULT_DEDUP_WINDOW_MS = 2 * 60 * 1000;
+const FINGERPRINT_RETENTION_MULTIPLIER = 2;
 
 export interface NotificationCaptureDraft {
   readonly draftId: string;
@@ -100,7 +101,7 @@ export function pruneNotificationCaptureTray(
     .slice(0, TRAY_MAX_ITEMS);
 
   const recentFingerprints = tray.recentFingerprints.filter(
-    (entry) => Math.abs(nowMs - entry.postTime) <= dedupWindowMs
+    (entry) => Math.abs(nowMs - entry.postTime) <= dedupWindowMs * FINGERPRINT_RETENTION_MULTIPLIER
   );
 
   return { items, recentFingerprints };
