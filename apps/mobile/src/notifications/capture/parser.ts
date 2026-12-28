@@ -158,7 +158,7 @@ const DEBIT_VERBS = [
 ];
 
 const BALANCE_CLAUSE_PATTERN =
-  /(?:số dư(?: hiện tại| ví| khả dụng| cuối| tài khoản)?|so du(?: hien tai| vi| kha dung| cuoi| tai khoan)?|sd)\s*[:-]?\s*[+-]?\s*\d[\d.,]*\s*(?:vn[dđ]|đ|₫|d)?|(?<!biến động |bien dong )(?:số dư|so du)(?:\s+[\p{L}\p{N}]+){1,4}\s*:\s*[+-]?\s*\d[\d.,]*\s*(?:vn[dđ]|đ|₫|d)?/giu;
+  /(?:số dư(?: hiện tại| ví| khả dụng| cuối| tài khoản)?|so du(?: hien tai| vi| kha dung| cuoi| tai khoan)?|sd)\s*[:-]?\s*[+-]?\s*\d[\d.,]*\s*(?:vn[dđ]|đ|₫|d)?|(?<!biến động |bien dong )(?:số dư|so du)(?:\s+(?:\d{1,2}:\d{2}(?::\d{2})?|[\p{L}\p{N}]+(?!:\d{2}(?::\d{2})?:))){1,4}\s*:\s*[+-]?\s*\d[\d.,]*\s*(?:vn[dđ]|đ|₫|d)?/giu;
 
 const MEMO_CLAUSE_PATTERN = /(?:nội dung|noi dung|nd)\s*:\s*[^.;\n]*/giu;
 
@@ -179,7 +179,7 @@ const UNSUPPORTED_CURRENCY_PRECEDING_PATTERN = new RegExp(
 );
 
 const AMOUNT_PATTERN =
-  /(?:^|[\s:(\[,;])([+\-−])?(\d{1,3}(?:[.,]\d{3})+|\d+)(?!\d|[.,]\d)\s*(?:vn[dđ]|đ|₫)(?=$|[\s.,;:!?()[\]])|(?:^|[\s:(\[,;])([+\-−])(\d{1,3}(?:[.,]\d{3})+|\d+)(?!\d|[.,]\d)(?=$|[\s.,;:!?()[\]])/giu;
+  /(?:^|[\s:(\[,;])([+\-−])?(\d{1,3}(?:[.,]\d{3})+|\d+)(?!\d|[.,]\d)\s*(?:vn[dđ]|đ|₫)(?=$|[\s.,;:!?()[\]])|(?:^|[\s:(\[,;])([+\-−])(\d{1,3}(?:[.,]\d{3})+|\d+)(?!\d|[.,]\d)(?=$|[\s.,;:!?()[\]])|(?<=\bgd\s*:)\s+([-−])\s+(\d{1,3}(?:[.,]\d{3})+|\d+)(?!\d|[.,]\d)\s*(?:vn[dđ]|đ|₫)(?=$|[\s.,;:!?()[\]])/giu;
 
 const NOTE_MARKER_PATTERN =
   /(?:nội dung|noi dung|nd)\s*:\s*([^.;\n]+)|(?:ref\s+[a-z0-9-]+\s+[-:]?\s*)([^.;\n]+)|(?:^|[\s.,;:(])(?:tại|tai|cho|đến|den)\s+([^.;\n]+)/iu;
@@ -257,9 +257,9 @@ function extractAmount(strippedText: string): { amount: number; hasNegativeSign:
   let match: RegExpExecArray | null;
   while ((match = AMOUNT_PATTERN.exec(strippedText)) !== null) {
     const full = match[0];
-    const sign = match[1] ?? match[3] ?? '';
-    const rawNumber = match[2] ?? match[4] ?? '';
-    const hasCurrency = match[2] !== undefined;
+    const sign = match[1] ?? match[3] ?? match[5] ?? '';
+    const rawNumber = match[2] ?? match[4] ?? match[6] ?? '';
+    const hasCurrency = match[2] !== undefined || match[5] !== undefined;
     const hasNegativeSign = sign === '-' || sign === '−';
     if (!hasCurrency && !hasNegativeSign) continue;
     if (!hasCurrency) {

@@ -708,6 +708,20 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         expectedAmount: 50000,
       },
       {
+        label: 'account-numbered balance label with a time before the colon',
+        packageName: 'com.VCB',
+        title: 'Biến động số dư',
+        text: 'Số dư TK 0123 lúc 09:15: 900.000đ. Ghi nợ 50.000đ tại Ministop',
+        expectedAmount: 50000,
+      },
+      {
+        label: 'account-numbered balance label with colon-attached amount',
+        packageName: 'com.VCB',
+        title: 'Biến động số dư',
+        text: 'Số dư TK 0123:900.000đ. Ghi nợ 50.000đ',
+        expectedAmount: 50000,
+      },
+      {
         label: 'signed balance after số dư tài khoản:',
         packageName: 'com.VCB',
         title: 'Biến động số dư',
@@ -717,6 +731,13 @@ describe('Notification Capture evaluator (Seam 1)', () => {
     ])('does not read the balance as the expense for $label', expectCapturedAmount);
 
     it.each([
+      {
+        label: 'spaced minus after GD label with VND marker and no debit verb',
+        packageName: 'com.VCB',
+        title: 'Biến động số dư',
+        text: 'GD: - 50,000 VND. ND: an trua',
+        expectedAmount: 50000,
+      },
       {
         label: 'currency-free signed debit followed by a VND fee',
         packageName: 'com.VCB',
