@@ -1,6 +1,7 @@
 import {
   DEFAULT_DEDUP_WINDOW_MS,
   DEFAULT_ENABLED_PACKAGES,
+  FINGERPRINT_RETENTION_MULTIPLIER,
   NOTIFICATION_CAPTURE_SOURCES,
   TRAY_MAX_ITEMS,
   TRAY_RETENTION_MS,
@@ -259,6 +260,12 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         packageName: 'com.mservice.momotransfer',
         title: 'Thanh toán ngay',
         text: 'Thanh toán 50.000đ tại Highlands Coffee để nhận ưu đãi voucher giảm ngay',
+      },
+      {
+        label: 'promotion suffix after merchant clause with negative sign',
+        packageName: 'com.mservice.momotransfer',
+        title: 'Thanh toán ngay',
+        text: 'Thanh toán -50.000đ tại Highlands Coffee để nhận ưu đãi voucher giảm ngay',
       },
       {
         label: 'login security alert',
@@ -549,6 +556,10 @@ describe('Notification Capture evaluator (Seam 1)', () => {
       {
         label: 'gift merchant after tại',
         text: 'Bạn vừa thanh toán -100.000đ tại Cửa hàng Quà Tặng ABC',
+      },
+      {
+        label: 'unsigned completed debit with gift merchant after tại',
+        text: 'Bạn vừa thanh toán 100.000đ tại Cửa hàng Quà Tặng ABC',
       },
     ])('does not reject completed debit when promo keyword appears in $label', ({ text }) => {
       expectCapturedAmount({
@@ -890,6 +901,83 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         expect(delayedRepost.reason).toBe('duplicate');
       }
       expect(delayedRepost.tray.items).toHaveLength(2);
+    });
+
+    it('retains dedup fingerprints up to 2x dedupWindowMs and evicts past that delivery-delay bound', () => {
+      const retentionMs = DEFAULT_DEDUP_WINDOW_MS * FINGERPRINT_RETENTION_MULTIPLIER;
+      const first = evaluateNotificationCapture(
+        {
+          packageName: 'com.mservice.momotransfer',
+          title: 'Thanh toán thành công',
+          text: 'Bạn vừa thanh toán -45.000đ tại Highlands Coffee',
+          postTime: BASE_POST_TIME,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: createEmptyNotificationCaptureTray(),
+          nowMs: BASE_POST_TIME,
+        }
+      );
+      expect(first.status).toBe('captured');
+
+      const atBound = evaluateNotificationCapture(
+        {
+          packageName: 'com.VCB',
+          title: 'Biến động số dư',
+          text: 'TK 1012345678 -55,000 VND. ND: Circle K',
+          postTime: BASE_POST_TIME + retentionMs,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: first.tray,
+          nowMs: BASE_POST_TIME + retentionMs,
+        }
+      );
+      const repostAtBound = evaluateNotificationCapture(
+        {
+          packageName: 'com.mservice.momotransfer',
+          title: 'Thanh toán thành công',
+          text: 'Bạn vừa thanh toán -45.000đ tại Highlands Coffee',
+          postTime: BASE_POST_TIME + 119_000,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: atBound.tray,
+          nowMs: BASE_POST_TIME + retentionMs,
+        }
+      );
+      expect(repostAtBound.status).toBe('ignored');
+      if (repostAtBound.status === 'ignored') {
+        expect(repostAtBound.reason).toBe('duplicate');
+      }
+
+      const pastBound = evaluateNotificationCapture(
+        {
+          packageName: 'com.VCB',
+          title: 'Biến động số dư',
+          text: 'TK 1012345678 -60,000 VND. ND: GS25',
+          postTime: BASE_POST_TIME + retentionMs + 1,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: first.tray,
+          nowMs: BASE_POST_TIME + retentionMs + 1,
+        }
+      );
+      const repostPastBound = evaluateNotificationCapture(
+        {
+          packageName: 'com.mservice.momotransfer',
+          title: 'Thanh toán thành công',
+          text: 'Bạn vừa thanh toán -45.000đ tại Highlands Coffee',
+          postTime: BASE_POST_TIME + 119_000,
+        },
+        {
+          enabledPackages: DEFAULT_ENABLED_PACKAGES,
+          tray: pastBound.tray,
+          nowMs: BASE_POST_TIME + retentionMs + 1,
+        }
+      );
+      expect(repostPastBound.status).toBe('captured');
     });
 
     it('accepts identical notification after the dedup window has elapsed', () => {

@@ -6,7 +6,11 @@ import { getNotificationSourceByPackage, type NotificationSourceId } from './sou
 export const TRAY_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const TRAY_MAX_ITEMS = 20;
 export const DEFAULT_DEDUP_WINDOW_MS = 2 * 60 * 1000;
-const FINGERPRINT_RETENTION_MULTIPLIER = 2;
+/**
+ * Supported out-of-order / delayed-delivery retention bound in multiples of `dedupWindowMs`
+ * (default: 4 minutes). Duplicate matching itself remains `<= dedupWindowMs` on `postTime`.
+ */
+export const FINGERPRINT_RETENTION_MULTIPLIER = 2;
 
 export interface NotificationCaptureDraft {
   readonly draftId: string;
@@ -58,6 +62,7 @@ export type NotificationEvaluationResult =
 export interface EvaluateNotificationOptions {
   readonly enabledPackages: ReadonlySet<string> | readonly string[];
   readonly tray: NotificationCaptureTrayState;
+  /** Epoch milliseconds in the same clock domain as `payload.postTime` (do not pass monotonic uptime). */
   readonly nowMs?: number;
   readonly dedupWindowMs?: number;
 }
@@ -86,6 +91,11 @@ export function clearNotificationCaptureTray(): NotificationCaptureTrayState {
   return createEmptyNotificationCaptureTray();
 }
 
+/**
+ * Prunes expired/overflow drafts and dedup fingerprints older than
+ * `FINGERPRINT_RETENTION_MULTIPLIER * dedupWindowMs`.
+ * `nowMs` must be epoch milliseconds (same clock domain as `payload.postTime`).
+ */
 export function pruneNotificationCaptureTray(
   tray: NotificationCaptureTrayState,
   nowMs: number,

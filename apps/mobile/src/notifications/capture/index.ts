@@ -16,6 +16,7 @@ export {
 } from './parser';
 export {
   DEFAULT_DEDUP_WINDOW_MS,
+  FINGERPRINT_RETENTION_MULTIPLIER,
   TRAY_MAX_ITEMS,
   TRAY_RETENTION_MS,
   clearNotificationCaptureTray,

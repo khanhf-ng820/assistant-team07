@@ -504,9 +504,7 @@ export function parseExpenseNotification(
     return null;
   }
 
-  const promoSource = extracted.hasNegativeSign
-    ? memoStrippedRaw.replace(MERCHANT_CLAUSE_PATTERN, ' ')
-    : memoStrippedRaw;
+  const promoSource = memoStrippedRaw.replace(MERCHANT_CLAUSE_PATTERN, ' ');
   const promoCheckText = cleanAlreadyBoundedText(promoSource).toLowerCase();
   if (PROMO_KEYWORDS.some((kw) => containsKeyword(promoCheckText, kw))) {
     return null;
