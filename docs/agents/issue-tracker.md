@@ -14,6 +14,10 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
 - **Check out an existing PR branch**: run `git worktree list` first to check whether the PR branch is already checked out in a sibling worktree before reading or editing files; then run `git fetch origin <branch>` and verify `HEAD` matches `origin/<branch>` before editing or reproducing CI failures (PR branches may have been rebased or force-updated remotely).
+- **Read a PR**:
+  - `gh pr view <number> --json number,title,state,headRefName,baseRefName,reviews --jq '{number, title, state, headRefName, baseRefName, reviews: [.reviews[] | {author: .author.login, state, body}]}'`
+  - `gh api repos/{owner}/{repo}/pulls/<number>/comments --jq '.[] | {id, path, line, original_line, user: .user.login, body, in_reply_to_id}'`
+- **Reply to PR comments**: `gh api repos/{owner}/{repo}/pulls/<number>/comments/<comment-id>/replies -f body="..."` for inline threads, or `gh pr comment <number> --body-file <file>` for PR-level replies.
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
@@ -23,10 +27,8 @@ File issues only into the user's own repo. In a fork, `gh` can default to the up
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
 
-When set to `yes`, PRs run through the same labels and states as issues, using the `gh pr` equivalents:
+When set to `yes`, PRs run through the same labels and states as issues, using the `gh pr` equivalents (see **Read a PR** and **Reply to PR comments** under **Conventions** above):
 
-- **Read a PR**: `gh pr view <number> --json number,title,headRefName,baseRefName,body,comments,reviews`, `gh api repos/{owner}/{repo}/pulls/<number>/comments --jq '.[] | {id, path, line, original_line, user: .user.login, body, in_reply_to_id}'` for inline review threads, and `gh pr diff <number>` for the diff.
-- **Reply to PR comments**: `gh api repos/{owner}/{repo}/pulls/<number>/comments/<comment-id>/replies -f body="..."` for inline threads, or `gh pr comment <number> --body-file <file>` for PR-level replies.
 - **List external PRs for triage**: `gh api --paginate 'repos/{owner}/{repo}/pulls?state=open' --jq '.[] | select(.author_association | IN("OWNER","MEMBER","COLLABORATOR") | not) | {number, title, author: .user.login, author_association, labels: [.labels[].name]}'`.
 - **Comment / label / close**: `gh pr comment`, `gh pr edit --add-label`/`--remove-label`, `gh pr close`.
 
