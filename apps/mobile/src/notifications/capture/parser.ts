@@ -89,8 +89,12 @@ const FAILED_OR_REQUEST_KEYWORDS = [
   'yêu cầu thanh toán',
   'yeu cau thanh toan',
   'đến hạn',
-  'den han',
+  'den han thanh toan',
+  'den han ngay',
 ];
+
+/** Unaccented "den han" also reads as "to Han", so it only signals a reminder on unsigned amounts. */
+const UNSIGNED_ONLY_REQUEST_KEYWORDS = ['den han'];
 
 const INCOME_VERBS = [
   'nhận được',
@@ -121,15 +125,24 @@ const DIRECTIONAL_INCOME_PHRASES = [
 const POSITIVE_AMOUNT_PATTERN =
   /(?:^|[\s:(\[])\+\s*(?:\d{1,3}(?:[.,]\d{3})+|\d+)\s*(?:vn[dđ]|đ|₫)(?=$|[\s.,;:!?()[\]])|(?:^|[\s:(\[])\+\s*\d{1,3}(?:[.,]\d{3})+(?=$|[\s.,;:!?()[\]])/iu;
 
-const DEBIT_VERBS = [
+/** Phrases that mark an unsigned amount as a completed debit rather than an offer. */
+const COMPLETED_DEBIT_PHRASES = [
   'đã thanh toán',
   'da thanh toan',
+  'vừa thanh toán',
+  'vua thanh toan',
+  'ghi nợ',
+  'ghi no',
+  'bị trừ',
+  'bi tru',
+];
+
+const DEBIT_VERBS = [
+  ...COMPLETED_DEBIT_PHRASES,
   'thanh toán',
   'thanh toan',
   'trừ',
   'tru',
-  'ghi nợ',
-  'ghi no',
   'chuyển tiền',
   'chuyen tien',
   'chuyển khoản',
@@ -145,12 +158,12 @@ const DEBIT_VERBS = [
 ];
 
 const BALANCE_CLAUSE_PATTERN =
-  /(?:số dư(?: hiện tại| ví| khả dụng)?|so du(?: hien tai| vi| kha dung)?|sd)\s*[:-]?\s*[+-]?\s*\d[\d.,]*\s*(?:vn[dđ]|đ|₫|d)?/giu;
+  /(?:số dư(?: hiện tại| ví| khả dụng| cuối| tài khoản)?|so du(?: hien tai| vi| kha dung| cuoi| tai khoan)?|sd)\s*[:-]?\s*[+-]?\s*\d[\d.,]*\s*(?:vn[dđ]|đ|₫|d)?|(?<!biến động |bien dong )(?:số dư|so du)(?:\s+[\p{L}\p{N}]+){1,4}\s*:\s*[+-]?\s*\d[\d.,]*\s*(?:vn[dđ]|đ|₫|d)?/giu;
 
 const MEMO_CLAUSE_PATTERN = /(?:nội dung|noi dung|nd)\s*:\s*[^.;\n]*/giu;
 
 const MERCHANT_CLAUSE_PATTERN =
-  /(?:^|[\s.,;:(])(?:tại|tai)\s+[^.;\n]*?(?=$|[.;\n]|\s+(?:để|de|nhận|nhan|với|voi)\s+)/giu;
+  /(?:^|[\s.,;:(])(?:tại|tai)\s+[^.,;\n]*?(?=$|[.,;\n]|\s+(?:để|de|nhận|nhan|với|voi|giảm\s+ngay|giam\s+ngay|hoàn\s+tiền|hoan\s+tien|nhập\s+mã|nhap\s+ma|voucher|mã\s+giảm\s+giá|ma\s+giam\s+gia|khuyến\s+mãi|khuyen\s+mai|ưu\s+đãi|uu\s+dai|tặng\s+ngay|tang\s+ngay|cashback|săn\s+deal|san\s+deal|flash\s+sale|trúng\s+thưởng|trung\s+thuong|tích\s+điểm|tich\s+diem|giới\s+thiệu\s+bạn|gioi\s+thieu\s+ban)(?![\p{L}\p{N}]))/giu;
 
 const UNSUPPORTED_CURRENCY_TOKENS =
   '(?:usd|eur|gbp|jpy|krw|sgd|aud|cad|chf|cny|rmb|thb|hkd|twd|myr|idr|php|inr|[$€£¥₩฿])';
@@ -166,7 +179,7 @@ const UNSUPPORTED_CURRENCY_PRECEDING_PATTERN = new RegExp(
 );
 
 const AMOUNT_PATTERN =
-  /(?:^|[\s:(\[,;])([+\-−])?\s*(\d{1,3}(?:[.,]\d{3})+|\d+)(?!\d|[.,]\d)\s*(?:vn[dđ]|đ|₫)(?=$|[\s.,;:!?()[\]])|(?:^|[\s:(\[,;])([+\-−])\s*(\d{1,3}(?:[.,]\d{3})+|\d+)(?!\d|[.,]\d)(?=$|[\s.,;:!?()[\]])/giu;
+  /(?:^|[\s:(\[,;])([+\-−])?(\d{1,3}(?:[.,]\d{3})+|\d+)(?!\d|[.,]\d)\s*(?:vn[dđ]|đ|₫)(?=$|[\s.,;:!?()[\]])|(?:^|[\s:(\[,;])([+\-−])(\d{1,3}(?:[.,]\d{3})+|\d+)(?!\d|[.,]\d)(?=$|[\s.,;:!?()[\]])/giu;
 
 const NOTE_MARKER_PATTERN =
   /(?:nội dung|noi dung|nd)\s*:\s*([^.;\n]+)|(?:ref\s+[a-z0-9-]+\s+[-:]?\s*)([^.;\n]+)|(?:^|[\s.,;:(])(?:tại|tai|cho|đến|den)\s+([^.;\n]+)/iu;
@@ -210,6 +223,14 @@ function containsKeyword(text: string, keyword: string): boolean {
   return regex.test(text);
 }
 
+function normalizeBoundedText(value: string): string {
+  return cleanAlreadyBoundedText(value).toLowerCase();
+}
+
+function containsAnyKeyword(text: string, keywords: readonly string[]): boolean {
+  return keywords.some((kw) => containsKeyword(text, kw));
+}
+
 /** Bounds untrusted input to linear time, collapses whitespace, trims, and lowercases. */
 export function normalizeNotificationText(value: string): string {
   return cleanDisplayText(value).toLowerCase();
@@ -233,7 +254,6 @@ function parseIntegerVnd(rawDigits: string): number | null {
 
 function extractAmount(strippedText: string): { amount: number; hasNegativeSign: boolean } | null {
   AMOUNT_PATTERN.lastIndex = 0;
-  let firstSignedFallback: { amount: number; hasNegativeSign: boolean } | null = null;
   let match: RegExpExecArray | null;
   while ((match = AMOUNT_PATTERN.exec(strippedText)) !== null) {
     const full = match[0];
@@ -255,15 +275,10 @@ function extractAmount(strippedText: string): { amount: number; hasNegativeSign:
     }
     const amount = parseIntegerVnd(rawNumber);
     if (amount !== null) {
-      if (hasCurrency) {
-        return { amount, hasNegativeSign };
-      }
-      if (firstSignedFallback === null) {
-        firstSignedFallback = { amount, hasNegativeSign };
-      }
+      return { amount, hasNegativeSign };
     }
   }
-  return firstSignedFallback;
+  return null;
 }
 
 function extractNote(rawBody: string, rawTitle: string, source: NotificationSourceConfig): string {
@@ -377,6 +392,11 @@ const CATEGORY_RULES: readonly { readonly category: CategoryId; readonly keyword
     category: 'bills',
     keywords: [
       'evn',
+      'evnhcmc',
+      'evnhanoi',
+      'evnspc',
+      'evncpc',
+      'evnnpc',
       'tiền điện',
       'tien dien',
       'tiền nước',
@@ -448,7 +468,7 @@ export function classifyExpenseCategory(text: string): {
   const normalized = normalizeNotificationText(text);
   if (normalized) {
     for (const rule of CATEGORY_RULES) {
-      if (rule.keywords.some((keyword) => containsKeyword(normalized, keyword))) {
+      if (containsAnyKeyword(normalized, rule.keywords)) {
         return {
           category: rule.category,
           categoryLabel: CATEGORIES[rule.category].name,
@@ -468,16 +488,16 @@ export function parseExpenseNotification(
   const combinedRaw = [rawTitle, rawBody].filter((part) => part.length > 0).join(' ');
   if (!combinedRaw) return null;
 
-  const normalizedText = cleanAlreadyBoundedText(combinedRaw).toLowerCase();
+  const normalizedText = normalizeBoundedText(combinedRaw);
   if (
-    OTP_KEYWORDS.some((kw) => containsKeyword(normalizedText, kw)) ||
-    LOGIN_SECURITY_KEYWORDS.some((kw) => containsKeyword(normalizedText, kw))
+    containsAnyKeyword(normalizedText, OTP_KEYWORDS) ||
+    containsAnyKeyword(normalizedText, LOGIN_SECURITY_KEYWORDS)
   ) {
     return null;
   }
 
   const strippedRaw = combinedRaw.replace(BALANCE_CLAUSE_PATTERN, ' ');
-  const strippedNormalized = cleanAlreadyBoundedText(strippedRaw).toLowerCase();
+  const strippedNormalized = normalizeBoundedText(strippedRaw);
   if (POSITIVE_AMOUNT_PATTERN.test(strippedRaw)) {
     return null;
   }
@@ -486,27 +506,35 @@ export function parseExpenseNotification(
   if (!extracted) return null;
 
   const memoStrippedRaw = strippedRaw.replace(MEMO_CLAUSE_PATTERN, ' ');
-  const memoStrippedNormalized = cleanAlreadyBoundedText(memoStrippedRaw).toLowerCase();
+  const memoStrippedNormalized = normalizeBoundedText(memoStrippedRaw);
   if (
-    INCOME_VERBS.some((verb) => containsKeyword(memoStrippedNormalized, verb)) ||
+    containsAnyKeyword(memoStrippedNormalized, INCOME_VERBS) ||
     (!extracted.hasNegativeSign &&
-      DIRECTIONAL_INCOME_PHRASES.some((phrase) => containsKeyword(memoStrippedNormalized, phrase)))
+      containsAnyKeyword(memoStrippedNormalized, DIRECTIONAL_INCOME_PHRASES))
   ) {
     return null;
   }
 
-  if (FAILED_OR_REQUEST_KEYWORDS.some((kw) => containsKeyword(memoStrippedNormalized, kw))) {
+  if (
+    containsAnyKeyword(memoStrippedNormalized, FAILED_OR_REQUEST_KEYWORDS) ||
+    (!extracted.hasNegativeSign &&
+      containsAnyKeyword(memoStrippedNormalized, UNSIGNED_ONLY_REQUEST_KEYWORDS))
+  ) {
     return null;
   }
 
-  const hasDebitVerb = DEBIT_VERBS.some((verb) => containsKeyword(strippedNormalized, verb));
+  const hasDebitVerb = containsAnyKeyword(strippedNormalized, DEBIT_VERBS);
   if (!extracted.hasNegativeSign && !hasDebitVerb) {
     return null;
   }
 
-  const promoSource = memoStrippedRaw.replace(MERCHANT_CLAUSE_PATTERN, ' ');
-  const promoCheckText = cleanAlreadyBoundedText(promoSource).toLowerCase();
-  if (PROMO_KEYWORDS.some((kw) => containsKeyword(promoCheckText, kw))) {
+  const promoSource =
+    extracted.hasNegativeSign ||
+    containsAnyKeyword(memoStrippedNormalized, COMPLETED_DEBIT_PHRASES)
+      ? memoStrippedRaw.replace(MERCHANT_CLAUSE_PATTERN, ' ')
+      : memoStrippedRaw;
+  const promoCheckText = normalizeBoundedText(promoSource);
+  if (containsAnyKeyword(promoCheckText, PROMO_KEYWORDS)) {
     return null;
   }
 

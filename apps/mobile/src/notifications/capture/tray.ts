@@ -87,6 +87,7 @@ export function createEmptyNotificationCaptureTray(): NotificationCaptureTraySta
   return { items: [], recentFingerprints: [] };
 }
 
+/** Clears all local capture drafts and dedup fingerprints on sign-out (#208). */
 export function clearNotificationCaptureTray(): NotificationCaptureTrayState {
   return createEmptyNotificationCaptureTray();
 }

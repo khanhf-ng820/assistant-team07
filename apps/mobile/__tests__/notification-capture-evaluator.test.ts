@@ -268,6 +268,48 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         text: 'Thanh toán -50.000đ tại Highlands Coffee để nhận ưu đãi voucher giảm ngay',
       },
       {
+        label: 'giảm ngay promotion after merchant without completed-payment phrase',
+        packageName: 'com.mservice.momotransfer',
+        title: 'MoMo',
+        text: 'Thanh toán 100.000đ tại Highlands giảm ngay 50%',
+      },
+      {
+        label: 'voucher code promotion after merchant without completed-payment phrase',
+        packageName: 'com.mservice.momotransfer',
+        title: 'MoMo',
+        text: 'Thanh toán 100.000đ tại Highlands, nhập mã voucher MOMO50',
+      },
+      {
+        label: 'cashback promotion after merchant without completed-payment phrase',
+        packageName: 'com.mservice.momotransfer',
+        title: 'MoMo',
+        text: 'Thanh toán 100.000đ tại Highlands hoàn tiền lên đến 20%',
+      },
+      {
+        label: 'giảm ngay promotion after merchant on signed debit',
+        packageName: 'com.mservice.momotransfer',
+        title: 'MoMo',
+        text: 'Thanh toán -100.000đ tại Highlands giảm ngay 50%',
+      },
+      {
+        label: 'voucher code promotion after merchant on signed debit',
+        packageName: 'com.mservice.momotransfer',
+        title: 'MoMo',
+        text: 'Thanh toán -100.000đ tại Highlands, nhập mã voucher MOMO50',
+      },
+      {
+        label: 'cashback promotion after merchant on completed debit',
+        packageName: 'com.mservice.momotransfer',
+        title: 'MoMo',
+        text: 'Bạn vừa thanh toán 100.000đ tại Highlands hoàn tiền lên đến 20%',
+      },
+      {
+        label: 'Vietnamese để-prefixed promotion suffix after merchant on signed debit',
+        packageName: 'com.mservice.momotransfer',
+        title: 'MoMo',
+        text: 'Đã thanh toán -50.000đ tại Shop để nhận ưu đãi 20%',
+      },
+      {
         label: 'login security alert',
         packageName: 'vn.com.techcombank.bb.app',
         title: 'Cảnh báo bảo mật',
@@ -392,6 +434,24 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         packageName: 'com.VCB',
         title: 'Nhac thanh toan',
         text: 'Yeu cau thanh toan hoa don 200.000 VND den han',
+      },
+      {
+        label: 'incoming transfer with trailing dash-space number in memo',
+        packageName: 'com.VCB',
+        title: 'Biến động số dư',
+        text: 'Chuyển đến tài khoản 0123 số tiền 500.000đ. ND: tien nha - 12',
+      },
+      {
+        label: 'unaccented den han bill reminder with dash-space before amount',
+        packageName: 'com.VCB',
+        title: 'Nhac thanh toan',
+        text: 'Hoa don dien den han - 200.000 VND',
+      },
+      {
+        label: 'unaccented den han thanh toan bill reminder with signed amount',
+        packageName: 'com.VCB',
+        title: 'Nhac thanh toan',
+        text: 'Hoa don dien -200.000 VND den han thanh toan',
       },
     ])('ignores $label', ({ packageName, title, text }) => {
       const result = evaluateNotificationCapture(
@@ -603,6 +663,105 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         expectedAmount: 500000,
       },
     ])('does not drop outgoing debit on $label', expectCapturedAmount);
+
+    it.each([
+      {
+        label: 'unaccented closing balance before the debit',
+        packageName: 'com.VCB',
+        title: 'Bien dong so du',
+        text: 'So du cuoi: 1,000,000 VND. Ghi no 50,000 VND',
+        expectedAmount: 50000,
+      },
+      {
+        label: 'closing balance with words before the figure',
+        packageName: 'com.VCB',
+        title: 'Biến động số dư',
+        text: 'Số dư tài khoản cuối ngày: 1,000,000 VND. Ghi nợ 50,000 VND',
+        expectedAmount: 50000,
+      },
+      {
+        label: 'signed change after words following số dư',
+        packageName: 'com.VCB',
+        title: 'Vietcombank',
+        text: 'Số dư TK VCB 0011004123456 -50,000 VND lúc 28-12-2026 09:15:00. Số dư 1,000,000 VND. Ref MBVCB.123',
+        expectedAmount: 50000,
+      },
+      {
+        label: 'account-numbered balance label before colon',
+        packageName: 'com.VCB',
+        title: 'Biến động số dư',
+        text: 'Số dư TK 0123: 1,000,000 VND. Ghi nợ 50,000 VND',
+        expectedAmount: 50000,
+      },
+      {
+        label: 'negative signed account-numbered balance label before colon',
+        packageName: 'com.VCB',
+        title: 'Biến động số dư',
+        text: 'Số dư TK 123456: -50.000đ. Ghi nợ 20.000đ',
+        expectedAmount: 20000,
+      },
+      {
+        label: 'số dư tài khoản without colon',
+        packageName: 'com.VCB',
+        title: 'Biến động số dư',
+        text: 'Số dư tài khoản 1,000,000 VND. Ghi nợ 50,000 VND',
+        expectedAmount: 50000,
+      },
+      {
+        label: 'signed balance after số dư tài khoản:',
+        packageName: 'com.VCB',
+        title: 'Biến động số dư',
+        text: 'Số dư tài khoản: +1,000,000 VND. Ghi nợ 50,000 VND',
+        expectedAmount: 50000,
+      },
+    ])('does not read the balance as the expense for $label', expectCapturedAmount);
+
+    it.each([
+      {
+        label: 'currency-free signed debit followed by a VND fee',
+        packageName: 'com.VCB',
+        title: 'Biến động số dư',
+        text: 'TK 0123 -500,000 luc 09:15. Phi 1,100 VND. ND: an trua',
+        expectedAmount: 500000,
+      },
+      {
+        label: 'currency-free signed debit followed by a VND fee and debit verb',
+        packageName: 'com.VCB',
+        title: 'Biến động số dư',
+        text: 'TK 0123 -500,000 luc 09:15. Ghi no. Phi 1,100 VND. ND: an trua',
+        expectedAmount: 500000,
+      },
+      {
+        label: 'payment followed by address number after dash-space',
+        packageName: 'com.mservice.momotransfer',
+        title: 'Thanh toán thành công',
+        text: 'Bạn đã thanh toán 50.000đ tại Circle K - 123 Nguyen Trai',
+        expectedAmount: 50000,
+      },
+      {
+        label: 'debit followed by memo trailing dash-space number',
+        packageName: 'com.vnpay.bidv',
+        title: 'Biến động số dư',
+        text: 'Tài khoản bị trừ 1.250.000 VNĐ. ND: tien nha - 12',
+        expectedAmount: 1250000,
+      },
+      {
+        label: 'debit followed by negative fee amount',
+        packageName: 'com.VCB',
+        title: 'Biến động số dư',
+        text: 'Ghi nợ 500,000 VND. Phí: -1,100 VND',
+        expectedAmount: 500000,
+      },
+    ])('prefers the signed amount over a fee for $label', expectCapturedAmount);
+
+    it('does not read an unaccented "den HAN" recipient as a bill-due reminder on a negative debit', () => {
+      expectCapturedAmount({
+        packageName: 'com.VCB',
+        title: 'Bien dong so du',
+        text: 'Da chuyen tien -500.000 VND den HAN THI MAI',
+        expectedAmount: 500000,
+      });
+    });
   });
 
   describe('category heuristic and Khác fallback', () => {
@@ -637,6 +796,11 @@ describe('Notification Capture evaluator (Seam 1)', () => {
         expectedCategory: 'bills',
         expectedLabel: 'Hóa đơn',
       },
+      ...['EVNHCMC', 'EVNHANOI', 'EVNSPC', 'EVNCPC', 'EVNNPC'].map((utility) => ({
+        text: `Ban da thanh toan -200.000 VND cho ${utility}`,
+        expectedCategory: 'bills',
+        expectedLabel: 'Hóa đơn',
+      })),
       {
         text: 'Bạn vừa thanh toán -145.000đ tại Nha sach Fahasa',
         expectedCategory: 'education',
