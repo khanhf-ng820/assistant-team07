@@ -3,7 +3,8 @@
 
 Checks:
 1. Valid YAML with a mapping root.
-2. Files under `.github/workflows/` declare a top-level `permissions:` mapping.
+2. Files under `.github/workflows/` declare a top-level `permissions:` key
+   (mapping, or a string such as `read-all`).
 3. `pull_request` triggers do not combine `labeled` in `types` with a `paths`
    or `paths-ignore` filter (because path filters also suppress `labeled` runs).
 """
@@ -44,9 +45,9 @@ def check_file(path_str: str) -> list[str]:
         return []
 
     errors: list[str] = []
-    if not isinstance(data.get("permissions"), dict):
+    if not isinstance(data.get("permissions"), (dict, str)):
         errors.append(
-            f"{path}: missing top-level 'permissions:' mapping (restrict GITHUB_TOKEN permissions)"
+            f"{path}: missing top-level 'permissions:' (restrict GITHUB_TOKEN permissions)"
         )
 
     # PyYAML 1.1 parses bare `on:` as boolean True.
@@ -55,6 +56,8 @@ def check_file(path_str: str) -> list[str]:
         pr_trigger = triggers.get("pull_request")
         if isinstance(pr_trigger, dict):
             types = pr_trigger.get("types")
+            if isinstance(types, str):
+                types = [types]
             has_labeled = isinstance(types, list) and "labeled" in types
             has_path_filter = "paths" in pr_trigger or "paths-ignore" in pr_trigger
             if has_labeled and has_path_filter:

@@ -56,5 +56,5 @@ while IFS= read -r file; do
 done < <(printf '%s\n' "$staged_files" | grep -E '^\.github/(workflows|actions)/.*\.(yml|yaml)$' || true)
 if (( ${#staged_github_yaml_files[@]} > 0 )); then
   echo "[pre-commit] Validating GitHub workflow/action YAML..."
-  python3 "$repo_root/scripts/check_github_workflows.py" "${staged_github_yaml_files[@]}"
+  uv run --no-project --with pyyaml python "$repo_root/scripts/check_github_workflows.py" "${staged_github_yaml_files[@]}"
 fi
