@@ -1,0 +1,31 @@
+name: Setup Android Mobile
+description: Install Node 24, Java 17, Gradle, mobile npm dependencies, and run a clean Expo Android prebuild.
+
+runs:
+  using: 'composite'
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "24"
+        cache: npm
+        cache-dependency-path: apps/mobile/package-lock.json
+
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: "17"
+
+    - uses: gradle/actions/setup-gradle@v4
+
+    - name: Install mobile dependencies
+      shell: bash
+      working-directory: apps/mobile
+      run: npm ci
+
+    - name: Prebuild Android project (clean)
+      shell: bash
+      working-directory: apps/mobile
+      env:
+        EXPO_NO_TELEMETRY: "1"
+        CI: "1"
+      run: npx expo prebuild --platform android --non-interactive --clean

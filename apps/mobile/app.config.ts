@@ -36,6 +36,7 @@ const config: ExpoConfig = {
     }],
     './plugins/withCaptureShortcuts',
     './plugins/withRideHailQueries',
+    './plugins/withNotificationCapture',
     'expo-notifications',
     [
       'expo-location',

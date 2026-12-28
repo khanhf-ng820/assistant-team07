@@ -161,6 +161,7 @@ Connect your device:
 - **Android:** Scan the QR code directly with the **Expo Go** app.
 - **iOS:** Scan the QR code with the native **Camera app** (tap the banner to open in Expo Go), or enter the `exp://...` URL in Expo Go.
 - **iOS Simulator (macOS):** See [`apps/mobile/README.md`](apps/mobile/README.md#run-in-the-ios-simulator-on-this-mac).
+- **Android development build (native modules such as Notification Capture):** Use `npm run start:dev-client -- --lan` instead of `npm start -- --lan`.
 
 On the **Thống kê** tab, tap **Kiểm tra kết nối**; a successful request displays **API đã kết nối**. If you edit `.env` or switch branches, restart Metro with a clean cache:
 
