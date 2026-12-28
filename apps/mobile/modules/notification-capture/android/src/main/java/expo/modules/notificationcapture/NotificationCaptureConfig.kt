@@ -14,8 +14,6 @@ object NotificationCaptureConstants {
   const val KEY_SIGNED_IN = "signed_in"
   const val KEY_ENABLED_PACKAGES = "enabled_packages"
   const val KEY_API_BASE_URL = "api_base_url"
-  const val KEY_TRAY_JSON = "tray_json"
-  const val KEY_DEDUP_JSON = "dedup_json"
 
   const val ACTION_CONFIRM = "expo.modules.notificationcapture.action.CONFIRM"
   const val ACTION_DISMISS = "expo.modules.notificationcapture.action.DISMISS"
@@ -31,6 +29,12 @@ object NotificationCaptureConstants {
   )
 }
 
+interface KeyValueEditor {
+  fun putString(key: String, value: String?)
+  fun putBoolean(key: String, value: Boolean)
+  fun putStringSet(key: String, value: Set<String>)
+}
+
 /**
  * Minimal key-value abstraction so configuration and state helpers can be
  * unit tested on the JVM without Android SharedPreferences or Robolectric.
@@ -42,7 +46,7 @@ interface KeyValueStore {
   fun putBoolean(key: String, value: Boolean)
   fun getStringSet(key: String): Set<String>
   fun putStringSet(key: String, value: Set<String>)
-  fun remove(key: String)
+  fun edit(block: KeyValueEditor.() -> Unit)
   fun clear()
 }
 
@@ -111,23 +115,20 @@ fun isNotificationListenerEnabledInSetting(
 class NotificationCaptureStateStore(
   private val store: KeyValueStore,
 ) {
-  fun syncConfig(
-    enabled: Boolean,
-    signedIn: Boolean,
-    enabledPackages: Collection<String>,
-    apiBaseUrl: String?,
-  ): NotificationCaptureBridgeConfig {
-    val sanitizedPackages = sanitizeEnabledPackages(enabledPackages)
-    val normalizedBaseUrl = normalizeApiBaseUrl(apiBaseUrl)
+  fun syncConfig(config: NotificationCaptureBridgeConfig): NotificationCaptureBridgeConfig {
+    val sanitizedPackages = sanitizeEnabledPackages(config.enabledPackages)
+    val normalizedBaseUrl = normalizeApiBaseUrl(config.apiBaseUrl)
 
-    store.putBoolean(NotificationCaptureConstants.KEY_ENABLED, enabled)
-    store.putBoolean(NotificationCaptureConstants.KEY_SIGNED_IN, signedIn)
-    store.putStringSet(NotificationCaptureConstants.KEY_ENABLED_PACKAGES, sanitizedPackages)
-    store.putString(NotificationCaptureConstants.KEY_API_BASE_URL, normalizedBaseUrl)
+    store.edit {
+      putBoolean(NotificationCaptureConstants.KEY_ENABLED, config.enabled)
+      putBoolean(NotificationCaptureConstants.KEY_SIGNED_IN, config.signedIn)
+      putStringSet(NotificationCaptureConstants.KEY_ENABLED_PACKAGES, sanitizedPackages)
+      putString(NotificationCaptureConstants.KEY_API_BASE_URL, normalizedBaseUrl)
+    }
 
     return NotificationCaptureBridgeConfig(
-      enabled = enabled,
-      signedIn = signedIn,
+      enabled = config.enabled,
+      signedIn = config.signedIn,
       enabledPackages = sanitizedPackages,
       apiBaseUrl = normalizedBaseUrl,
     )

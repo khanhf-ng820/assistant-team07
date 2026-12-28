@@ -90,6 +90,9 @@ The API must bind to `0.0.0.0`; allow port 8000 through the local firewall if ne
 npm start -- --lan
 ```
 
+`npm start`, `npm run android`, and `npm run ios` keep **Expo Go** as the default (`--go`).
+Use `npm run start:dev-client -- --lan` only when testing native Android modules (such as Notification Capture) in an installed development build.
+
 Scan the terminal QR code with Expo Go on Android. Tap **Kiểm tra kết nối**.
 Without `.env`, the app still opens and explains that the API is unconfigured.
 Stop/restart Metro after changing `.env`; if stale, use `npm start -- --clear --lan`.

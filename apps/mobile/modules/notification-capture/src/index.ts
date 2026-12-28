@@ -61,7 +61,8 @@ export function sanitizeEnabledNotificationPackages(packages: readonly string[])
 
 /**
  * Trims and strips trailing slashes from the API base URL.
- * Requires an `http://` or `https://` scheme and non-empty host; otherwise returns null.
+ * Requires an `http://` or `https://` scheme and a non-empty host without underscores
+ * (matching Java's `URI.host` parser); otherwise returns null.
  */
 export function normalizeNotificationCaptureApiBaseUrl(rawUrl: string | null): string | null {
   if (!rawUrl) {
@@ -73,7 +74,11 @@ export function normalizeNotificationCaptureApiBaseUrl(rawUrl: string | null): s
   }
   try {
     const parsed = new URL(trimmed);
-    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      !parsed.hostname ||
+      parsed.hostname.includes('_')
+    ) {
       return null;
     }
     return trimmed;

@@ -58,49 +58,55 @@ function ensureIntentFilterActions(entry, actionNames) {
 }
 
 /**
+ * Upserts a component entry in `mainApplication[arrayKey]` keyed by
+ * `android:name`, merging attributes onto any existing entry.
+ */
+function upsertManifestComponent(mainApplication, arrayKey, componentName, attributes) {
+  const entries = Array.isArray(mainApplication[arrayKey])
+    ? mainApplication[arrayKey]
+    : (mainApplication[arrayKey] = []);
+
+  let entry = entries.find((item) => item?.$?.['android:name'] === componentName);
+  if (!entry) {
+    entry = { $: {} };
+    entries.push(entry);
+  }
+  entry.$ = {
+    ...(entry.$ ?? {}),
+    ...attributes,
+    'android:name': componentName,
+  };
+  return entry;
+}
+
+/**
  * Registers `CarentaNotificationListenerService` and
  * `NotificationCaptureActionReceiver` in `AndroidManifest.xml` idempotently.
  */
 function addNotificationCaptureToManifest(androidManifest) {
   const mainApplication = AndroidConfig.Manifest.getMainApplicationOrThrow(androidManifest);
 
-  const services = Array.isArray(mainApplication.service)
-    ? mainApplication.service
-    : (mainApplication.service = []);
-
-  let listenerService = services.find(
-    (entry) => entry?.$?.['android:name'] === NOTIFICATION_LISTENER_SERVICE_NAME
+  const listenerService = upsertManifestComponent(
+    mainApplication,
+    'service',
+    NOTIFICATION_LISTENER_SERVICE_NAME,
+    {
+      'android:label': '@string/app_name',
+      'android:permission': BIND_NOTIFICATION_LISTENER_PERMISSION,
+      'android:exported': 'true',
+    }
   );
-  if (!listenerService) {
-    listenerService = { $: {} };
-    services.push(listenerService);
-  }
-  listenerService.$ = {
-    ...(listenerService.$ ?? {}),
-    'android:name': NOTIFICATION_LISTENER_SERVICE_NAME,
-    'android:label': '@string/app_name',
-    'android:permission': BIND_NOTIFICATION_LISTENER_PERMISSION,
-    'android:exported': 'true',
-  };
   delete listenerService.$['android:foregroundServiceType'];
   ensureIntentFilterActions(listenerService, [NOTIFICATION_LISTENER_INTENT_ACTION]);
 
-  const receivers = Array.isArray(mainApplication.receiver)
-    ? mainApplication.receiver
-    : (mainApplication.receiver = []);
-
-  let actionReceiver = receivers.find(
-    (entry) => entry?.$?.['android:name'] === ACTION_RECEIVER_NAME
+  const actionReceiver = upsertManifestComponent(
+    mainApplication,
+    'receiver',
+    ACTION_RECEIVER_NAME,
+    {
+      'android:exported': 'false',
+    }
   );
-  if (!actionReceiver) {
-    actionReceiver = { $: {} };
-    receivers.push(actionReceiver);
-  }
-  actionReceiver.$ = {
-    ...(actionReceiver.$ ?? {}),
-    'android:name': ACTION_RECEIVER_NAME,
-    'android:exported': 'false',
-  };
   ensureIntentFilterActions(actionReceiver, [ACTION_CONFIRM, ACTION_DISMISS]);
 
   return androidManifest;

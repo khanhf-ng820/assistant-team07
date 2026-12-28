@@ -36,8 +36,26 @@ class SharedPreferencesKeyValueStore(
     prefs.edit().putStringSet(key, value.toSet()).apply()
   }
 
-  override fun remove(key: String) {
-    prefs.edit().remove(key).apply()
+  override fun edit(block: KeyValueEditor.() -> Unit) {
+    val editor = prefs.edit()
+    object : KeyValueEditor {
+      override fun putString(key: String, value: String?) {
+        if (value == null) {
+          editor.remove(key)
+        } else {
+          editor.putString(key, value)
+        }
+      }
+
+      override fun putBoolean(key: String, value: Boolean) {
+        editor.putBoolean(key, value)
+      }
+
+      override fun putStringSet(key: String, value: Set<String>) {
+        editor.putStringSet(key, value.toSet())
+      }
+    }.block()
+    editor.apply()
   }
 
   override fun clear() {

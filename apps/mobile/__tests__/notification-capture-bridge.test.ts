@@ -54,6 +54,10 @@ describe('notification-capture JS bridge', () => {
     expect(normalizeNotificationCaptureApiBaseUrl('http://10.0.2.2:8000/')).toBe(
       'http://10.0.2.2:8000'
     );
+    expect(normalizeNotificationCaptureApiBaseUrl('http://carenta-api:8000/')).toBe(
+      'http://carenta-api:8000'
+    );
+    expect(normalizeNotificationCaptureApiBaseUrl('http://carenta_api:8000')).toBeNull();
     expect(normalizeNotificationCaptureApiBaseUrl('ftp://api.carenta.example')).toBeNull();
     expect(normalizeNotificationCaptureApiBaseUrl('javascript:alert(1)')).toBeNull();
     expect(normalizeNotificationCaptureApiBaseUrl('   ')).toBeNull();

@@ -43,6 +43,22 @@ class CarentaNotificationCaptureModule : Module() {
     )
   }
 
+  private object PermissionStatus {
+    const val GRANTED = "granted"
+    const val DENIED = "denied"
+    const val UNAVAILABLE = "unavailable"
+  }
+
+  private fun hasPostNotificationsPermission(ctx: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+      return true
+    }
+    return ContextCompat.checkSelfPermission(
+      ctx,
+      Manifest.permission.POST_NOTIFICATIONS,
+    ) == PackageManager.PERMISSION_GRANTED
+  }
+
   private fun configToMap(config: NotificationCaptureBridgeConfig): Map<String, Any?> {
     return mapOf(
       "enabled" to config.enabled,
@@ -72,39 +88,28 @@ class CarentaNotificationCaptureModule : Module() {
     }
 
     AsyncFunction("getPostNotificationsStatus") {
-      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-        return@AsyncFunction "granted"
+      return@AsyncFunction if (hasPostNotificationsPermission(context)) {
+        PermissionStatus.GRANTED
+      } else {
+        PermissionStatus.DENIED
       }
-      val granted = ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.POST_NOTIFICATIONS,
-      ) == PackageManager.PERMISSION_GRANTED
-      return@AsyncFunction if (granted) "granted" else "denied"
     }
 
     AsyncFunction("requestPostNotificationsPermission") { promise: Promise ->
-      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-        promise.resolve("granted")
-        return@AsyncFunction
-      }
-      val alreadyGranted = ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.POST_NOTIFICATIONS,
-      ) == PackageManager.PERMISSION_GRANTED
-      if (alreadyGranted) {
-        promise.resolve("granted")
+      if (hasPostNotificationsPermission(context)) {
+        promise.resolve(PermissionStatus.GRANTED)
         return@AsyncFunction
       }
       val permissionsManager = appContext.permissions
       if (permissionsManager == null) {
-        promise.resolve("unavailable")
+        promise.resolve(PermissionStatus.UNAVAILABLE)
         return@AsyncFunction
       }
       permissionsManager.askForPermissions(
         { permissionsResponse ->
           val response = permissionsResponse[Manifest.permission.POST_NOTIFICATIONS]
           val granted = response?.status?.name?.equals("GRANTED", ignoreCase = true) == true
-          promise.resolve(if (granted) "granted" else "denied")
+          promise.resolve(if (granted) PermissionStatus.GRANTED else PermissionStatus.DENIED)
         },
         Manifest.permission.POST_NOTIFICATIONS,
       )
@@ -113,10 +118,12 @@ class CarentaNotificationCaptureModule : Module() {
     AsyncFunction("syncConfiguration") { input: SyncConfigurationRecord ->
       val stateStore = openNotificationCaptureStateStore(context)
       val saved = stateStore.syncConfig(
-        enabled = input.enabled,
-        signedIn = input.signedIn,
-        enabledPackages = input.enabledPackages,
-        apiBaseUrl = input.apiBaseUrl,
+        NotificationCaptureBridgeConfig(
+          enabled = input.enabled,
+          signedIn = input.signedIn,
+          enabledPackages = input.enabledPackages.toSet(),
+          apiBaseUrl = input.apiBaseUrl,
+        )
       )
       return@AsyncFunction configToMap(saved)
     }

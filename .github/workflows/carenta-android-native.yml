@@ -2,7 +2,7 @@ name: CARENTA Android Native
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened]
     paths:
       - apps/mobile/modules/**
       - apps/mobile/plugins/**
@@ -11,11 +11,9 @@ on:
       - apps/mobile/package-lock.json
       - .github/workflows/carenta-android-native.yml
   workflow_dispatch:
-    inputs:
-      build_apk:
-        description: Build and upload Dev Client debug APK artifact
-        type: boolean
-        default: true
+
+permissions:
+  contents: read
 
 jobs:
   android-prebuild-and-kotlin-tests:
@@ -27,33 +25,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: apps/mobile/package-lock.json
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - uses: gradle/actions/setup-gradle@v4
-
-      - name: Install mobile dependencies
-        run: npm ci
-
-      - name: Prebuild Android project (clean)
-        env:
-          EXPO_NO_TELEMETRY: "1"
-          CI: "1"
-        run: npx expo prebuild --platform android --non-interactive --clean
+      - uses: ./.github/actions/setup-android-mobile
 
       - name: Re-run prebuild to verify manifest idempotency
         env:
           EXPO_NO_TELEMETRY: "1"
           CI: "1"
-        run: npx expo prebuild --platform android --non-interactive
+        run: npx expo prebuild --platform android --non-interactive --no-clean
 
       - name: Verify generated AndroidManifest entries
         run: |
@@ -103,16 +81,3 @@ jobs:
       - name: Run Kotlin JVM unit tests for notification-capture module
         working-directory: apps/mobile/android
         run: ./gradlew :notification-capture:testDebugUnitTest --stacktrace
-
-      - name: Build Android Dev Client debug APK
-        if: (github.event_name == 'workflow_dispatch' && inputs.build_apk) || contains(github.event.pull_request.labels.*.name, 'build-android-apk')
-        working-directory: apps/mobile/android
-        run: ./gradlew assembleDebug --stacktrace
-
-      - name: Upload Android Dev Client debug APK artifact
-        if: (github.event_name == 'workflow_dispatch' && inputs.build_apk) || contains(github.event.pull_request.labels.*.name, 'build-android-apk')
-        uses: actions/upload-artifact@v4
-        with:
-          name: carenta-android-dev-client-debug-apk
-          path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 14

@@ -10,6 +10,8 @@ private class InMemoryKeyValueStore : KeyValueStore {
   private val strings = mutableMapOf<String, String?>()
   private val booleans = mutableMapOf<String, Boolean>()
   private val stringSets = mutableMapOf<String, Set<String>>()
+  var editCount: Int = 0
+    private set
 
   override fun getString(key: String): String? = strings[key]
 
@@ -34,10 +36,29 @@ private class InMemoryKeyValueStore : KeyValueStore {
     stringSets[key] = value.toSet()
   }
 
-  override fun remove(key: String) {
-    strings.remove(key)
-    booleans.remove(key)
-    stringSets.remove(key)
+  override fun edit(block: KeyValueEditor.() -> Unit) {
+    val stagedStrings = mutableMapOf<String, String?>()
+    val stagedBooleans = mutableMapOf<String, Boolean>()
+    val stagedStringSets = mutableMapOf<String, Set<String>>()
+
+    object : KeyValueEditor {
+      override fun putString(key: String, value: String?) {
+        stagedStrings[key] = value
+      }
+
+      override fun putBoolean(key: String, value: Boolean) {
+        stagedBooleans[key] = value
+      }
+
+      override fun putStringSet(key: String, value: Set<String>) {
+        stagedStringSets[key] = value.toSet()
+      }
+    }.block()
+
+    stagedStrings.forEach { (key, value) -> putString(key, value) }
+    stagedBooleans.forEach { (key, value) -> putBoolean(key, value) }
+    stagedStringSets.forEach { (key, value) -> putStringSet(key, value) }
+    editCount += 1
   }
 
   override fun clear() {
@@ -73,6 +94,10 @@ class NotificationCaptureConfigTest {
       "http://10.0.2.2:8000",
       normalizeApiBaseUrl("http://10.0.2.2:8000/"),
     )
+    assertEquals(
+      "http://carenta-api:8000",
+      normalizeApiBaseUrl("http://carenta-api:8000/"),
+    )
   }
 
   @Test
@@ -82,6 +107,7 @@ class NotificationCaptureConfigTest {
     assertNull(normalizeApiBaseUrl("ftp://api.carenta.example"))
     assertNull(normalizeApiBaseUrl("javascript:alert(1)"))
     assertNull(normalizeApiBaseUrl("https://"))
+    assertNull(normalizeApiBaseUrl("http://carenta_api:8000"))
     assertNull(normalizeApiBaseUrl("not-a-url"))
   }
 
@@ -122,21 +148,24 @@ class NotificationCaptureConfigTest {
     val stateStore = NotificationCaptureStateStore(backingStore)
 
     val synced = stateStore.syncConfig(
-      enabled = true,
-      signedIn = true,
-      enabledPackages = listOf("com.mservice.momotransfer", "com.VCB", "com.untrusted.app"),
-      apiBaseUrl = "https://api.carenta.example/",
+      NotificationCaptureBridgeConfig(
+        enabled = true,
+        signedIn = true,
+        enabledPackages = setOf("com.mservice.momotransfer", "com.VCB", "com.untrusted.app"),
+        apiBaseUrl = "https://api.carenta.example/",
+      )
     )
 
+    assertEquals(1, backingStore.editCount)
     assertEquals(setOf("com.mservice.momotransfer", "com.VCB"), synced.enabledPackages)
     assertEquals("https://api.carenta.example", synced.apiBaseUrl)
     assertTrue(stateStore.isCaptureActiveForPackage("com.mservice.momotransfer"))
     assertFalse(stateStore.isCaptureActiveForPackage("com.mbmobile"))
     assertFalse(stateStore.isCaptureActiveForPackage("com.untrusted.app"))
 
-    // Seed tray/dedup entries to verify clearState wipes everything on sign-out.
-    backingStore.putString(NotificationCaptureConstants.KEY_TRAY_JSON, "[{\"id\":\"1\"}]")
-    backingStore.putString(NotificationCaptureConstants.KEY_DEDUP_JSON, "[\"fp1\"]")
+    // Seed extra entries to verify clearState wipes all keys on sign-out.
+    backingStore.putString("test_extra_key_1", "[{\"id\":\"1\"}]")
+    backingStore.putString("test_extra_key_2", "[\"fp1\"]")
 
     stateStore.clearState()
 
@@ -145,8 +174,8 @@ class NotificationCaptureConfigTest {
     assertFalse(afterClear.signedIn)
     assertTrue(afterClear.enabledPackages.isEmpty())
     assertNull(afterClear.apiBaseUrl)
-    assertNull(backingStore.getString(NotificationCaptureConstants.KEY_TRAY_JSON))
-    assertNull(backingStore.getString(NotificationCaptureConstants.KEY_DEDUP_JSON))
+    assertNull(backingStore.getString("test_extra_key_1"))
+    assertNull(backingStore.getString("test_extra_key_2"))
     assertFalse(stateStore.isCaptureActiveForPackage("com.mservice.momotransfer"))
   }
 }
