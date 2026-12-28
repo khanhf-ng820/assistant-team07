@@ -10,6 +10,7 @@ on:
       - apps/mobile/package.json
       - apps/mobile/package-lock.json
       - .github/workflows/carenta-android-native.yml
+      - .github/actions/setup-android-mobile/**
   workflow_dispatch:
 
 permissions:
