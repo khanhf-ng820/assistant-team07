@@ -137,7 +137,8 @@ fun evaluateNotificationCapture(
   val parsed = parseExpenseNotification(payload, source)
     ?: return NotificationEvaluationResult.Ignored(reason = "not_expense", tray = prunedTray)
 
-  val fingerprint = "${payload.packageName}|${parsed.amount}|${parsed.normalizedText}"
+  val rawFingerprint = "${payload.packageName}|${parsed.amount}|${parsed.normalizedText}"
+  val fingerprint = notificationCaptureHashHex(rawFingerprint)
   val isDuplicate = tray.recentFingerprints.any { entry ->
     entry.fingerprint == fingerprint && abs(payload.postTime - entry.postTime) <= dedupWindowMs
   }
@@ -145,7 +146,7 @@ fun evaluateNotificationCapture(
     return NotificationEvaluationResult.Ignored(reason = "duplicate", tray = prunedTray)
   }
 
-  val idempotencyKey = "notif-${source.id}-${notificationCaptureHashHex("$fingerprint|${payload.postTime}")}"
+  val idempotencyKey = "notif-${source.id}-${notificationCaptureHashHex("$rawFingerprint|${payload.postTime}")}"
   val draft = NotificationCaptureDraft(
     draftId = idempotencyKey,
     sourceId = source.id,

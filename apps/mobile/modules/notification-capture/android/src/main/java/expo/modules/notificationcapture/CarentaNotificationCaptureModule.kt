@@ -176,12 +176,11 @@ class CarentaNotificationCaptureModule : Module() {
 
     AsyncFunction("clearNativeState") {
       val stateStore = openNotificationCaptureStateStore(context)
-      val presenter = AndroidNotificationPromptPresenter(context)
-      stateStore.clearState { activeDrafts ->
-        for (draft in activeDrafts) {
-          presenter.cancelConfirmationPrompt(notificationIdForDraft(draft.draftId))
-        }
-      }
+      val pipeline = NotificationCapturePipeline(
+        stateStore = stateStore,
+        presenter = AndroidNotificationPromptPresenter(context),
+      )
+      pipeline.handleSignOutCleanup()
       return@AsyncFunction true
     }
   }

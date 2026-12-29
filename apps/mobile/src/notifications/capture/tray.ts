@@ -158,7 +158,8 @@ export function evaluateNotificationCapture(
     return { status: 'ignored', reason: 'not_expense', tray: prunedTray };
   }
 
-  const fingerprint = `${payload.packageName}|${parsed.amount}|${parsed.normalizedText}`;
+  const rawFingerprint = `${payload.packageName}|${parsed.amount}|${parsed.normalizedText}`;
+  const fingerprint = hashHex(rawFingerprint);
   const isDuplicate = options.tray.recentFingerprints.some(
     (entry) =>
       entry.fingerprint === fingerprint &&
@@ -168,7 +169,7 @@ export function evaluateNotificationCapture(
     return { status: 'ignored', reason: 'duplicate', tray: prunedTray };
   }
 
-  const idempotencyKey = `notif-${source.id}-${hashHex(`${fingerprint}|${payload.postTime}`)}`;
+  const idempotencyKey = `notif-${source.id}-${hashHex(`${rawFingerprint}|${payload.postTime}`)}`;
   const postDate = new Date(payload.postTime);
   const draft: NotificationCaptureDraft = {
     draftId: idempotencyKey,

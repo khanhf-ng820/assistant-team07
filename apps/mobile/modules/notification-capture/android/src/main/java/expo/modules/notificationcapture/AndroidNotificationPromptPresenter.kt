@@ -132,6 +132,7 @@ class AndroidNotificationPromptPresenter(
       .setStyle(NotificationCompat.BigTextStyle().bigText(payload.privateText))
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setAutoCancel(true)
+      .setTimeoutAfter(payload.timeoutAfterMs)
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setPublicVersion(publicNotification)
       .setContentIntent(buildBodyPendingIntent(payload))
@@ -157,6 +158,23 @@ class AndroidNotificationPromptPresenter(
         NotificationCaptureConstants.NOTIFICATION_TAG,
         notificationId,
       )
+    } catch (_: SecurityException) {
+      // Ignore missing permission on cancel.
+    }
+  }
+
+  override fun cancelAllConfirmationPrompts() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+      return
+    }
+    val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+      ?: return
+    try {
+      for (sbn in manager.activeNotifications) {
+        if (sbn.tag == NotificationCaptureConstants.NOTIFICATION_TAG) {
+          manager.cancel(sbn.tag, sbn.id)
+        }
+      }
     } catch (_: SecurityException) {
       // Ignore missing permission on cancel.
     }

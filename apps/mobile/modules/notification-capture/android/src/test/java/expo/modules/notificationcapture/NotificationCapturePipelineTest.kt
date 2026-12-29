@@ -2,6 +2,7 @@ package expo.modules.notificationcapture
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -68,6 +69,7 @@ private class PipelineInMemoryKeyValueStore : KeyValueStore {
 private class FakeNotificationPromptPresenter : NotificationPromptPresenter {
   val posted: MutableList<ConfirmationPromptPayload> = mutableListOf()
   val cancelled: MutableList<Int> = mutableListOf()
+  var cancelAllCalls: Int = 0
 
   override fun postConfirmationPrompt(payload: ConfirmationPromptPayload): Boolean {
     posted.add(payload)
@@ -76,6 +78,10 @@ private class FakeNotificationPromptPresenter : NotificationPromptPresenter {
 
   override fun cancelConfirmationPrompt(notificationId: Int) {
     cancelled.add(notificationId)
+  }
+
+  override fun cancelAllConfirmationPrompts() {
+    cancelAllCalls += 1
   }
 }
 
@@ -420,11 +426,56 @@ class NotificationCapturePipelineTest {
     val expired = stateStore.readTray(nowMs = basePostTime + 24L * 60L * 60L * 1000L + 60_000L)
     assertTrue(expired.items.isEmpty())
 
-    // Sign-out wipes config, tray drafts, and dedup fingerprints.
-    stateStore.clearState()
+    // Every posted confirmation prompt sets the 24h tray retention timeout.
+    assertEquals(
+      NotificationCaptureTrayConstants.TRAY_RETENTION_MS,
+      presenter.posted.first().timeoutAfterMs,
+    )
+
+    // Sign-out wipes config, tray drafts, dedup fingerprints, and cancels all tagged prompts.
+    pipeline.handleSignOutCleanup()
+    assertEquals(1, presenter.cancelAllCalls)
     assertNull(backing.getString(NotificationCaptureConstants.KEY_TRAY_ITEMS))
     assertNull(backing.getString(NotificationCaptureConstants.KEY_DEDUP_FINGERPRINTS))
     assertFalse(stateStore.readConfig().enabled)
     assertFalse(stateStore.readConfig().signedIn)
+  }
+
+  @Test
+  fun persistedDedupFingerprints_storeOnlyHexHashWithoutRawNotificationText() {
+    val (backing, stateStore) = createActiveStore()
+    val presenter = FakeNotificationPromptPresenter()
+    val pipeline = NotificationCapturePipeline(stateStore, presenter) { basePostTime }
+
+    val first = pipeline.handlePostedNotification(
+      RawAndroidNotification(
+        packageName = "com.mservice.momotransfer",
+        title = "MoMo",
+        text = "Bạn đã thanh toán 45.000đ tại Highlands Coffee",
+        postTime = basePostTime,
+      )
+    )
+    assertTrue(first is NotificationEvaluationResult.Captured)
+
+    val rawJson = backing.getString(NotificationCaptureConstants.KEY_DEDUP_FINGERPRINTS)
+    assertNotNull(rawJson)
+    assertFalse(rawJson!!.contains("Highlands"))
+    assertFalse(rawJson.contains("com.mservice.momotransfer"))
+    assertFalse(rawJson.contains("45000"))
+
+    val stored = deserializeFingerprints(rawJson)
+    assertEquals(1, stored.size)
+    assertTrue(Regex("^[0-9a-f]{16}$").matches(stored.first().fingerprint))
+
+    // Repost within window is still suppressed using the hashed fingerprint.
+    val repost = pipeline.handlePostedNotification(
+      RawAndroidNotification(
+        packageName = "com.mservice.momotransfer",
+        title = "MoMo",
+        text = "Bạn đã thanh toán 45.000đ tại Highlands Coffee",
+        postTime = basePostTime + 10_000L,
+      )
+    )
+    assertEquals("duplicate", (repost as NotificationEvaluationResult.Ignored).reason)
   }
 }

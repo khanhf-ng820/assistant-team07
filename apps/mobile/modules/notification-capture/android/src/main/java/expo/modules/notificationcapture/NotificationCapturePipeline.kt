@@ -22,11 +22,13 @@ data class ConfirmationPromptPayload(
   val confirmActionLabel: String,
   val dismissActionLabel: String,
   val deepLinkUri: String,
+  val timeoutAfterMs: Long = NotificationCaptureTrayConstants.TRAY_RETENTION_MS,
 )
 
 interface NotificationPromptPresenter {
   fun postConfirmationPrompt(payload: ConfirmationPromptPayload): Boolean
   fun cancelConfirmationPrompt(notificationId: Int)
+  fun cancelAllConfirmationPrompts()
 }
 
 /** Formats integer VND using dot thousand separators and `đ` suffix (e.g. `45000L -> "45.000đ"`). */
@@ -74,6 +76,7 @@ fun buildConfirmationPromptPayload(draft: NotificationCaptureDraft): Confirmatio
     confirmActionLabel = NotificationCaptureConstants.ACTION_LABEL_CONFIRM,
     dismissActionLabel = NotificationCaptureConstants.ACTION_LABEL_DISMISS,
     deepLinkUri = buildCaptureDraftDeepLinkUri(draft.draftId),
+    timeoutAfterMs = NotificationCaptureTrayConstants.TRAY_RETENTION_MS,
   )
 }
 
@@ -109,5 +112,19 @@ class NotificationCapturePipeline(
       return false
     }
     return stateStore.removeDraft(draftId)
+  }
+
+  /**
+   * Clears all persisted Notification Capture state on sign-out and cancels
+   * every active confirmation prompt tagged with [NotificationCaptureConstants.NOTIFICATION_TAG],
+   * including drafts already evicted or expired from the 24-hour tray.
+   */
+  fun handleSignOutCleanup() {
+    stateStore.clearState { activeDrafts ->
+      for (draft in activeDrafts) {
+        presenter.cancelConfirmationPrompt(notificationIdForDraft(draft.draftId))
+      }
+    }
+    presenter.cancelAllConfirmationPrompts()
   }
 }
