@@ -452,6 +452,7 @@ describe('CarentaRuntime Auth Session lifecycle, concurrency fencing, and Q3 ref
       student: null,
       error: null,
       isApiConfigured: false,
+      apiBaseUrl: null,
       canRetryRestore: false,
     });
 
@@ -463,6 +464,7 @@ describe('CarentaRuntime Auth Session lifecycle, concurrency fencing, and Q3 ref
       student: null,
       error: SUPABASE_PARTIAL_CONFIG_ERROR,
       isApiConfigured: false,
+      apiBaseUrl: null,
       canRetryRestore: false,
     });
 
@@ -944,6 +946,7 @@ describe('CarentaRuntime Auth Session lifecycle, concurrency fencing, and Q3 ref
       student: null,
       error: null,
       isApiConfigured: false,
+      apiBaseUrl: null,
       canRetryRestore: false,
     });
 
@@ -956,6 +959,7 @@ describe('CarentaRuntime Auth Session lifecycle, concurrency fencing, and Q3 ref
       student: null,
       error: SUPABASE_PARTIAL_CONFIG_ERROR,
       isApiConfigured: true,
+      apiBaseUrl: 'http://192.168.1.10:8000',
       canRetryRestore: false,
     });
 
@@ -969,6 +973,7 @@ describe('CarentaRuntime Auth Session lifecycle, concurrency fencing, and Q3 ref
       student: null,
       error: null,
       isApiConfigured: true,
+      apiBaseUrl: 'http://192.168.1.10:8000',
       canRetryRestore: false,
     });
   });

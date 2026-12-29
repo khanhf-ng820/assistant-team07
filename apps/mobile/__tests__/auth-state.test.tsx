@@ -499,4 +499,143 @@ describe('AuthProvider and SignInGate', () => {
     ).toBeVisible();
     expect(screen.getByText('Đăng nhập CARENTA')).toBeVisible();
   });
+
+  it('exposes apiBaseUrl on AuthSnapshot and clears native Notification Capture state after signOut succeeds', async () => {
+    const validSession = makeSession();
+    const storage = createMemorySessionStorage(validSession);
+    const clearNotificationCaptureState = jest.fn(async () => true);
+
+    const runtime = createCarentaRuntime({
+      apiBaseUrl: 'http://example.test///',
+      authMode: {
+        kind: 'authenticated',
+        storage,
+        authGateway: {
+          signInWithPassword: jest.fn(async () => validSession),
+          refreshSession: jest.fn(async () => validSession),
+          signOut: jest.fn(async () => {}),
+        },
+      },
+      clearNotificationCaptureState,
+    });
+
+    expect(runtime.getSnapshot().apiBaseUrl).toBe('http://example.test');
+
+    await render(
+      <AuthProvider runtime={runtime}>
+        <ProtectedProbe />
+      </AuthProvider>
+    );
+
+    expect(await screen.findByTestId('auth-status')).toHaveTextContent('authenticated');
+    expect(clearNotificationCaptureState).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Đăng xuất' }));
+
+    expect(await screen.findByText('Đăng nhập CARENTA')).toBeVisible();
+    expect(clearNotificationCaptureState).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not clear native Notification Capture state when signOut storage wipe fails, and clears on retry', async () => {
+    const validSession = makeSession();
+    const clearNotificationCaptureState = jest.fn(async () => true);
+    const clearSession = jest
+      .fn<Promise<void>, []>()
+      .mockRejectedValueOnce(
+        new ApiError({
+          code: 'STORAGE_CLEAR_FAILED',
+          message: 'Keychain busy',
+          retryable: true,
+          userMessage:
+            'Không thể xóa phiên đăng nhập khỏi bộ nhớ bảo mật. Vui lòng thử đăng xuất lại.',
+        })
+      )
+      .mockResolvedValueOnce(undefined);
+
+    const runtime = createCarentaRuntime({
+      apiBaseUrl: 'http://example.test',
+      authMode: {
+        kind: 'authenticated',
+        storage: {
+          getSession: jest.fn(async () => validSession),
+          setSession: jest.fn(async () => {}),
+          clearSession,
+        },
+        authGateway: {
+          signInWithPassword: jest.fn(async () => validSession),
+          refreshSession: jest.fn(async () => validSession),
+          signOut: jest.fn(async () => {}),
+        },
+      },
+      clearNotificationCaptureState,
+    });
+
+    await render(
+      <AuthProvider runtime={runtime}>
+        <LedgerProvider>
+          <StatsScreen />
+        </LedgerProvider>
+      </AuthProvider>
+    );
+
+    expect(await screen.findByText('sv@hcmus.edu.vn')).toBeVisible();
+    await fireEvent.press(screen.getByRole('button', { name: 'Đăng xuất' }));
+
+    expect(
+      await screen.findByText(
+        'Không thể xóa phiên đăng nhập khỏi bộ nhớ bảo mật. Vui lòng thử đăng xuất lại.'
+      )
+    ).toBeVisible();
+    expect(clearNotificationCaptureState).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Đăng xuất' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Đăng xuất' })).toBeNull();
+    });
+    expect(clearNotificationCaptureState).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears native Notification Capture state on non-retryable 401 session revocation', async () => {
+    const validSession = makeSession();
+    const storage = createMemorySessionStorage(validSession);
+    const clearNotificationCaptureState = jest.fn(async () => true);
+
+    const authGateway: AuthGateway = {
+      signInWithPassword: jest.fn(async () => validSession),
+      refreshSession: jest.fn(async () => {
+        throw new ApiError({
+          code: 'AUTH_TOKEN_EXPIRED',
+          status: 401,
+          message: 'Refresh revoked',
+          retryable: false,
+        });
+      }),
+      signOut: jest.fn(async () => {}),
+    };
+
+    const fetchImpl = jest.fn(async () =>
+      jsonResponse({ error: { code: 'AUTH_INVALID_TOKEN', message: 'Revoked', request_id: 'r1' } }, 401)
+    );
+
+    const runtime = createCarentaRuntime({
+      apiBaseUrl: 'http://example.test',
+      authMode: { kind: 'authenticated', storage, authGateway },
+      httpTransport: createFetchTransport({ fetchImpl: fetchImpl as unknown as typeof fetch }),
+      clearNotificationCaptureState,
+    });
+
+    await render(
+      <AuthProvider runtime={runtime}>
+        <ProtectedProbe />
+      </AuthProvider>
+    );
+
+    expect(await screen.findByTestId('auth-status')).toHaveTextContent('authenticated');
+    await fireEvent.press(screen.getByRole('button', { name: 'Gọi API' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Đăng nhập CARENTA')).toBeVisible();
+    });
+    expect(clearNotificationCaptureState).toHaveBeenCalledTimes(1);
+  });
 });

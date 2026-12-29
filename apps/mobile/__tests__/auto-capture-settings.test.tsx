@@ -1,7 +1,16 @@
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import * as Linking from 'expo-linking';
 import React from 'react';
-import { Share, StyleSheet } from 'react-native';
+import { AppState, type AppStateStatus, Platform, Share, StyleSheet } from 'react-native';
+import {
+  getNotificationCaptureConfig,
+  getPostNotificationsStatus,
+  isNotificationAccessGranted,
+  openNotificationAccessSettings,
+  requestNotificationListenerRebind,
+  requestPostNotificationsPermission,
+  syncNotificationCaptureConfig,
+} from '../modules/notification-capture/src';
 import type {
   ClearVerificationResponse,
   ForwardingAliasResponse,
@@ -10,9 +19,55 @@ import type {
 import { AuthProvider } from '../src/auth/AuthContext';
 import { ThemeToggleButton } from '../src/components/ThemeToggleButton';
 import { ThemeProvider, type ThemeStorage } from '../src/context/ThemeContext';
+import { NOTIFICATION_CAPTURE_SOURCES } from '../src/notifications/capture/sources';
 import type { CarentaApiClient, CarentaRuntime } from '../src/runtime/carentaRuntime';
 import { darkPalette, getComponentColors, lightPalette } from '../src/theme';
 import AutoCaptureSettingsScreen from '../app/auto-capture';
+
+jest.mock('../modules/notification-capture/src', () => {
+  const actual = jest.requireActual('../modules/notification-capture/src');
+  return {
+    ...actual,
+    isNotificationAccessGranted: jest.fn(async () => false),
+    openNotificationAccessSettings: jest.fn(async () => true),
+    getPostNotificationsStatus: jest.fn(async () => 'granted'),
+    requestPostNotificationsPermission: jest.fn(async () => 'granted'),
+    syncNotificationCaptureConfig: jest.fn(async (input: unknown) => input),
+    getNotificationCaptureConfig: jest.fn(async () => null),
+    requestNotificationListenerRebind: jest.fn(async () => true),
+    clearNotificationCaptureNativeState: jest.fn(async () => true),
+  };
+});
+
+const mockIsAccessGranted = isNotificationAccessGranted as jest.MockedFunction<
+  typeof isNotificationAccessGranted
+>;
+const mockOpenAccessSettings = openNotificationAccessSettings as jest.MockedFunction<
+  typeof openNotificationAccessSettings
+>;
+const mockGetPostNotificationsStatus = getPostNotificationsStatus as jest.MockedFunction<
+  typeof getPostNotificationsStatus
+>;
+const mockRequestPostNotificationsPermission =
+  requestPostNotificationsPermission as jest.MockedFunction<
+    typeof requestPostNotificationsPermission
+  >;
+const mockSyncConfig = syncNotificationCaptureConfig as jest.MockedFunction<
+  typeof syncNotificationCaptureConfig
+>;
+const mockGetConfig = getNotificationCaptureConfig as jest.MockedFunction<
+  typeof getNotificationCaptureConfig
+>;
+const mockRequestRebind = requestNotificationListenerRebind as jest.MockedFunction<
+  typeof requestNotificationListenerRebind
+>;
+
+function setPlatformOS(os: 'ios' | 'android') {
+  Object.defineProperty(Platform, 'OS', {
+    configurable: true,
+    get: () => os,
+  });
+}
 
 const noopThemeStorage: ThemeStorage = {
   getMode: async () => null,
@@ -30,18 +85,35 @@ jest.mock('expo-router', () => ({
 }));
 
 function createMockRuntime(
-  overrides: Partial<CarentaApiClient>
+  overrides: Partial<CarentaApiClient>,
+  snapshotOverrides?: Partial<{
+    status: 'authenticated' | 'local_dev' | 'signed_out' | 'restoring';
+    isApiConfigured: boolean;
+    apiBaseUrl: string | null;
+  }>
 ): CarentaRuntime {
   const apiClient = overrides as unknown as CarentaApiClient;
+  const status = snapshotOverrides?.status ?? 'authenticated';
+  const isApiConfigured = snapshotOverrides?.isApiConfigured ?? true;
+  const apiBaseUrl =
+    snapshotOverrides?.apiBaseUrl !== undefined
+      ? snapshotOverrides.apiBaseUrl
+      : isApiConfigured
+        ? 'https://api.carenta.example'
+        : null;
   const snapshot = {
-    status: 'authenticated' as const,
-    student: {
-      id: 'student-a',
-      email: 'student-a@hcmus.edu.vn',
-      role: 'authenticated',
-    },
+    status,
+    student:
+      status === 'authenticated'
+        ? {
+            id: 'student-a',
+            email: 'student-a@hcmus.edu.vn',
+            role: 'authenticated',
+          }
+        : null,
     error: null,
-    isApiConfigured: true,
+    isApiConfigured,
+    apiBaseUrl,
     canRetryRestore: false,
   };
   return {
@@ -376,5 +448,385 @@ describe('Auto-Capture Settings & Gmail verification (#145)', () => {
       flex: 1,
       minWidth: 0,
     });
+  });
+});
+
+describe('Notification Capture settings UI & gates (#211)', () => {
+  const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(Platform, 'OS');
+  const getForwardingAlias = jest.fn(
+    async (): Promise<ForwardingAliasResponse> => ({
+      alias_email: 'carenta-a1b2c3d4e5f60708@ingest.carenta.app',
+      created_at: '2026-12-10T10:00:00Z',
+      verification: null,
+    })
+  );
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockIsAccessGranted.mockResolvedValue(false);
+    mockOpenAccessSettings.mockResolvedValue(true);
+    mockGetPostNotificationsStatus.mockResolvedValue('granted');
+    mockRequestPostNotificationsPermission.mockResolvedValue('granted');
+    mockGetConfig.mockResolvedValue(null);
+    mockSyncConfig.mockImplementation(async (input) => ({
+      enabled: Boolean(input.enabled),
+      signedIn: Boolean(input.signedIn),
+      enabledPackages: [...input.enabledPackages],
+      apiBaseUrl: input.apiBaseUrl,
+    }));
+    mockRequestRebind.mockResolvedValue(true);
+    setPlatformOS('android');
+  });
+
+  afterEach(() => {
+    if (originalPlatformDescriptor) {
+      Object.defineProperty(Platform, 'OS', originalPlatformDescriptor);
+    }
+  });
+
+  it('hides Android controls and shows an Android-only notice on iOS', async () => {
+    setPlatformOS('ios');
+    const runtime = createMockRuntime({ getForwardingAlias });
+
+    const { getByTestId, queryByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <AutoCaptureSettingsScreen />
+      </AuthProvider>
+    );
+
+    expect(getByTestId('notification-capture-section')).toBeTruthy();
+    expect(getByTestId('notification-capture-ios-notice')).toBeTruthy();
+    expect(queryByTestId('notification-capture-master-toggle')).toBeNull();
+    expect(queryByTestId('notification-source-toggle-momo')).toBeNull();
+    expect(queryByTestId('restricted-settings-guidance')).toBeNull();
+    expect(queryByTestId('battery-optimization-guidance')).toBeNull();
+    expect(mockIsAccessGranted).not.toHaveBeenCalled();
+  });
+
+  it('disables controls with explanatory note in Local Dev Mode or when FastAPI server is unconfigured', async () => {
+    const runtime = createMockRuntime(
+      { getForwardingAlias },
+      { status: 'local_dev', isApiConfigured: false, apiBaseUrl: null }
+    );
+
+    const { getByTestId, queryByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <AutoCaptureSettingsScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('notification-capture-local-dev-notice')).toBeTruthy();
+    });
+
+    const masterToggle = getByTestId('notification-capture-master-toggle');
+    expect(masterToggle.props.accessibilityState).toMatchObject({ disabled: true });
+    await fireEvent.press(masterToggle);
+    expect(queryByTestId('notification-capture-disclosure-modal')).toBeNull();
+    expect(mockOpenAccessSettings).not.toHaveBeenCalled();
+    expect(mockSyncConfig).not.toHaveBeenCalled();
+
+    const momoToggle = getByTestId('notification-source-toggle-momo');
+    expect(momoToggle.props.accessibilityState).toMatchObject({ disabled: true });
+    await fireEvent.press(momoToggle);
+    expect(mockSyncConfig).not.toHaveBeenCalled();
+  });
+
+  it('gates Notification Access settings behind Prominent Disclosure modal when access is not granted', async () => {
+    mockIsAccessGranted.mockResolvedValue(false);
+    const runtime = createMockRuntime({ getForwardingAlias });
+
+    const { getByTestId, queryByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <AutoCaptureSettingsScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('notification-access-status')).toHaveTextContent('Chưa cấp quyền');
+    });
+
+    await fireEvent.press(getByTestId('notification-capture-master-toggle'));
+    const disclosureModal = getByTestId('notification-capture-disclosure-modal');
+    expect(disclosureModal).toBeTruthy();
+    expect(within(disclosureModal).getByText(/chỉ ở trên thiết bị/i)).toBeTruthy();
+    expect(within(disclosureModal).getByText(/sau khi bạn xác nhận/i)).toBeTruthy();
+    expect(mockOpenAccessSettings).not.toHaveBeenCalled();
+
+    // Declining closes modal without opening Android settings
+    await fireEvent.press(getByTestId('notification-capture-disclosure-decline'));
+    await waitFor(() => {
+      expect(queryByTestId('notification-capture-disclosure-modal')).toBeNull();
+    });
+    expect(mockOpenAccessSettings).not.toHaveBeenCalled();
+
+    // Accepting opens Android Notification Access settings
+    await fireEvent.press(getByTestId('notification-capture-master-toggle'));
+    expect(getByTestId('notification-capture-disclosure-modal')).toBeTruthy();
+    await fireEvent.press(getByTestId('notification-capture-disclosure-accept'));
+
+    await waitFor(() => {
+      expect(mockOpenAccessSettings).toHaveBeenCalledTimes(1);
+    });
+    expect(queryByTestId('notification-capture-disclosure-modal')).toBeNull();
+    expect(mockSyncConfig).not.toHaveBeenCalled();
+  });
+
+  it('enables directly, syncs config, and rebinds listener when Notification Access is already granted', async () => {
+    mockIsAccessGranted.mockResolvedValue(true);
+    const runtime = createMockRuntime({ getForwardingAlias });
+
+    const { getByTestId, queryByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <AutoCaptureSettingsScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('notification-access-status')).toHaveTextContent('Đã cấp quyền');
+    });
+
+    await fireEvent.press(getByTestId('notification-capture-master-toggle'));
+
+    await waitFor(() => {
+      expect(mockSyncConfig).toHaveBeenCalledWith({
+        enabled: true,
+        signedIn: true,
+        enabledPackages: NOTIFICATION_CAPTURE_SOURCES.map((s) => s.packageName),
+        apiBaseUrl: 'https://api.carenta.example',
+      });
+      expect(mockRequestRebind).toHaveBeenCalledTimes(1);
+    });
+    expect(queryByTestId('notification-capture-disclosure-modal')).toBeNull();
+  });
+
+  it('shows live POST_NOTIFICATIONS status, requests permission, and displays Restricted Settings & OEM battery guidance', async () => {
+    mockIsAccessGranted.mockResolvedValue(false);
+    mockGetPostNotificationsStatus.mockResolvedValue('denied');
+    mockRequestPostNotificationsPermission.mockResolvedValue('granted');
+    const runtime = createMockRuntime({ getForwardingAlias });
+
+    const { getByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <AutoCaptureSettingsScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('post-notifications-status')).toHaveTextContent('Chưa cấp quyền');
+    });
+    expect(getByTestId('restricted-settings-guidance')).toBeTruthy();
+    expect(getByTestId('battery-optimization-guidance')).toBeTruthy();
+
+    await fireEvent.press(getByTestId('request-post-notifications-button'));
+    await waitFor(() => {
+      expect(mockRequestPostNotificationsPermission).toHaveBeenCalledTimes(1);
+      expect(getByTestId('post-notifications-status')).toHaveTextContent('Đã cấp quyền');
+    });
+  });
+
+  it('renders per-app toggles for all 7 v1 sources and syncs changes to the native bridge', async () => {
+    mockIsAccessGranted.mockResolvedValue(true);
+    mockGetConfig.mockResolvedValue({
+      enabled: true,
+      signedIn: true,
+      enabledPackages: NOTIFICATION_CAPTURE_SOURCES.map((s) => s.packageName),
+      apiBaseUrl: 'https://api.carenta.example',
+    });
+    const runtime = createMockRuntime({ getForwardingAlias });
+
+    const { getByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <AutoCaptureSettingsScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('notification-capture-master-toggle').props.accessibilityState).toMatchObject({
+        checked: true,
+      });
+    });
+
+    for (const source of NOTIFICATION_CAPTURE_SOURCES) {
+      expect(getByTestId(`notification-source-toggle-${source.id}`)).toBeTruthy();
+    }
+
+    await fireEvent.press(getByTestId('notification-source-toggle-momo'));
+    await waitFor(() => {
+      expect(mockSyncConfig).toHaveBeenCalledWith({
+        enabled: true,
+        signedIn: true,
+        enabledPackages: NOTIFICATION_CAPTURE_SOURCES.filter((s) => s.id !== 'momo').map(
+          (s) => s.packageName
+        ),
+        apiBaseUrl: 'https://api.carenta.example',
+      });
+    });
+  });
+
+  it('refreshes Notification Access on foreground return and rebinds only when enabled and granted', async () => {
+    let appStateListener: ((state: AppStateStatus) => void) | undefined;
+    const addEventListenerSpy = jest
+      .spyOn(AppState, 'addEventListener')
+      .mockImplementation((_type, handler) => {
+        appStateListener = handler;
+        return { remove: jest.fn() };
+      });
+
+    mockIsAccessGranted.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    mockGetConfig.mockResolvedValue({
+      enabled: true,
+      signedIn: true,
+      enabledPackages: ['com.mservice.momotransfer'],
+      apiBaseUrl: 'https://api.carenta.example',
+    });
+    const runtime = createMockRuntime({ getForwardingAlias });
+
+    const { getByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <AutoCaptureSettingsScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('notification-access-status')).toHaveTextContent('Chưa cấp quyền');
+    });
+    expect(mockRequestRebind).not.toHaveBeenCalled();
+
+    appStateListener?.('background');
+    appStateListener?.('active');
+
+    await waitFor(() => {
+      expect(getByTestId('notification-access-status')).toHaveTextContent('Đã cấp quyền');
+      expect(mockRequestRebind).toHaveBeenCalledTimes(1);
+    });
+
+    addEventListenerSpy.mockRestore();
+  });
+
+  it('auto-enables capture and rebinds listener when returning from Notification Access settings after disclosure consent', async () => {
+    let appStateListener: ((state: AppStateStatus) => void) | undefined;
+    const addEventListenerSpy = jest
+      .spyOn(AppState, 'addEventListener')
+      .mockImplementation((_type, handler) => {
+        appStateListener = handler;
+        return { remove: jest.fn() };
+      });
+
+    mockIsAccessGranted.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const runtime = createMockRuntime({ getForwardingAlias });
+
+    const { getByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <AutoCaptureSettingsScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('notification-access-status')).toHaveTextContent('Chưa cấp quyền');
+    });
+
+    await fireEvent.press(getByTestId('notification-capture-master-toggle'));
+    await fireEvent.press(getByTestId('notification-capture-disclosure-accept'));
+
+    await waitFor(() => {
+      expect(mockOpenAccessSettings).toHaveBeenCalledTimes(1);
+    });
+
+    appStateListener?.('background');
+    appStateListener?.('active');
+
+    await waitFor(() => {
+      expect(getByTestId('notification-access-status')).toHaveTextContent('Đã cấp quyền');
+      expect(mockSyncConfig).toHaveBeenCalledWith({
+        enabled: true,
+        signedIn: true,
+        enabledPackages: NOTIFICATION_CAPTURE_SOURCES.map((s) => s.packageName),
+        apiBaseUrl: 'https://api.carenta.example',
+      });
+      expect(mockRequestRebind).toHaveBeenCalledTimes(1);
+    });
+
+    addEventListenerSpy.mockRestore();
+  });
+
+  it('clears pending disclosure auto-enable if user returns without granting Notification Access', async () => {
+    let appStateListener: ((state: AppStateStatus) => void) | undefined;
+    const addEventListenerSpy = jest
+      .spyOn(AppState, 'addEventListener')
+      .mockImplementation((_type, handler) => {
+        appStateListener = handler;
+        return { remove: jest.fn() };
+      });
+
+    mockIsAccessGranted
+      .mockResolvedValueOnce(false) // initial mount
+      .mockResolvedValueOnce(false) // first foreground return (not granted)
+      .mockResolvedValueOnce(true); // later foreground return (granted independently)
+    const runtime = createMockRuntime({ getForwardingAlias });
+
+    const { getByTestId } = await render(
+      <AuthProvider runtime={runtime}>
+        <AutoCaptureSettingsScreen />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('notification-access-status')).toHaveTextContent('Chưa cấp quyền');
+    });
+
+    await fireEvent.press(getByTestId('notification-capture-master-toggle'));
+    await fireEvent.press(getByTestId('notification-capture-disclosure-accept'));
+
+    await waitFor(() => {
+      expect(mockOpenAccessSettings).toHaveBeenCalledTimes(1);
+    });
+
+    // Return without granting access — should clear pending auto-enable
+    appStateListener?.('background');
+    appStateListener?.('active');
+    await waitFor(() => {
+      expect(mockIsAccessGranted).toHaveBeenCalledTimes(2);
+    });
+
+    // Later grant access and return — must NOT unexpectedly auto-enable
+    appStateListener?.('background');
+    appStateListener?.('active');
+    await waitFor(() => {
+      expect(getByTestId('notification-access-status')).toHaveTextContent('Đã cấp quyền');
+    });
+    expect(mockSyncConfig).not.toHaveBeenCalled();
+    expect(mockRequestRebind).not.toHaveBeenCalled();
+
+    addEventListenerSpy.mockRestore();
+  });
+
+  it('themes Notification Capture section with CARENTA tokens across dark and light modes', async () => {
+    const darkColors = getComponentColors(darkPalette);
+    const lightColors = getComponentColors(lightPalette);
+    const runtime = createMockRuntime({ getForwardingAlias });
+
+    const { getByTestId, getByText } = await render(
+      <ThemeProvider initialMode="dark" storage={noopThemeStorage}>
+        <AuthProvider runtime={runtime}>
+          <ThemeToggleButton />
+          <AutoCaptureSettingsScreen />
+        </AuthProvider>
+      </ThemeProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('notification-capture-section')).toBeTruthy();
+    });
+
+    expect(
+      StyleSheet.flatten(getByText('Tự động đọc thông báo ngân hàng & MoMo').props.style).color
+    ).toBe(darkColors.text);
+
+    await fireEvent.press(getByTestId('theme-toggle-button'));
+
+    expect(
+      StyleSheet.flatten(getByText('Tự động đọc thông báo ngân hàng & MoMo').props.style).color
+    ).toBe(lightColors.text);
   });
 });
