@@ -47,3 +47,14 @@ if printf '%s\n' "$staged_files" | grep -q '^services/carenta-email-worker/'; th
   echo "[pre-commit] Running carenta-email-worker typecheck..."
   (cd services/carenta-email-worker && npm run typecheck)
 fi
+
+staged_github_yaml_files=()
+while IFS= read -r file; do
+  if [[ -n "$file" ]]; then
+    staged_github_yaml_files+=("$file")
+  fi
+done < <(printf '%s\n' "$staged_files" | grep -E '^\.github/(workflows|actions)/.*\.(yml|yaml)$' || true)
+if (( ${#staged_github_yaml_files[@]} > 0 )); then
+  echo "[pre-commit] Validating GitHub workflow/action YAML..."
+  uv run --no-project --with pyyaml python "$repo_root/scripts/check_github_workflows.py" "${staged_github_yaml_files[@]}"
+fi

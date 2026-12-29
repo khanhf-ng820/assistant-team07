@@ -58,6 +58,12 @@ it('configures Android softwareKeyboardLayoutMode to resize (#189)', () => {
   expect(exp.android?.softwareKeyboardLayoutMode).toBe('resize');
 });
 
+it('disables Android Auto Backup so local financial drafts and preferences stay on-device (#210)', () => {
+  const { exp } = getConfig(process.cwd(), { isPublicConfig: true });
+
+  expect(exp.android?.allowBackup).toBe(false);
+});
+
 it('declares iOS LSApplicationQueriesSchemes and Android <queries> for ride-hail launchers (#134)', () => {
   const { exp } = getConfig(process.cwd(), { isPublicConfig: true });
 
@@ -124,4 +130,56 @@ it('configures 1024x1024 8-bit RGB PNG app icon and safe-area Android adaptiveIc
 
   expectSquareRgbPng(exp.icon!);
   expectSquareRgbPng(exp.android!.adaptiveIcon!.foregroundImage!);
+});
+
+interface PackageJsonShape {
+  dependencies?: Record<string, string>;
+  scripts?: Record<string, string>;
+}
+
+function findExpoGoScriptViolations(pkg: PackageJsonShape): string[] {
+  if (!pkg.dependencies?.['expo-dev-client']) {
+    return [];
+  }
+  const scripts = pkg.scripts ?? {};
+  const violations: string[] = [];
+  for (const name of ['start', 'android', 'ios']) {
+    if (!scripts[name]?.includes('--go')) {
+      violations.push(`scripts.${name} must include --go when expo-dev-client is installed`);
+    }
+  }
+  if (!scripts['start:dev-client']?.includes('--dev-client')) {
+    violations.push('scripts.start:dev-client must include --dev-client when expo-dev-client is installed');
+  }
+  return violations;
+}
+
+it('keeps Expo Go (--go) as default when expo-dev-client is installed', () => {
+  const pkgPath = path.resolve(process.cwd(), 'package.json');
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as PackageJsonShape;
+
+  expect(findExpoGoScriptViolations(pkg)).toEqual([]);
+
+  // Negative control: installing expo-dev-client without --go / start:dev-client must fail.
+  expect(
+    findExpoGoScriptViolations({
+      dependencies: { 'expo-dev-client': '~58.0.23' },
+      scripts: {
+        start: 'expo start',
+        android: 'expo start --android',
+        ios: 'expo start --ios',
+      },
+    })
+  ).toHaveLength(4);
+  expect(
+    findExpoGoScriptViolations({
+      dependencies: { 'expo-dev-client': '~58.0.23' },
+      scripts: {
+        start: 'expo start --go',
+        'start:dev-client': 'expo start --dev-client',
+        android: 'expo start --android --go',
+        ios: 'expo start --ios --go',
+      },
+    })
+  ).toEqual([]);
 });

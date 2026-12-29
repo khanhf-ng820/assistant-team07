@@ -434,6 +434,7 @@ class NotificationCapturePipelineTest {
 
     // Sign-out wipes config, tray drafts, dedup fingerprints, and cancels all tagged prompts.
     pipeline.handleSignOutCleanup()
+    assertEquals(20, presenter.cancelled.size)
     assertEquals(1, presenter.cancelAllCalls)
     assertNull(backing.getString(NotificationCaptureConstants.KEY_TRAY_ITEMS))
     assertNull(backing.getString(NotificationCaptureConstants.KEY_DEDUP_FINGERPRINTS))
