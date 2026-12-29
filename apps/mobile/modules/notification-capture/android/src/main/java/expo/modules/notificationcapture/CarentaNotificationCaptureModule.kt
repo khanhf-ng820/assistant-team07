@@ -68,6 +68,25 @@ class CarentaNotificationCaptureModule : Module() {
     )
   }
 
+  private fun draftToMap(draft: NotificationCaptureDraft): Map<String, Any?> {
+    return mapOf(
+      "draftId" to draft.draftId,
+      "sourceId" to draft.sourceId,
+      "sourceLabel" to draft.sourceLabel,
+      "packageName" to draft.packageName,
+      "kind" to draft.kind,
+      "amount" to draft.amount,
+      "category" to draft.category,
+      "categoryLabel" to draft.categoryLabel,
+      "note" to draft.note,
+      "date" to draft.date,
+      "time" to draft.time,
+      "postTime" to draft.postTime,
+      "capturedAtMs" to draft.capturedAtMs,
+      "idempotency_key" to draft.idempotencyKey,
+    )
+  }
+
   override fun definition() = ModuleDefinition {
     Name("CarentaNotificationCapture")
 
@@ -140,9 +159,29 @@ class CarentaNotificationCaptureModule : Module() {
       return@AsyncFunction CarentaNotificationListenerService.requestRebindIfPossible(context)
     }
 
+    AsyncFunction("getTrayDrafts") {
+      val stateStore = openNotificationCaptureStateStore(context)
+      val tray = stateStore.readTray(nowMs = System.currentTimeMillis())
+      return@AsyncFunction tray.items.map { draftToMap(it) }
+    }
+
+    AsyncFunction("dismissTrayDraft") { draftId: String ->
+      val stateStore = openNotificationCaptureStateStore(context)
+      val pipeline = NotificationCapturePipeline(
+        stateStore = stateStore,
+        presenter = AndroidNotificationPromptPresenter(context),
+      )
+      return@AsyncFunction pipeline.handleDismissAction(draftId = draftId)
+    }
+
     AsyncFunction("clearNativeState") {
       val stateStore = openNotificationCaptureStateStore(context)
-      stateStore.clearState()
+      val presenter = AndroidNotificationPromptPresenter(context)
+      stateStore.clearState { activeDrafts ->
+        for (draft in activeDrafts) {
+          presenter.cancelConfirmationPrompt(notificationIdForDraft(draft.draftId))
+        }
+      }
       return@AsyncFunction true
     }
   }
