@@ -772,6 +772,9 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
     }
 
     await clearNativeNotificationCaptureStateBestEffort();
+    if (sessionEpoch !== signOutEpoch) {
+      return;
+    }
     finalizeSignedOut(null);
 
     if (previousToken) {
@@ -802,6 +805,9 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
     }
 
     await clearNativeNotificationCaptureStateBestEffort();
+    if (sessionEpoch !== invalidateEpoch) {
+      return;
+    }
     finalizeSignedOut(storageErrorMessage ?? authErrorMessage);
 
     if (previousToken && options.authMode.kind === 'authenticated') {

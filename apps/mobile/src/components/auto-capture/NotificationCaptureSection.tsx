@@ -14,6 +14,7 @@ import {
   getNotificationCaptureConfig,
   getPostNotificationsStatus,
   isNotificationAccessGranted,
+  isNotificationCaptureModuleAvailable,
   openNotificationAccessSettings,
   requestNotificationListenerRebind,
   requestPostNotificationsPermission,
@@ -45,15 +46,24 @@ function getPermissionStatusLabel(
   return 'Chưa cấp quyền';
 }
 
+function shouldHydrateEnabledPackages(config: {
+  readonly enabled: boolean;
+  readonly signedIn: boolean;
+  readonly enabledPackages: readonly string[];
+}): boolean {
+  return config.signedIn || config.enabled || config.enabledPackages.length > 0;
+}
+
 export function NotificationCaptureSection() {
   const { palette } = useThemeMode();
   const styles = useThemedStyles(makeStyles);
   const { status, isApiConfigured, apiBaseUrl = null } = useAuth();
 
   const isAndroid = Platform.OS === 'android';
+  const isModuleAvailable = isAndroid && isNotificationCaptureModuleAvailable();
   const isAuthenticatedApiReady = isApiConfigured && status === 'authenticated';
   const isLocalDevOrUnconfigured = !isApiConfigured || status === 'local_dev';
-  const isControlsDisabled = !isAuthenticatedApiReady;
+  const isControlsDisabled = !isModuleAvailable || !isAuthenticatedApiReady;
 
   const [enabled, setEnabled] = useState(false);
   const [enabledPackages, setEnabledPackages] = useState<string[]>([
@@ -89,14 +99,17 @@ export function NotificationCaptureSection() {
   }, []);
 
   const syncToBridge = useCallback(
-    async (nextEnabled: boolean, nextPackages: string[]) => {
+    async (nextEnabled: boolean, nextPackages: string[], expectedSeq?: number) => {
       const saved = await syncNotificationCaptureConfig({
         enabled: nextEnabled,
         signedIn: true,
         enabledPackages: nextPackages,
         apiBaseUrl,
       });
-      if (!mountedRef.current) {
+      if (
+        !mountedRef.current ||
+        (expectedSeq !== undefined && expectedSeq !== refreshSeqRef.current)
+      ) {
         return;
       }
       setEnabled(saved.enabled);
@@ -105,64 +118,46 @@ export function NotificationCaptureSection() {
     [apiBaseUrl]
   );
 
-  const refreshStatus = useCallback(
-    async (options: { readonly hydrateConfig: boolean; readonly isForegroundReturn: boolean }) => {
-      if (!isAndroid) {
+  const refreshOnForegroundReturn = useCallback(async () => {
+    if (!isModuleAvailable) {
+      return;
+    }
+    const seq = (refreshSeqRef.current += 1);
+    try {
+      const [accessGranted, postStatus] = await Promise.all([
+        isNotificationAccessGranted(),
+        getPostNotificationsStatus(),
+      ]);
+      if (!mountedRef.current || seq !== refreshSeqRef.current) {
         return;
       }
-      const seq = (refreshSeqRef.current += 1);
-      try {
-        const [accessGranted, postStatus, config] = await Promise.all([
-          isNotificationAccessGranted(),
-          getPostNotificationsStatus(),
-          options.hydrateConfig ? getNotificationCaptureConfig() : Promise.resolve(null),
-        ]);
-        if (!mountedRef.current || seq !== refreshSeqRef.current) {
-          return;
-        }
-        setNotificationAccessGranted(accessGranted);
-        setPostNotificationsStatus(postStatus);
+      setNotificationAccessGranted(accessGranted);
+      setPostNotificationsStatus(postStatus);
 
-        let effectiveEnabled = enabledRef.current;
-        let effectivePackages = enabledPackagesRef.current;
+      const pendingEnable = pendingEnableAfterDisclosureRef.current;
+      pendingEnableAfterDisclosureRef.current = false;
 
-        if (options.hydrateConfig && config) {
-          effectiveEnabled = config.enabled;
-          setEnabled(config.enabled);
-          if (config.enabledPackages.length > 0 || config.enabled) {
-            effectivePackages = config.enabledPackages;
-            setEnabledPackages(config.enabledPackages);
+      if (isAuthenticatedApiReady && accessGranted) {
+        if (pendingEnable) {
+          await syncToBridge(true, enabledPackagesRef.current, seq);
+          if (!mountedRef.current || seq !== refreshSeqRef.current) {
+            return;
           }
+          await requestNotificationListenerRebind();
+        } else if (enabledRef.current) {
+          await requestNotificationListenerRebind();
         }
-
-        if (options.isForegroundReturn) {
-          const pendingEnable = pendingEnableAfterDisclosureRef.current;
-          pendingEnableAfterDisclosureRef.current = false;
-
-          if (isAuthenticatedApiReady && accessGranted) {
-            if (pendingEnable) {
-              await syncToBridge(true, effectivePackages);
-              if (!mountedRef.current || seq !== refreshSeqRef.current) {
-                return;
-              }
-              await requestNotificationListenerRebind();
-            } else if (effectiveEnabled) {
-              await requestNotificationListenerRebind();
-            }
-          }
-        }
-      } catch {
-        if (!mountedRef.current || seq !== refreshSeqRef.current) {
-          return;
-        }
-        setErrorMessage('Không thể kiểm tra trạng thái đọc thông báo. Vui lòng thử lại.');
       }
-    },
-    [isAndroid, isAuthenticatedApiReady, syncToBridge]
-  );
+    } catch {
+      if (!mountedRef.current || seq !== refreshSeqRef.current) {
+        return;
+      }
+      setErrorMessage('Không thể kiểm tra trạng thái đọc thông báo. Vui lòng thử lại.');
+    }
+  }, [isAuthenticatedApiReady, isModuleAvailable, syncToBridge]);
 
   useEffect(() => {
-    if (!isAndroid) {
+    if (!isModuleAvailable) {
       return;
     }
     const seq = (refreshSeqRef.current += 1);
@@ -179,7 +174,7 @@ export function NotificationCaptureSection() {
         setPostNotificationsStatus(postStatus);
         if (config) {
           setEnabled(config.enabled);
-          if (config.enabledPackages.length > 0 || config.enabled) {
+          if (shouldHydrateEnabledPackages(config)) {
             setEnabledPackages(config.enabledPackages);
           }
         }
@@ -190,23 +185,23 @@ export function NotificationCaptureSection() {
         }
         setErrorMessage('Không thể kiểm tra trạng thái đọc thông báo. Vui lòng thử lại.');
       });
-  }, [isAndroid]);
+  }, [isModuleAvailable]);
 
   useEffect(() => {
-    if (!isAndroid) {
+    if (!isModuleAvailable) {
       return;
     }
     const subscription = AppState.addEventListener('change', (nextState) => {
       const prevState = appStateRef.current;
       appStateRef.current = nextState;
       if (prevState !== 'active' && nextState === 'active') {
-        void refreshStatus({ hydrateConfig: false, isForegroundReturn: true });
+        void refreshOnForegroundReturn();
       }
     });
     return () => {
       subscription?.remove();
     };
-  }, [isAndroid, refreshStatus]);
+  }, [isModuleAvailable, refreshOnForegroundReturn]);
 
   const handleToggleMaster = async () => {
     if (isControlsDisabled || isBusy) {
@@ -256,7 +251,13 @@ export function NotificationCaptureSection() {
     setErrorMessage(null);
     pendingEnableAfterDisclosureRef.current = true;
     try {
-      await openNotificationAccessSettings();
+      const opened = await openNotificationAccessSettings();
+      if (!opened) {
+        pendingEnableAfterDisclosureRef.current = false;
+        if (mountedRef.current) {
+          setErrorMessage('Không thể mở cài đặt Quyền truy cập thông báo.');
+        }
+      }
     } catch {
       pendingEnableAfterDisclosureRef.current = false;
       if (mountedRef.current) {
@@ -342,7 +343,15 @@ export function NotificationCaptureSection() {
           giao dịch lên CARENTA sau khi bạn xác nhận.
         </Text>
 
-        {isLocalDevOrUnconfigured ? (
+        {!isModuleAvailable ? (
+          <View style={styles.warningBox} testID="notification-capture-dev-build-notice">
+            <Text style={styles.warningTitle}>Cần bản build phát triển (Development Build)</Text>
+            <Text style={styles.warningText}>
+              Expo Go không tích hợp module native đọc thông báo Android. Vui lòng chạy CARENTA bằng
+              Development Build để sử dụng tính năng này.
+            </Text>
+          </View>
+        ) : isLocalDevOrUnconfigured ? (
           <View style={styles.warningBox} testID="notification-capture-local-dev-notice">
             <Text style={styles.warningTitle}>Đã tạm tắt trong chế độ Local Dev</Text>
             <Text style={styles.warningText}>

@@ -1845,4 +1845,49 @@ describe('CarentaRuntime parseVoiceCapture (#115)', () => {
       ledgerRevision: 4,
     });
   });
+
+  it('does not finalize signed_out if a concurrent signIn completes while native notification cleanup is awaiting', async () => {
+    let releaseCleanup!: () => void;
+    let markCleanupStarted!: () => void;
+    const cleanupStarted = new Promise<void>((resolve) => {
+      markCleanupStarted = resolve;
+    });
+
+    const storage: SessionStorage = {
+      getSession: jest.fn(async () => makeSession({ accessToken: 'old-jwt' })),
+      setSession: jest.fn(async () => {}),
+      clearSession: jest.fn(async () => {}),
+    };
+    const authGateway: AuthGateway = {
+      signInWithPassword: jest.fn(async () => makeSession({ accessToken: 'new-jwt' })),
+      refreshSession: jest.fn(async () => makeSession({ accessToken: 'ref-jwt' })),
+      signOut: jest.fn(async () => {}),
+    };
+    const clearNotificationCaptureState = jest.fn(async () => {
+      markCleanupStarted();
+      await new Promise<void>((resolve) => {
+        releaseCleanup = resolve;
+      });
+    });
+
+    const runtime = createCarentaRuntime({
+      apiBaseUrl: 'http://example.test',
+      authMode: { kind: 'authenticated', storage, authGateway },
+      clearNotificationCaptureState,
+    });
+
+    await runtime.restore();
+    expect(runtime.getSnapshot().status).toBe('authenticated');
+
+    const pendingSignOut = runtime.signOut();
+    await cleanupStarted;
+
+    await runtime.signIn('student@hcmus.edu.vn', 'secret');
+    expect(runtime.getSnapshot().status).toBe('authenticated');
+
+    releaseCleanup();
+    await pendingSignOut;
+
+    expect(runtime.getSnapshot().status).toBe('authenticated');
+  });
 });
