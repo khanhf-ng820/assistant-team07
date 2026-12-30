@@ -1371,6 +1371,9 @@ describe('Notification Capture evaluator (Seam 1)', () => {
       const afterRemove = removeNotificationCaptureDraft(first.tray, first.draft.draftId);
       expect(afterRemove.items).toHaveLength(0);
       expect(afterRemove.recentFingerprints).toHaveLength(1);
+      expect(afterRemove.recentFingerprints[0].fingerprint).toMatch(/^[0-9a-f]{16}$/);
+      expect(afterRemove.recentFingerprints[0].fingerprint).not.toContain('Highlands');
+      expect(afterRemove.recentFingerprints[0].fingerprint).not.toContain('com.mservice.momotransfer');
 
       const repost = evaluateNotificationCapture(
         {
