@@ -97,6 +97,7 @@ import type {
   SessionStorage,
   StudentIdentity,
 } from '../auth/types';
+import { clearNotificationCaptureNativeState } from '../../modules/notification-capture/src';
 import { type RawMobileEnv, resolveMobileConfig } from '../config';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -258,6 +259,7 @@ export interface CarentaRuntimeOptions {
   readonly timeoutMs?: number;
   readonly now?: () => number;
   readonly generateRequestId?: () => string;
+  readonly clearNotificationCaptureState?: () => Promise<unknown>;
 }
 
 /** Secret-free view of Auth Session state exposed to UI subscribers. */
@@ -266,6 +268,7 @@ export interface AuthSnapshot {
   readonly student: StudentIdentity | null;
   readonly error: string | null;
   readonly isApiConfigured: boolean;
+  readonly apiBaseUrl?: string | null;
   readonly canRetryRestore: boolean;
 }
 
@@ -309,6 +312,8 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
   const defaultTimeout = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const nowMs = options.now ?? Date.now;
   const nextRequestId = options.generateRequestId ?? defaultRequestId;
+  const clearNativeState =
+    options.clearNotificationCaptureState ?? clearNotificationCaptureNativeState;
 
   const initialStatus: AuthStatus =
     options.authMode.kind === 'local_dev'
@@ -324,6 +329,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
     student: null,
     error: initialError,
     isApiConfigured,
+    apiBaseUrl: cleanBaseUrl ?? null,
     canRetryRestore: false,
   };
 
@@ -361,7 +367,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
     }
   }
 
-  function commitSnapshot(next: Omit<AuthSnapshot, 'isApiConfigured'>): void {
+  function commitSnapshot(next: Omit<AuthSnapshot, 'isApiConfigured' | 'apiBaseUrl'>): void {
     if (
       snapshot.status === next.status &&
       snapshot.error === next.error &&
@@ -375,10 +381,19 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       student: next.student ? { ...next.student } : null,
       error: next.error,
       isApiConfigured,
+      apiBaseUrl: cleanBaseUrl ?? null,
       canRetryRestore: next.canRetryRestore,
     };
     for (const listener of [...listeners]) {
       listener();
+    }
+  }
+
+  async function clearNativeNotificationCaptureStateBestEffort(): Promise<void> {
+    try {
+      await clearNativeState();
+    } catch {
+      // Best-effort so native cleanup never blocks sign-out or session revocation.
     }
   }
 
@@ -531,6 +546,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
     offlineCache.clear();
     try {
       await clearStorageSerialized();
+      await clearNativeNotificationCaptureStateBestEffort();
       restoreSettled = true;
       commitSnapshot({
         status: 'signed_out',
@@ -718,6 +734,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
     if (options.authMode.kind === 'local_dev') {
       currentSession = null;
       restoreSettled = true;
+      await clearNativeNotificationCaptureStateBestEffort();
       commitSnapshot({
         status: 'local_dev',
         student: null,
@@ -728,6 +745,7 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
     }
 
     if (options.authMode.kind === 'misconfigured') {
+      await clearNativeNotificationCaptureStateBestEffort();
       finalizeSignedOut(options.authMode.error);
       return;
     }
@@ -753,6 +771,10 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       return;
     }
 
+    await clearNativeNotificationCaptureStateBestEffort();
+    if (sessionEpoch !== signOutEpoch) {
+      return;
+    }
     finalizeSignedOut(null);
 
     if (previousToken) {
@@ -782,6 +804,10 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
       return;
     }
 
+    await clearNativeNotificationCaptureStateBestEffort();
+    if (sessionEpoch !== invalidateEpoch) {
+      return;
+    }
     finalizeSignedOut(storageErrorMessage ?? authErrorMessage);
 
     if (previousToken && options.authMode.kind === 'authenticated') {

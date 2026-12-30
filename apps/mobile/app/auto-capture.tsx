@@ -18,6 +18,7 @@ import type {
 } from '../src/api/contracts';
 import { formatApiError } from '../src/api/errors';
 import { useAuth } from '../src/auth/AuthContext';
+import { NotificationCaptureSection } from '../src/components/auto-capture/NotificationCaptureSection';
 import { Button } from '../src/components/Button';
 import { Card } from '../src/components/Card';
 import { PressableScale } from '../src/components/PressableScale';
@@ -185,6 +186,8 @@ export default function AutoCaptureSettingsScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        <NotificationCaptureSection />
+
         {verification ? (
           <Card style={styles.verificationBanner} testID="gmail-verification-banner">
             <Text style={styles.bannerTitle}>Xác nhận chuyển tiếp Gmail</Text>
