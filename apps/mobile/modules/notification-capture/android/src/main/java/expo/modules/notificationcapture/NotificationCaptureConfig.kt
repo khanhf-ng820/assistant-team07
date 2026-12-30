@@ -25,10 +25,17 @@ object NotificationCaptureConstants {
   const val NOTIFICATION_TAG = "carenta_capture_draft"
   const val EXTRA_DRAFT_ID = "expo.modules.notificationcapture.extra.DRAFT_ID"
   const val EXTRA_NOTIFICATION_ID = "expo.modules.notificationcapture.extra.NOTIFICATION_ID"
+  const val EXTRA_IDEMPOTENCY_KEY = "expo.modules.notificationcapture.extra.IDEMPOTENCY_KEY"
   const val DEEP_LINK_SCHEME = "carenta"
 
   const val PUBLIC_LOCKSCREEN_TITLE = "CARENTA · Có chi tiêu mới cần xác nhận"
   const val PUBLIC_LOCKSCREEN_TEXT = "Mở khóa để xem chi tiết và xác nhận giao dịch"
+  const val PUBLIC_SAVED_TITLE = "CARENTA · Đã ghi chi tiêu"
+  const val PUBLIC_SAVED_TEXT = "Mở khóa để xem chi tiết giao dịch"
+  const val FALLBACK_TAP_TO_SAVE_TITLE = "Chạm để lưu"
+  const val FALLBACK_LARGE_AMOUNT_TITLE = "Số tiền lớn — chạm để xác nhận lại"
+  const val SAVED_CONFIRMATION_TIMEOUT_MS = 10_000L
+  const val WORK_NAME_CONFIRM_PREFIX = "carenta_confirm_"
   const val ACTION_LABEL_CONFIRM = "Xác nhận"
   const val ACTION_LABEL_DISMISS = "Bỏ qua"
 
@@ -240,6 +247,17 @@ class NotificationCaptureStateStore(
       }
 
       result
+    }
+  }
+
+  /**
+   * Finds an active draft by ID in the on-device tray without mutating tray state.
+   */
+  fun findDraft(draftId: String): NotificationCaptureDraft? {
+    return synchronized(STATE_LOCK) {
+      val currentItems =
+        deserializeDrafts(store.getString(NotificationCaptureConstants.KEY_TRAY_ITEMS))
+      currentItems.firstOrNull { it.draftId == draftId }
     }
   }
 

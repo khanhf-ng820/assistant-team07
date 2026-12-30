@@ -27,6 +27,8 @@ data class ConfirmationPromptPayload(
 
 interface NotificationPromptPresenter {
   fun postConfirmationPrompt(payload: ConfirmationPromptPayload): Boolean
+  fun postSavedConfirmation(payload: SavedConfirmationPayload): Boolean
+  fun postFallbackPrompt(payload: FallbackPromptPayload): Boolean
   fun cancelConfirmationPrompt(notificationId: Int)
   fun cancelAllConfirmationPrompts()
 }
