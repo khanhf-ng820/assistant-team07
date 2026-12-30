@@ -15,18 +15,25 @@ object NotificationCaptureConstants {
   const val KEY_ENABLED_PACKAGES = "enabled_packages"
   const val KEY_API_BASE_URL = "api_base_url"
 
+  const val KEY_TRAY_ITEMS = "tray_items_v1"
+  const val KEY_DEDUP_FINGERPRINTS = "dedup_fingerprints_v1"
+
   const val ACTION_CONFIRM = "expo.modules.notificationcapture.action.CONFIRM"
   const val ACTION_DISMISS = "expo.modules.notificationcapture.action.DISMISS"
 
-  val V1_ALLOWED_PACKAGES: Set<String> = setOf(
-    "com.mservice.momotransfer",
-    "com.VCB",
-    "vn.com.techcombank.bb.app",
-    "com.mbmobile",
-    "com.vnpay.bidv",
-    "com.vnpay.vpbankonline",
-    "mobile.acb.com.vn",
-  )
+  const val CHANNEL_ID_CONFIRM = "carenta_notification_capture_confirm"
+  const val NOTIFICATION_TAG = "carenta_capture_draft"
+  const val EXTRA_DRAFT_ID = "expo.modules.notificationcapture.extra.DRAFT_ID"
+  const val EXTRA_NOTIFICATION_ID = "expo.modules.notificationcapture.extra.NOTIFICATION_ID"
+  const val DEEP_LINK_SCHEME = "carenta"
+
+  const val PUBLIC_LOCKSCREEN_TITLE = "CARENTA · Có chi tiêu mới cần xác nhận"
+  const val PUBLIC_LOCKSCREEN_TEXT = "Mở khóa để xem chi tiết và xác nhận giao dịch"
+  const val ACTION_LABEL_CONFIRM = "Xác nhận"
+  const val ACTION_LABEL_DISMISS = "Bỏ qua"
+
+  val V1_ALLOWED_PACKAGES: Set<String> =
+    NotificationCaptureParserConstants.V1_NOTIFICATION_SOURCES.map { it.packageName }.toSet()
 }
 
 interface KeyValueEditor {
@@ -116,38 +123,49 @@ class NotificationCaptureStateStore(
   private val store: KeyValueStore,
 ) {
   fun syncConfig(config: NotificationCaptureBridgeConfig): NotificationCaptureBridgeConfig {
-    val sanitizedPackages = sanitizeEnabledPackages(config.enabledPackages)
-    val normalizedBaseUrl = normalizeApiBaseUrl(config.apiBaseUrl)
+    return synchronized(STATE_LOCK) {
+      val sanitizedPackages = sanitizeEnabledPackages(config.enabledPackages)
+      val normalizedBaseUrl = normalizeApiBaseUrl(config.apiBaseUrl)
 
-    store.edit {
-      putBoolean(NotificationCaptureConstants.KEY_ENABLED, config.enabled)
-      putBoolean(NotificationCaptureConstants.KEY_SIGNED_IN, config.signedIn)
-      putStringSet(NotificationCaptureConstants.KEY_ENABLED_PACKAGES, sanitizedPackages)
-      putString(NotificationCaptureConstants.KEY_API_BASE_URL, normalizedBaseUrl)
+      store.edit {
+        putBoolean(NotificationCaptureConstants.KEY_ENABLED, config.enabled)
+        putBoolean(NotificationCaptureConstants.KEY_SIGNED_IN, config.signedIn)
+        putStringSet(NotificationCaptureConstants.KEY_ENABLED_PACKAGES, sanitizedPackages)
+        putString(NotificationCaptureConstants.KEY_API_BASE_URL, normalizedBaseUrl)
+      }
+
+      NotificationCaptureBridgeConfig(
+        enabled = config.enabled,
+        signedIn = config.signedIn,
+        enabledPackages = sanitizedPackages,
+        apiBaseUrl = normalizedBaseUrl,
+      )
     }
-
-    return NotificationCaptureBridgeConfig(
-      enabled = config.enabled,
-      signedIn = config.signedIn,
-      enabledPackages = sanitizedPackages,
-      apiBaseUrl = normalizedBaseUrl,
-    )
   }
 
   fun readConfig(): NotificationCaptureBridgeConfig {
-    return NotificationCaptureBridgeConfig(
-      enabled = store.getBoolean(NotificationCaptureConstants.KEY_ENABLED, false),
-      signedIn = store.getBoolean(NotificationCaptureConstants.KEY_SIGNED_IN, false),
-      enabledPackages = sanitizeEnabledPackages(
-        store.getStringSet(NotificationCaptureConstants.KEY_ENABLED_PACKAGES)
-      ),
-      apiBaseUrl = normalizeApiBaseUrl(store.getString(NotificationCaptureConstants.KEY_API_BASE_URL)),
-    )
+    return synchronized(STATE_LOCK) {
+      NotificationCaptureBridgeConfig(
+        enabled = store.getBoolean(NotificationCaptureConstants.KEY_ENABLED, false),
+        signedIn = store.getBoolean(NotificationCaptureConstants.KEY_SIGNED_IN, false),
+        enabledPackages = sanitizeEnabledPackages(
+          store.getStringSet(NotificationCaptureConstants.KEY_ENABLED_PACKAGES)
+        ),
+        apiBaseUrl = normalizeApiBaseUrl(store.getString(NotificationCaptureConstants.KEY_API_BASE_URL)),
+      )
+    }
   }
 
   /** Clears synced config, tray drafts, and dedup fingerprints on sign-out. */
-  fun clearState() {
-    store.clear()
+  fun clearState(beforeClear: ((List<NotificationCaptureDraft>) -> Unit)? = null) {
+    synchronized(STATE_LOCK) {
+      if (beforeClear != null) {
+        val activeItems =
+          deserializeDrafts(store.getString(NotificationCaptureConstants.KEY_TRAY_ITEMS))
+        beforeClear(activeItems)
+      }
+      store.clear()
+    }
   }
 
   fun isCaptureActiveForPackage(packageName: String): Boolean {
@@ -156,5 +174,95 @@ class NotificationCaptureStateStore(
       config.signedIn &&
       packageName in NotificationCaptureConstants.V1_ALLOWED_PACKAGES &&
       packageName in config.enabledPackages
+  }
+
+  private fun readTrayUnlocked(
+    nowMs: Long? = null,
+    dedupWindowMs: Long = NotificationCaptureTrayConstants.DEFAULT_DEDUP_WINDOW_MS,
+  ): NotificationCaptureTrayState {
+    val rawItems = deserializeDrafts(store.getString(NotificationCaptureConstants.KEY_TRAY_ITEMS))
+    val rawFingerprints =
+      deserializeFingerprints(store.getString(NotificationCaptureConstants.KEY_DEDUP_FINGERPRINTS))
+    val tray = NotificationCaptureTrayState(items = rawItems, recentFingerprints = rawFingerprints)
+    return if (nowMs != null) {
+      pruneNotificationCaptureTray(tray, nowMs = nowMs, dedupWindowMs = dedupWindowMs)
+    } else {
+      tray
+    }
+  }
+
+  fun readTray(
+    nowMs: Long? = null,
+    dedupWindowMs: Long = NotificationCaptureTrayConstants.DEFAULT_DEDUP_WINDOW_MS,
+  ): NotificationCaptureTrayState {
+    return synchronized(STATE_LOCK) {
+      readTrayUnlocked(nowMs = nowMs, dedupWindowMs = dedupWindowMs)
+    }
+  }
+
+  /**
+   * Atomically checks active config/allowlist, evaluates the notification against
+   * the on-device parser and dedup window, and persists the updated 24-hour tray.
+   */
+  fun evaluateAndStoreNotification(
+    raw: RawAndroidNotification,
+    nowMs: Long = raw.postTime,
+    dedupWindowMs: Long = NotificationCaptureTrayConstants.DEFAULT_DEDUP_WINDOW_MS,
+  ): NotificationEvaluationResult {
+    return synchronized(STATE_LOCK) {
+      val config = readConfig()
+      val currentTray = readTrayUnlocked(nowMs = null, dedupWindowMs = dedupWindowMs)
+      if (!config.enabled || !config.signedIn) {
+        return@synchronized NotificationEvaluationResult.Ignored(
+          reason = "capture_inactive",
+          tray = pruneNotificationCaptureTray(currentTray, nowMs, dedupWindowMs),
+        )
+      }
+
+      val result = evaluateNotificationCapture(
+        payload = raw,
+        enabledPackages = config.enabledPackages,
+        tray = currentTray,
+        nowMs = nowMs,
+        dedupWindowMs = dedupWindowMs,
+      )
+      val nextTray = when (result) {
+        is NotificationEvaluationResult.Captured -> result.tray
+        is NotificationEvaluationResult.Ignored -> result.tray
+      }
+
+      store.edit {
+        putString(NotificationCaptureConstants.KEY_TRAY_ITEMS, serializeDrafts(nextTray.items))
+        putString(
+          NotificationCaptureConstants.KEY_DEDUP_FINGERPRINTS,
+          serializeFingerprints(nextTray.recentFingerprints),
+        )
+      }
+
+      result
+    }
+  }
+
+  /**
+   * Removes a draft from the active 24-hour tray while preserving dedup fingerprints
+   * so immediate reposts of a dismissed notification remain suppressed.
+   */
+  fun removeDraft(draftId: String): Boolean {
+    return synchronized(STATE_LOCK) {
+      val currentItems =
+        deserializeDrafts(store.getString(NotificationCaptureConstants.KEY_TRAY_ITEMS))
+      val nextItems = currentItems.filterNot { it.draftId == draftId }
+      val removed = nextItems.size != currentItems.size
+      if (removed) {
+        store.edit {
+          putString(NotificationCaptureConstants.KEY_TRAY_ITEMS, serializeDrafts(nextItems))
+        }
+      }
+      removed
+    }
+  }
+
+  companion object {
+    private val STATE_LOCK = Any()
   }
 }

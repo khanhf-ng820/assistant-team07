@@ -17,6 +17,23 @@ export interface NotificationCaptureBridgeConfig {
   apiBaseUrl: string | null;
 }
 
+export interface NativeNotificationCaptureDraft {
+  draftId: string;
+  sourceId: string;
+  sourceLabel: string;
+  packageName: string;
+  kind: 'expense';
+  amount: number;
+  category: string;
+  categoryLabel: string;
+  note: string;
+  date: string;
+  time: string;
+  postTime: number;
+  capturedAtMs: number;
+  idempotency_key: string;
+}
+
 export interface CarentaNotificationCaptureNativeModule {
   isNotificationAccessGranted(): Promise<boolean>;
   openNotificationAccessSettings(): Promise<boolean>;
@@ -25,6 +42,8 @@ export interface CarentaNotificationCaptureNativeModule {
   syncConfiguration(input: NotificationCaptureBridgeConfig): Promise<NotificationCaptureBridgeConfig>;
   getConfiguration(): Promise<NotificationCaptureBridgeConfig | null>;
   requestListenerRebind(): Promise<boolean>;
+  getTrayDrafts(): Promise<NativeNotificationCaptureDraft[]>;
+  dismissTrayDraft(draftId: string): Promise<boolean>;
   clearNativeState(): Promise<boolean>;
 }
 
@@ -114,6 +133,8 @@ export interface NotificationCaptureBridge {
   ): Promise<NotificationCaptureBridgeConfig>;
   getConfiguration(): Promise<NotificationCaptureBridgeConfig | null>;
   requestListenerRebind(): Promise<boolean>;
+  getTrayDrafts(): Promise<NativeNotificationCaptureDraft[]>;
+  dismissTrayDraft(draftId: string): Promise<boolean>;
   clearNativeState(): Promise<boolean>;
 }
 
@@ -203,6 +224,27 @@ export function createNotificationCaptureBridge(
       return Boolean(await mod.requestListenerRebind());
     },
 
+    async getTrayDrafts(): Promise<NativeNotificationCaptureDraft[]> {
+      const mod = resolveModule();
+      if (!mod) {
+        return [];
+      }
+      const drafts = await mod.getTrayDrafts();
+      return Array.isArray(drafts) ? drafts : [];
+    },
+
+    async dismissTrayDraft(draftId: string): Promise<boolean> {
+      const trimmed = draftId.trim();
+      if (!trimmed) {
+        return false;
+      }
+      const mod = resolveModule();
+      if (!mod) {
+        return false;
+      }
+      return Boolean(await mod.dismissTrayDraft(trimmed));
+    },
+
     async clearNativeState(): Promise<boolean> {
       const mod = resolveModule();
       if (!mod) {
@@ -253,6 +295,14 @@ export function getNotificationCaptureConfig(): Promise<NotificationCaptureBridg
 
 export function requestNotificationListenerRebind(): Promise<boolean> {
   return defaultBridge.requestListenerRebind();
+}
+
+export function getNotificationCaptureTrayDrafts(): Promise<NativeNotificationCaptureDraft[]> {
+  return defaultBridge.getTrayDrafts();
+}
+
+export function dismissNotificationCaptureTrayDraft(draftId: string): Promise<boolean> {
+  return defaultBridge.dismissTrayDraft(draftId);
 }
 
 export function clearNotificationCaptureNativeState(): Promise<boolean> {

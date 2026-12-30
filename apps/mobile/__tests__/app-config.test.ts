@@ -58,6 +58,12 @@ it('configures Android softwareKeyboardLayoutMode to resize (#189)', () => {
   expect(exp.android?.softwareKeyboardLayoutMode).toBe('resize');
 });
 
+it('disables Android Auto Backup so local financial drafts and preferences stay on-device (#210)', () => {
+  const { exp } = getConfig(process.cwd(), { isPublicConfig: true });
+
+  expect(exp.android?.allowBackup).toBe(false);
+});
+
 it('declares iOS LSApplicationQueriesSchemes and Android <queries> for ride-hail launchers (#134)', () => {
   const { exp } = getConfig(process.cwd(), { isPublicConfig: true });
 
