@@ -45,6 +45,8 @@ export interface CarentaNotificationCaptureNativeModule {
   getTrayDrafts(): Promise<NativeNotificationCaptureDraft[]>;
   dismissTrayDraft(draftId: string): Promise<boolean>;
   clearNativeState(): Promise<boolean>;
+  /** Missing in development builds made before #222. */
+  setLargeAmountThreshold?(amountVnd: number): Promise<boolean>;
 }
 
 /**
@@ -307,4 +309,14 @@ export function dismissNotificationCaptureTrayDraft(draftId: string): Promise<bo
 
 export function clearNotificationCaptureNativeState(): Promise<boolean> {
   return defaultBridge.clearNativeState();
+}
+
+/**
+ * Tells the native listener from which amount a payment is unusual for this student (#222), so the
+ * confirmation prompt can say so while JavaScript is not running. `null` turns the warning off.
+ */
+export async function setLargeAmountThreshold(amountVnd: number | null): Promise<boolean> {
+  if (Platform.OS !== 'android') return false;
+  const native = requireOptionalNativeModule<CarentaNotificationCaptureNativeModule>('CarentaNotificationCapture');
+  return (await native?.setLargeAmountThreshold?.(amountVnd ?? 0)) ?? false;
 }

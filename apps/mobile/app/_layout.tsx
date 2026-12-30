@@ -15,6 +15,7 @@ import { BudgetRecoveryModal } from '../src/components/notifications/BudgetRecov
 import { NotificationSettingsModal } from '../src/components/notifications/NotificationSettingsModal';
 import { AssistantBubble } from '../src/components/assistant/AssistantBubble';
 import { VoiceCaptureModal } from '../src/components/voice/VoiceCaptureModal';
+import { CoachProvider } from '../src/coach/CoachContext';
 import { CaptureProvider } from '../src/context/CaptureContext';
 import { SignInGate } from '../src/components/SignInGate';
 import { LedgerProvider, useLedger } from '../src/context/LedgerContext';
@@ -140,29 +141,32 @@ function CaptureHandoff({ children }: { children: React.ReactNode }) {
 
 function SignedInApp() {
   const { palette } = useThemeMode();
+  const scope = useOptionalSession()?.scope ?? 'local';
   return (
     <PlannerProvider>
       <DayCloseProvider>
         <NotificationProvider>
-          <VoiceCaptureProvider>
-            <CaptureHandoff>
-              <TransportProvider>
-                <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.background } }}>
-                  <Stack.Screen
-                    name="ai-chat"
-                    options={{ presentation: 'transparentModal', animation: 'slide_from_bottom', contentStyle: { backgroundColor: 'transparent' } }}
-                  />
-                </Stack>
-                <AssistantBubble />
-                <RootOverlays />
-                <PermissionPromptModal />
-                <BudgetRecoveryModal />
-                <NotificationSettingsModal />
-                <VoiceCaptureModal />
-                <DaySavingsSheet />
-              </TransportProvider>
-            </CaptureHandoff>
-          </VoiceCaptureProvider>
+          <CoachProvider scope={scope}>
+            <VoiceCaptureProvider>
+              <CaptureHandoff>
+                <TransportProvider>
+                  <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.background } }}>
+                    <Stack.Screen
+                      name="ai-chat"
+                      options={{ presentation: 'transparentModal', animation: 'slide_from_bottom', contentStyle: { backgroundColor: 'transparent' } }}
+                    />
+                  </Stack>
+                  <AssistantBubble />
+                  <RootOverlays />
+                  <PermissionPromptModal />
+                  <BudgetRecoveryModal />
+                  <NotificationSettingsModal />
+                  <VoiceCaptureModal />
+                  <DaySavingsSheet />
+                </TransportProvider>
+              </CaptureHandoff>
+            </VoiceCaptureProvider>
+          </CoachProvider>
         </NotificationProvider>
       </DayCloseProvider>
     </PlannerProvider>

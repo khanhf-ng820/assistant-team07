@@ -111,3 +111,11 @@ _Avoid_: Pending transaction, Draft transaction, Auto-logged expense
 **Order Item**:
 An individual purchased product line (name, quantity, price, and item category) attached to a Pending Capture or confirmed Transaction to power itemized spending breakdowns without splitting the ledger entry.
 _Avoid_: Sub-transaction, Line expense, Cart item
+
+**AI Spending Manager** ("Người quản lý chi tiêu AI"):
+The opt-in set of reminders about large payments, the daily limit, meals, the 21:00 check, period digests and app usage. It judges and reminds; it never writes to the ledger.
+_Avoid_: AI agent, Auto-accountant
+
+**Meal Window**:
+The time in which the Student usually pays for breakfast, lunch or dinner, learned from food expenses or set by the Student. A window the Student edited is never changed by the app.
+_Avoid_: Meal schedule, Eating habit

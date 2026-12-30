@@ -17,6 +17,7 @@ import { Button } from '../Button';
 import { FixedItemsCard } from '../fixed/FixedItems';
 import { Header } from '../Header';
 import { PressableScale } from '../PressableScale';
+import { MealWindowsCard } from '../coach/MealWindowsCard';
 import { PlanPostingNotice } from './PlanPostingNotice';
 import { HabitEditorSheet, PlanEditorSheet } from './PlannerSheets';
 
@@ -172,6 +173,7 @@ export function HabitsScreen({ onBack }: { onBack: () => void }) {
         </View>
       </View>
       {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
+      <MealWindowsCard />
       {planner.habits.length === 0 ? (
         <View style={styles.empty}>
           <AppIcon name="repeat" color={palette.muted} size={34} />

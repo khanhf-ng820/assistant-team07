@@ -4,9 +4,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { type AppIconName, StyledIcon } from '../AppIcon';
 import { FilterChip } from '../FilterChip';
 import { Header } from '../Header';
+import { useOptionalCoach } from '../../coach/CoachContext';
 import { useOptionalLedger } from '../../context/LedgerContext';
 import { useThemeMode } from '../../context/ThemeContext';
 import {
+  buildCoachInboxItems,
   buildLiveInboxItems,
   buildNotificationInboxItems,
   countUnreadNotifications,
@@ -58,6 +60,7 @@ export function NotificationInboxScreen({
   const ledger = useOptionalLedger();
   const planner = useOptionalPlanner();
   const dayClose = useOptionalDayClose();
+  const coachEntries = useOptionalCoach()?.document.entries;
 
   const seededItems = useMemo(() => {
     if (initialItems) {
@@ -66,7 +69,7 @@ export function NotificationInboxScreen({
     if (ledger && planner) {
       const tomorrow = shiftIsoDate(planner.today, 1);
       const goal = ledger.activeGoal;
-      return buildLiveInboxItems({
+      const live = buildLiveInboxItems({
         today: planner.today,
         isBudgetAvailable: ledger.isBudgetAvailable,
         remainingBalance: ledger.remainingBalance,
@@ -82,13 +85,14 @@ export function NotificationInboxScreen({
         suggestions: planner.suggestions,
         upcoming: planner.occurrences(tomorrow, tomorrow),
       });
+      return [...buildCoachInboxItems(coachEntries ?? [], planner.today, new Date()), ...live];
     }
     return buildNotificationInboxItems({
       availableBalance: ledger?.availableBalance ?? 4_500_000,
       todaySpentVnd: ledger ? ledger.getSummaryForDate(ledger.selectedDate).totalSpent : 45_000,
       transactions: ledger?.transactions ?? [],
     });
-  }, [dayClose?.pending, initialItems, ledger, planner]);
+  }, [coachEntries, dayClose?.pending, initialItems, ledger, planner]);
 
   const [readIds, setReadIds] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedFilter, setSelectedFilter] = useState<NotificationFilterTab>('all');
@@ -214,7 +218,7 @@ export function NotificationInboxScreen({
 
                       <View style={styles.itemContent}>
                         <View style={styles.itemTitleRow}>
-                          <Text style={styles.itemTitle} numberOfLines={1}>
+                          <Text style={styles.itemTitle} numberOfLines={2}>
                             {item.title}
                           </Text>
                           <View style={styles.itemMetaRight}>

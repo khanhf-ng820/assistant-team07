@@ -174,6 +174,11 @@ class CarentaNotificationCaptureModule : Module() {
       return@AsyncFunction pipeline.handleDismissAction(draftId = draftId)
     }
 
+    AsyncFunction("setLargeAmountThreshold") { amountVnd: Double ->
+      openNotificationCaptureStateStore(context).setLargeAmountThreshold(amountVnd.toLong())
+      return@AsyncFunction true
+    }
+
     AsyncFunction("clearNativeState") {
       val stateStore = openNotificationCaptureStateStore(context)
       val pipeline = NotificationCapturePipeline(

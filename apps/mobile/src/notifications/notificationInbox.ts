@@ -1,5 +1,7 @@
+import type { CoachEntry, CoachKind } from '../coach/types';
 import type { HabitSuggestionItem, PlannedOccurrence } from '../planner/types';
 import type { DayResult } from '../savings/dayClose';
+import { vietnamDateOf } from '../savings/goal';
 import { formatShortDate, formatVND, isDailyExpense, shiftIsoDate, Transaction } from '../types/transaction';
 
 export type NotificationInboxCategory = 'ai' | 'transaction' | 'alert' | 'goal' | 'reminder';
@@ -179,6 +181,32 @@ export function buildLiveInboxItems(params: {
     }, 'yesterday');
   }
   return items;
+}
+
+const COACH_CATEGORIES: Record<CoachKind, NotificationInboxCategory> = {
+  large_transaction: 'alert', over_budget: 'alert', meal: 'reminder', day_review: 'reminder', digest: 'ai', app_usage: 'ai',
+};
+
+/** Reminders of the AI spending manager that were already delivered, newest first. */
+export function buildCoachInboxItems(entries: readonly CoachEntry[], today: string, now: Date): NotificationInboxItem[] {
+  return entries
+    .filter((entry) => new Date(entry.at) <= now)
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .map((entry) => {
+      const at = new Date(entry.at);
+      const date = vietnamDateOf(at);
+      const time = new Date(at.getTime() + 7 * 3_600_000).toISOString().slice(11, 16);
+      return {
+        id: `coach-${entry.id}`,
+        category: COACH_CATEGORIES[entry.kind],
+        title: entry.isTest ? `[Thử] ${entry.title}` : entry.title,
+        body: entry.body,
+        timestampLabel: date >= shiftIsoDate(today, -1) ? time : formatShortDate(date),
+        group: date >= today ? 'today' : date === shiftIsoDate(today, -1) ? 'yesterday' : 'earlier',
+        isUnread: date >= today,
+        targetRoute: entry.route,
+      };
+    });
 }
 
 /** Filters inbox items by tab: `'transaction'` includes alerts; `'ai'` includes goal updates and reminders. */

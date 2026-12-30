@@ -2,6 +2,7 @@ import { clearLastNotificationResponse, useLastNotificationResponse } from 'expo
 import { useRootNavigationState, useRouter } from 'expo-router';
 import { useEffect, useRef } from 'react';
 import { useAuth } from '../auth/AuthContext';
+import { COACH_NOTIFICATION, coachRouteOf } from '../coach/notifications';
 import { cancelPlannerReminders, PLANNER_NOTIFICATION } from '../planner/reminders';
 import { cancelHabitReminder, HABIT_NOTIFICATION } from './reminders';
 
@@ -28,11 +29,19 @@ function NotificationListener() {
   }, [owner, status]);
 
   useEffect(() => {
-    const kind = response?.notification.request.content.data?.kind;
-    if (!owner || !navigationKey || (kind !== HABIT_NOTIFICATION && kind !== PLANNER_NOTIFICATION)) {
+    const data = response?.notification.request.content.data;
+    const kind = data?.kind;
+    if (
+      !owner || !navigationKey ||
+      (kind !== HABIT_NOTIFICATION && kind !== PLANNER_NOTIFICATION && kind !== COACH_NOTIFICATION)
+    ) {
       return;
     }
     clearLastNotificationResponse();
+    if (kind === COACH_NOTIFICATION) {
+      router.navigate(coachRouteOf(data) ?? '/notifications');
+      return;
+    }
     // The planner's cards are on Menu; the server's own habit card is on Thống kê.
     router.navigate(kind === PLANNER_NOTIFICATION ? '/' : '/stats');
   }, [navigationKey, owner, response, router]);

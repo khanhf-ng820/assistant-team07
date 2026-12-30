@@ -91,6 +91,12 @@ from app.settings import (
     load_supabase_settings,
     load_vietmap_settings,
 )
+from app.spending_coach import (
+    GeminiSpendingCoach,
+    SpendingCoachModel,
+    SpendingCoachService,
+    build_spending_coach_router,
+)
 from app.transport import (
     ADVISOR_TIMEOUT_SECONDS,
     GeminiTransportAdvisor,
@@ -533,6 +539,7 @@ def create_app(
     forwarding_alias_store: ForwardingAliasStore | None = None,
     pending_capture_store: PendingCaptureStore | None = None,
     chat_model: ChatModel | None = None,
+    spending_coach: SpendingCoachModel | None = None,
 ) -> FastAPI:
     resolved_config = auth_config or load_auth_config()
     get_current_identity = make_current_identity_dependency(
@@ -573,6 +580,7 @@ def create_app(
     )
     active_report_service = SpendingReportService(coach=report_coach)
     active_chat_service = FinancialChatService(active_repo, model=chat_model)
+    active_spending_coach = SpendingCoachService(active_repo, model=spending_coach)
 
     resolved_routing_provider = routing_provider
     if resolved_routing_provider is None:
@@ -654,7 +662,11 @@ def create_app(
         want_default_transport = transport_advisor is None and want_default_voice
         want_default_email = email_parser is None and want_default_voice
         want_default_chat = chat_model is None
-        if want_default_voice or want_default_report or want_default_email or want_default_chat:
+        want_default_coach = spending_coach is None
+        if (
+            want_default_voice or want_default_report or want_default_email
+            or want_default_chat or want_default_coach
+        ):
             try:
                 gemini_settings = load_gemini_settings()
                 if gemini_settings is not None:
@@ -664,6 +676,12 @@ def create_app(
                             client=gemini_client,
                             model=gemini_settings.model,
                             timeout_seconds=gemini_settings.timeout_ms / 1000.0,
+                        ))
+                    if want_default_coach:
+                        active_spending_coach.set_model(GeminiSpendingCoach(
+                            client=gemini_client,
+                            model=gemini_settings.model,
+                            timeout_seconds=min(15.0, gemini_settings.timeout_ms / 1000.0),
                         ))
                     if want_default_voice:
                         active_voice_service.set_parser(
@@ -707,6 +725,8 @@ def create_app(
                 if gemini_client is not None:
                     if want_default_chat:
                         active_chat_service.set_model(None)
+                    if want_default_coach:
+                        active_spending_coach.set_model(None)
                     if want_default_voice:
                         active_voice_service.set_parser(UnavailableVoiceParser())
                     if want_default_report:
@@ -760,6 +780,7 @@ def create_app(
     receipt_router = build_receipt_router(get_current_identity, receipt_extractor)
     transport_router = build_transport_router(get_current_identity, active_transport_service)
     chat_router = build_chat_router(get_current_identity, active_chat_service)
+    spending_coach_router = build_spending_coach_router(get_current_identity, active_spending_coach)
     email_ingest_router = build_email_ingest_router(
         get_current_identity, active_email_ingest_service
     )
@@ -773,6 +794,8 @@ def create_app(
     application.include_router(transport_router, prefix="/v1", tags=["transport"])
     application.include_router(chat_router, prefix="/api/v1", tags=["chat"])
     application.include_router(chat_router, prefix="/v1", tags=["chat"])
+    application.include_router(spending_coach_router, prefix="/api/v1", tags=["coach"])
+    application.include_router(spending_coach_router, prefix="/v1", tags=["coach"])
     application.include_router(email_ingest_router, prefix="/api/v1", tags=["ingest"])
     application.include_router(email_ingest_router, prefix="/v1", tags=["ingest"])
 

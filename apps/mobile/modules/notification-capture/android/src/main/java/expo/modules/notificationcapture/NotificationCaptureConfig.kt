@@ -14,6 +14,7 @@ object NotificationCaptureConstants {
   const val KEY_SIGNED_IN = "signed_in"
   const val KEY_ENABLED_PACKAGES = "enabled_packages"
   const val KEY_API_BASE_URL = "api_base_url"
+  const val KEY_LARGE_AMOUNT_THRESHOLD = "large_amount_threshold_vnd"
 
   const val KEY_TRAY_ITEMS = "tray_items_v1"
   const val KEY_DEDUP_FINGERPRINTS = "dedup_fingerprints_v1"
@@ -29,6 +30,8 @@ object NotificationCaptureConstants {
 
   const val PUBLIC_LOCKSCREEN_TITLE = "CARENTA · Có chi tiêu mới cần xác nhận"
   const val PUBLIC_LOCKSCREEN_TEXT = "Mở khóa để xem chi tiết và xác nhận giao dịch"
+  const val LARGE_AMOUNT_TITLE_PREFIX = "Khoản chi lớn"
+  const val LARGE_AMOUNT_TEXT = "Lớn hơn hẳn các khoản bạn hay chi, kiểm tra lại trước khi xác nhận nhé."
   const val ACTION_LABEL_CONFIRM = "Xác nhận"
   const val ACTION_LABEL_DISMISS = "Bỏ qua"
 
@@ -153,6 +156,23 @@ class NotificationCaptureStateStore(
         ),
         apiBaseUrl = normalizeApiBaseUrl(store.getString(NotificationCaptureConstants.KEY_API_BASE_URL)),
       )
+    }
+  }
+
+  /** Stores the amount from which a payment is unusual for this student; zero or less turns it off (#222). */
+  fun setLargeAmountThreshold(amountVnd: Long) {
+    synchronized(STATE_LOCK) {
+      store.putString(
+        NotificationCaptureConstants.KEY_LARGE_AMOUNT_THRESHOLD,
+        if (amountVnd > 0L) amountVnd.toString() else null,
+      )
+    }
+  }
+
+  fun isUnusuallyLarge(amountVnd: Long): Boolean {
+    return synchronized(STATE_LOCK) {
+      val threshold = store.getString(NotificationCaptureConstants.KEY_LARGE_AMOUNT_THRESHOLD)?.toLongOrNull()
+      threshold != null && threshold > 0L && amountVnd >= threshold
     }
   }
 

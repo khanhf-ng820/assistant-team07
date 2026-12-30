@@ -29,6 +29,8 @@ import {
   type ProactiveTriggerListResponse,
   type ReadinessResponse,
   type ReportPeriod,
+  type SpendingCoachRequest,
+  type SpendingCoachResponse,
   type SpendingReportQuery,
   type ScheduledJobRunResponse,
   type SpendingReportResponse,
@@ -64,6 +66,7 @@ import {
   parseProactiveTriggerListResponse,
   parseReadinessResponse,
   parseScheduledJobRunResponse,
+  parseSpendingCoach,
   parseSpendingReport,
   parseTransaction,
   parseTransactionList,
@@ -139,6 +142,8 @@ export interface CarentaApiClient {
     query?: SpendingReportQuery,
     options?: FallbackReadOptions
   ) => Promise<ReadResult<SpendingReportResponse>>;
+  /** Asks AI whether a reminder is worth sending. Nothing is written. */
+  judgeSpending: (payload: SpendingCoachRequest, options?: RequestOptions) => Promise<SpendingCoachResponse>;
   configureBudget: (
     payload: BudgetConfigRequest,
     options?: RequestOptions
@@ -1087,6 +1092,13 @@ export function createCarentaRuntime(options: CarentaRuntimeOptions): CarentaRun
         readOptions
       );
     },
+    judgeSpending: (payload, reqOptions) =>
+      requestJson('/api/v1/spending-coach', parseSpendingCoach, {
+        method: 'POST',
+        body: payload,
+        timeoutMs: REPORT_TIMEOUT_MS,
+        signal: reqOptions?.signal,
+      }),
     configureBudget: async (payload, reqOptions) => {
       const res = await requestJson('/api/v1/budget/config', parseBudgetConfigResponse, {
         method: 'POST',

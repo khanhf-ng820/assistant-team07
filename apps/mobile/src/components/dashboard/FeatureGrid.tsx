@@ -5,7 +5,7 @@ import { AppIcon, type AppIconName } from '../AppIcon';
 import { PressableScale } from '../PressableScale';
 
 export type FeatureRoute =
-  | '/calendar-detail' | '/reports' | '/transactions' | '/habits' | '/plans' | '/transport' | '/auto-capture';
+  | '/calendar-detail' | '/reports' | '/transactions' | '/habits' | '/plans' | '/transport' | '/auto-capture' | '/coach';
 
 interface Feature {
   readonly route: FeatureRoute;
@@ -31,6 +31,7 @@ const GROUPS: readonly { readonly title: string; readonly features: readonly Fea
       { route: '/habits', icon: 'repeat', label: 'Thói quen', accessibilityLabel: 'Thói quen', testID: 'view-habits-button' },
       { route: '/plans', icon: 'clock', label: 'Chi tương lai', accessibilityLabel: 'Chi tiêu tương lai', testID: 'view-plans-button' },
       { route: '/transport', icon: 'route', label: 'Tìm đường', accessibilityLabel: 'Tìm đường tiết kiệm', testID: 'home-transport-quick-action' },
+      { route: '/coach', icon: 'bell', label: 'Quản lý AI', accessibilityLabel: 'Người quản lý chi tiêu AI', testID: 'view-coach-button' },
     ],
   },
 ];
