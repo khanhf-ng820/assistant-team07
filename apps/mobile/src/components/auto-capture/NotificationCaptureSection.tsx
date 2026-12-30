@@ -10,8 +10,10 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
+  type NativeNotificationCaptureDraft,
   type PostNotificationsPermissionStatus,
   getNotificationCaptureConfig,
+  getNotificationCaptureTrayDrafts,
   getPostNotificationsStatus,
   isNotificationAccessGranted,
   isNotificationCaptureModuleAvailable,
@@ -33,6 +35,7 @@ import {
 import { radius, shadows, spacing, type } from '../../theme';
 import { Button } from '../Button';
 import { Card } from '../Card';
+import { NotificationCaptureTray } from './NotificationCaptureTray';
 
 function getPermissionStatusLabel(
   status: boolean | PostNotificationsPermissionStatus
@@ -73,6 +76,8 @@ export function NotificationCaptureSection() {
   const [postNotificationsStatus, setPostNotificationsStatus] =
     useState<PostNotificationsPermissionStatus>('unavailable');
   const [isDisclosureVisible, setIsDisclosureVisible] = useState(false);
+  const [trayDrafts, setTrayDrafts] = useState<NativeNotificationCaptureDraft[]>([]);
+  const [isLoadingTray, setIsLoadingTray] = useState(isModuleAvailable);
   const [isBusy, setIsBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -124,15 +129,17 @@ export function NotificationCaptureSection() {
     }
     const seq = (refreshSeqRef.current += 1);
     try {
-      const [accessGranted, postStatus] = await Promise.all([
+      const [accessGranted, postStatus, nextTrayDrafts] = await Promise.all([
         isNotificationAccessGranted(),
         getPostNotificationsStatus(),
+        getNotificationCaptureTrayDrafts(),
       ]);
       if (!mountedRef.current || seq !== refreshSeqRef.current) {
         return;
       }
       setNotificationAccessGranted(accessGranted);
       setPostNotificationsStatus(postStatus);
+      setTrayDrafts(nextTrayDrafts);
 
       const pendingEnable = pendingEnableAfterDisclosureRef.current;
       pendingEnableAfterDisclosureRef.current = false;
@@ -153,6 +160,10 @@ export function NotificationCaptureSection() {
         return;
       }
       setErrorMessage('Không thể kiểm tra trạng thái đọc thông báo. Vui lòng thử lại.');
+    } finally {
+      if (mountedRef.current && seq === refreshSeqRef.current) {
+        setIsLoadingTray(false);
+      }
     }
   }, [isAuthenticatedApiReady, isModuleAvailable, syncToBridge]);
 
@@ -165,13 +176,15 @@ export function NotificationCaptureSection() {
       isNotificationAccessGranted(),
       getPostNotificationsStatus(),
       getNotificationCaptureConfig(),
+      getNotificationCaptureTrayDrafts(),
     ])
-      .then(([accessGranted, postStatus, config]) => {
+      .then(([accessGranted, postStatus, config, nextTrayDrafts]) => {
         if (!mountedRef.current || seq !== refreshSeqRef.current) {
           return;
         }
         setNotificationAccessGranted(accessGranted);
         setPostNotificationsStatus(postStatus);
+        setTrayDrafts(nextTrayDrafts);
         if (config) {
           setEnabled(config.enabled);
           if (shouldHydrateEnabledPackages(config)) {
@@ -184,6 +197,11 @@ export function NotificationCaptureSection() {
           return;
         }
         setErrorMessage('Không thể kiểm tra trạng thái đọc thông báo. Vui lòng thử lại.');
+      })
+      .finally(() => {
+        if (mountedRef.current && seq === refreshSeqRef.current) {
+          setIsLoadingTray(false);
+        }
       });
   }, [isModuleAvailable]);
 
@@ -470,6 +488,18 @@ export function NotificationCaptureSection() {
             (Auto-start) để hệ điều hành không ngắt dịch vụ đọc thông báo khi chạy nền.
           </Text>
         </View>
+
+        {/* 24-hour on-device Capture Draft tray */}
+        {isModuleAvailable ? (
+          <NotificationCaptureTray
+            drafts={trayDrafts}
+            isLoading={isLoadingTray}
+            isConfirmDisabled={isControlsDisabled}
+            onDraftRemoved={(draftId) =>
+              setTrayDrafts((prev) => prev.filter((item) => item.draftId !== draftId))
+            }
+          />
+        ) : null}
 
         {/* Per-app toggles for all 7 v1 sources */}
         <View style={styles.sourcesSection}>

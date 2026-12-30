@@ -1,6 +1,6 @@
 import { CATEGORIES, CategoryId, Transaction } from './transaction';
 
-export type AiCaptureSource = 'ocr' | 'voice' | 'transport';
+export type AiCaptureSource = 'ocr' | 'voice' | 'transport' | 'notification';
 
 /** Matches backend/PostgreSQL transaction upper bound (10^12 VND). */
 export const MAX_DRAFT_AMOUNT_VND = 1_000_000_000_000;
@@ -22,9 +22,23 @@ export interface AiExpenseDraft {
   date: string;
   /** Optional 'HH:mm' timestamp; null for date-only receipt evidence (plan §7). */
   time: string | null;
+  /** Optional deterministic idempotency key (e.g. from Android Notification Capture). */
+  idempotencyKey?: string;
   recognizedText?: string | null;
   uncertainFields?: string[];
   hasLowConfidence?: boolean;
+}
+
+/** Structural subset of native Notification Capture drafts (#213). */
+export interface NotificationCaptureDraftLike {
+  draftId: string;
+  sourceLabel?: string | null;
+  amount: number;
+  category: string;
+  note: string;
+  date: string;
+  time?: string | null;
+  idempotency_key: string;
 }
 
 /** Structural subset of ReceiptOcrDraft (PR #48) so OCR flows converge cleanly. */
@@ -158,8 +172,8 @@ function normalizePositiveVnd(amount: number | null | undefined): number | null 
   return amount;
 }
 
-function normalizeCategory(category: CategoryId | null | undefined): CategoryId | null {
-  return category && Object.hasOwn(CATEGORIES, category) ? category : null;
+function normalizeCategory(category: string | null | undefined): CategoryId | null {
+  return category && Object.hasOwn(CATEGORIES, category) ? (category as CategoryId) : null;
 }
 
 /** Adapts an OCR extraction response into the shared AiExpenseDraft contract. */
@@ -222,6 +236,27 @@ export function fromVoiceDraft(
     recognizedText: voice.recognized_text?.trim() || null,
     uncertainFields,
     hasLowConfidence: Boolean(voice.has_low_confidence || uncertainFields.length > 0),
+  };
+}
+
+/** Adapts an Android Notification Capture draft into the shared AiExpenseDraft contract. */
+export function fromNotificationCaptureDraft(
+  draft: NotificationCaptureDraftLike
+): AiExpenseDraft {
+  return {
+    draftId: draft.draftId,
+    source: 'notification',
+    amount: normalizePositiveVnd(draft.amount),
+    categoryId: normalizeCategory(draft.category) ?? 'other',
+    // Keep merchant null so resolveDraftNote preserves draft.note verbatim,
+    // matching the Kotlin background confirm payload.
+    merchant: null,
+    note: draft.note.trim(),
+    date: isValidIsoDate(draft.date) ? draft.date : todayInVietnamIso(),
+    time: formatVietnamTimeFromTimestamp(draft.time),
+    idempotencyKey: draft.idempotency_key,
+    uncertainFields: [],
+    hasLowConfidence: false,
   };
 }
 

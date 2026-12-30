@@ -34,6 +34,7 @@ const SOURCE_LABELS: Record<AiExpenseDraft['source'], { badge: string; title: st
   ocr: { badge: 'Quét hóa đơn', title: 'Xác nhận hóa đơn AI' },
   voice: { badge: 'Ghi âm giọng nói', title: 'Xác nhận ghi âm AI' },
   transport: { badge: 'Gợi ý di chuyển', title: 'Xác nhận chi phí di chuyển' },
+  notification: { badge: 'Thông báo tự động', title: 'Xác nhận chi tiêu tự động' },
 };
 
 export function AIConfirmationCard({
