@@ -1,3 +1,4 @@
+import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AppState,
@@ -36,6 +37,9 @@ import { radius, shadows, spacing, type } from '../../theme';
 import { Button } from '../Button';
 import { Card } from '../Card';
 import { NotificationCaptureTray } from './NotificationCaptureTray';
+
+const NOTIFICATION_STATUS_ERROR_MESSAGE =
+  'Không thể kiểm tra trạng thái đọc thông báo. Vui lòng thử lại.';
 
 function getPermissionStatusLabel(
   status: boolean | PostNotificationsPermissionStatus
@@ -83,6 +87,7 @@ export function NotificationCaptureSection() {
 
   const mountedRef = useRef(true);
   const refreshSeqRef = useRef(0);
+  const trayRefreshSeqRef = useRef(0);
   const pendingEnableAfterDisclosureRef = useRef(false);
   const enabledRef = useRef(enabled);
   const enabledPackagesRef = useRef(enabledPackages);
@@ -123,23 +128,51 @@ export function NotificationCaptureSection() {
     [apiBaseUrl]
   );
 
+  const reloadTrayDrafts = useCallback(async () => {
+    if (!isModuleAvailable) {
+      return;
+    }
+    const seq = (trayRefreshSeqRef.current += 1);
+    try {
+      const nextTrayDrafts = await getNotificationCaptureTrayDrafts();
+      if (!mountedRef.current || seq !== trayRefreshSeqRef.current) {
+        return;
+      }
+      setTrayDrafts(nextTrayDrafts);
+    } catch {
+      if (!mountedRef.current || seq !== trayRefreshSeqRef.current) {
+        return;
+      }
+      setErrorMessage(NOTIFICATION_STATUS_ERROR_MESSAGE);
+    } finally {
+      if (mountedRef.current && seq === trayRefreshSeqRef.current) {
+        setIsLoadingTray(false);
+      }
+    }
+  }, [isModuleAvailable]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void reloadTrayDrafts();
+    }, [reloadTrayDrafts])
+  );
+
   const refreshOnForegroundReturn = useCallback(async () => {
     if (!isModuleAvailable) {
       return;
     }
+    void reloadTrayDrafts();
     const seq = (refreshSeqRef.current += 1);
     try {
-      const [accessGranted, postStatus, nextTrayDrafts] = await Promise.all([
+      const [accessGranted, postStatus] = await Promise.all([
         isNotificationAccessGranted(),
         getPostNotificationsStatus(),
-        getNotificationCaptureTrayDrafts(),
       ]);
       if (!mountedRef.current || seq !== refreshSeqRef.current) {
         return;
       }
       setNotificationAccessGranted(accessGranted);
       setPostNotificationsStatus(postStatus);
-      setTrayDrafts(nextTrayDrafts);
 
       const pendingEnable = pendingEnableAfterDisclosureRef.current;
       pendingEnableAfterDisclosureRef.current = false;
@@ -159,13 +192,9 @@ export function NotificationCaptureSection() {
       if (!mountedRef.current || seq !== refreshSeqRef.current) {
         return;
       }
-      setErrorMessage('Không thể kiểm tra trạng thái đọc thông báo. Vui lòng thử lại.');
-    } finally {
-      if (mountedRef.current && seq === refreshSeqRef.current) {
-        setIsLoadingTray(false);
-      }
+      setErrorMessage(NOTIFICATION_STATUS_ERROR_MESSAGE);
     }
-  }, [isAuthenticatedApiReady, isModuleAvailable, syncToBridge]);
+  }, [isAuthenticatedApiReady, isModuleAvailable, reloadTrayDrafts, syncToBridge]);
 
   useEffect(() => {
     if (!isModuleAvailable) {
@@ -176,15 +205,13 @@ export function NotificationCaptureSection() {
       isNotificationAccessGranted(),
       getPostNotificationsStatus(),
       getNotificationCaptureConfig(),
-      getNotificationCaptureTrayDrafts(),
     ])
-      .then(([accessGranted, postStatus, config, nextTrayDrafts]) => {
+      .then(([accessGranted, postStatus, config]) => {
         if (!mountedRef.current || seq !== refreshSeqRef.current) {
           return;
         }
         setNotificationAccessGranted(accessGranted);
         setPostNotificationsStatus(postStatus);
-        setTrayDrafts(nextTrayDrafts);
         if (config) {
           setEnabled(config.enabled);
           if (shouldHydrateEnabledPackages(config)) {
@@ -196,12 +223,7 @@ export function NotificationCaptureSection() {
         if (!mountedRef.current || seq !== refreshSeqRef.current) {
           return;
         }
-        setErrorMessage('Không thể kiểm tra trạng thái đọc thông báo. Vui lòng thử lại.');
-      })
-      .finally(() => {
-        if (mountedRef.current && seq === refreshSeqRef.current) {
-          setIsLoadingTray(false);
-        }
+        setErrorMessage(NOTIFICATION_STATUS_ERROR_MESSAGE);
       });
   }, [isModuleAvailable]);
 
@@ -335,6 +357,11 @@ export function NotificationCaptureSection() {
       }
     }
   };
+
+  const handleDraftRemoved = useCallback((draftId: string) => {
+    trayRefreshSeqRef.current += 1;
+    setTrayDrafts((prev) => prev.filter((item) => item.draftId !== draftId));
+  }, []);
 
   if (!isAndroid) {
     return (
@@ -495,9 +522,7 @@ export function NotificationCaptureSection() {
             drafts={trayDrafts}
             isLoading={isLoadingTray}
             isConfirmDisabled={isControlsDisabled}
-            onDraftRemoved={(draftId) =>
-              setTrayDrafts((prev) => prev.filter((item) => item.draftId !== draftId))
-            }
+            onDraftRemoved={handleDraftRemoved}
           />
         ) : null}
 

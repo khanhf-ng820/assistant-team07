@@ -84,6 +84,8 @@ const noopThemeStorage: ThemeStorage = {
 const mockBack = jest.fn();
 
 jest.mock('expo-router', () => ({
+  useFocusEffect: (effect: () => void | (() => void)) =>
+    jest.requireActual<typeof import('react')>('react').useEffect(effect, [effect]),
   useRouter: () => ({
     push: jest.fn(),
     back: mockBack,

@@ -1,6 +1,6 @@
-import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
+import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import React from 'react';
-import { Platform, Text, View } from 'react-native';
+import { AppState, type AppStateStatus, Platform, Pressable, Text, View } from 'react-native';
 import {
   type NativeNotificationCaptureDraft,
   dismissNotificationCaptureTrayDraft,
@@ -146,7 +146,7 @@ function createMockRuntime(
   };
 }
 
-function buildRoutes(runtime: CarentaRuntime) {
+function buildRoutes(runtime: CarentaRuntime, layout: 'slot' | 'stack' = 'slot') {
   function TestLayout({ children }: { children: React.ReactNode }) {
     return (
       <ThemeProvider initialMode="dark" storage={noopThemeStorage}>
@@ -157,22 +157,31 @@ function buildRoutes(runtime: CarentaRuntime) {
     );
   }
 
+  function StatsRoute() {
+    const { useRouter } = jest.requireActual('expo-router');
+    const router = useRouter();
+    return (
+      <View testID="stats-screen">
+        <Text>Trang Thống kê</Text>
+        <Pressable testID="stats-back-button" onPress={() => router.back()}>
+          <Text>Quay lại</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   return {
     _layout: () => {
-      const { Slot } = jest.requireActual('expo-router');
+      const { Slot, Stack } = jest.requireActual('expo-router');
       return (
         <TestLayout>
-          <Slot />
+          {layout === 'stack' ? <Stack screenOptions={{ headerShown: false }} /> : <Slot />}
         </TestLayout>
       );
     },
     'auto-capture': AutoCaptureSettingsScreen,
     'capture/confirm': CaptureConfirmScreen,
-    stats: () => (
-      <View testID="stats-screen">
-        <Text>Trang Thống kê</Text>
-      </View>
-    ),
+    stats: StatsRoute,
   };
 }
 
@@ -588,5 +597,120 @@ describe('Notification Capture tray UI & deep-link handoff (#213)', () => {
     });
     expect(screen.getByTestId(`notification-tray-item-${draft.draftId}`)).toBeTruthy();
     expect(createTransaction).not.toHaveBeenCalled();
+  });
+
+  it('reloads the tray when Auto-Capture Settings regains focus in a Stack after saving a draft from the edit screen', async () => {
+    const draft = makeDraft({
+      draftId: 'notif-momo-stack-1',
+      idempotency_key: 'notif-momo-stack-1',
+      amount: 65_000,
+      note: 'Ca phe sang',
+    });
+    const nativeTrayDrafts: NativeNotificationCaptureDraft[] = [draft];
+    mockGetTrayDrafts.mockImplementation(async () => [...nativeTrayDrafts]);
+    mockDismissTrayDraft.mockImplementation(async (draftId: string) => {
+      const index = nativeTrayDrafts.findIndex((item) => item.draftId === draftId);
+      if (index === -1) {
+        return false;
+      }
+      nativeTrayDrafts.splice(index, 1);
+      return true;
+    });
+
+    const createTransaction = jest.fn(async (): Promise<TransactionResponse> => ({
+      id: 'tx-stack-1',
+      amount: 65_000,
+      kind: 'expense',
+      category: 'food',
+      date: '2026-12-20',
+      note: 'Ca phe sang',
+      idempotency_key: 'notif-momo-stack-1',
+      created_at: '2026-12-20T05:30:00Z',
+    }));
+    const { runtime } = createMockRuntime({ createTransaction });
+
+    await renderRouter(buildRoutes(runtime, 'stack'), { initialUrl: '/auto-capture' });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('notification-tray-item-notif-momo-stack-1')).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByTestId('notification-tray-edit-notif-momo-stack-1'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ai-confirm-submit-button')).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByTestId('ai-confirm-submit-button'));
+
+    await waitFor(() => {
+      expect(createTransaction).toHaveBeenCalledTimes(1);
+      expect(mockDismissTrayDraft).toHaveBeenCalledWith('notif-momo-stack-1');
+      expect(screen).toHavePathname('/stats');
+    });
+
+    await fireEvent.press(screen.getByTestId('stats-back-button'));
+
+    await waitFor(() => {
+      expect(screen).toHavePathname('/auto-capture');
+      expect(screen.queryByTestId('notification-tray-item-notif-momo-stack-1')).toBeNull();
+      expect(screen.getByTestId('notification-tray-empty')).toBeTruthy();
+      expect(screen.getByTestId('notification-tray-count')).toHaveTextContent('0/20');
+    });
+  });
+
+  it('ignores a stale in-flight tray reload that resolves after a draft is dismissed locally', async () => {
+    const draft = makeDraft({ draftId: 'notif-momo-race-1' });
+    let resolveStaleReload!: (drafts: NativeNotificationCaptureDraft[]) => void;
+    const staleReloadPromise = new Promise<NativeNotificationCaptureDraft[]>((resolve) => {
+      resolveStaleReload = resolve;
+    });
+    mockGetTrayDrafts
+      .mockResolvedValueOnce([draft])
+      .mockReturnValueOnce(staleReloadPromise);
+
+    let appStateListener: ((state: AppStateStatus) => void) | undefined;
+    const addEventListenerSpy = jest
+      .spyOn(AppState, 'addEventListener')
+      .mockImplementation((_type, handler) => {
+        appStateListener = handler;
+        return { remove: jest.fn() };
+      });
+
+    try {
+      const { runtime } = createMockRuntime();
+      await renderRouter(buildRoutes(runtime, 'stack'), { initialUrl: '/auto-capture' });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('notification-tray-item-notif-momo-race-1')).toBeTruthy();
+      });
+
+      await act(async () => {
+        appStateListener?.('background');
+        appStateListener?.('active');
+      });
+
+      await waitFor(() => {
+        expect(mockGetTrayDrafts).toHaveBeenCalledTimes(2);
+      });
+
+      await fireEvent.press(screen.getByTestId('notification-tray-dismiss-notif-momo-race-1'));
+
+      await waitFor(() => {
+        expect(mockDismissTrayDraft).toHaveBeenCalledWith('notif-momo-race-1');
+        expect(screen.queryByTestId('notification-tray-item-notif-momo-race-1')).toBeNull();
+        expect(screen.getByTestId('notification-tray-empty')).toBeTruthy();
+      });
+
+      await act(async () => {
+        resolveStaleReload([draft]);
+        await staleReloadPromise;
+      });
+
+      expect(screen.queryByTestId('notification-tray-item-notif-momo-race-1')).toBeNull();
+      expect(screen.getByTestId('notification-tray-empty')).toBeTruthy();
+    } finally {
+      addEventListenerSpy.mockRestore();
+    }
   });
 });
