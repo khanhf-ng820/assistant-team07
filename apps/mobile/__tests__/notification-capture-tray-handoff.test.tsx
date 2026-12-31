@@ -669,11 +669,13 @@ describe('Notification Capture tray UI & deep-link handoff (#213)', () => {
       .mockResolvedValueOnce([draft])
       .mockReturnValueOnce(staleReloadPromise);
 
-    let appStateListener: ((state: AppStateStatus) => void) | undefined;
+    const changeListeners: ((state: AppStateStatus) => void)[] = [];
     const addEventListenerSpy = jest
       .spyOn(AppState, 'addEventListener')
-      .mockImplementation((_type, handler) => {
-        appStateListener = handler;
+      .mockImplementation((type, handler) => {
+        if (type === 'change') {
+          changeListeners.push(handler as (state: AppStateStatus) => void);
+        }
         return { remove: jest.fn() };
       });
 
@@ -686,8 +688,10 @@ describe('Notification Capture tray UI & deep-link handoff (#213)', () => {
       });
 
       await act(async () => {
-        appStateListener?.('background');
-        appStateListener?.('active');
+        for (const listener of changeListeners) {
+          listener('background');
+          listener('active');
+        }
       });
 
       await waitFor(() => {

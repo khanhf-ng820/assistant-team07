@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { AppState, Platform } from 'react-native';
 import { dismissNotificationCaptureTrayDraft } from '../../modules/notification-capture/src';
 import type {
   BudgetSummaryResponse,
@@ -580,6 +581,9 @@ export function LedgerProvider({
     let scheduledRetries = 0;
     let goalRetryScheduled = false;
     let txTimeRetryScheduled = false;
+    let hydrationInFlight = false;
+    let pendingForegroundRefresh = false;
+    let previousAppState: string = AppState?.currentState ?? 'active';
     const initialSeq = ledgerMutationSeqRef.current;
 
     const scheduleGoalRetry = (attempt: number, startProfileWriteGen: number) => {
@@ -713,8 +717,12 @@ export function LedgerProvider({
       }
     };
 
-    const hydrateFromApi = async (): Promise<void> => {
-      setIsHydratingBudget(true);
+    const hydrateFromApi = async (options?: { isForegroundRefresh?: boolean }): Promise<void> => {
+      const isForegroundRefresh = Boolean(options?.isForegroundRefresh);
+      hydrationInFlight = true;
+      if (!isForegroundRefresh) {
+        setIsHydratingBudget(true);
+      }
       let completed = false;
       let sawMismatchOrInterruption = false;
       let shouldScheduleRetry = false;
@@ -734,7 +742,10 @@ export function LedgerProvider({
         for (let attempt = 0; attempt < 3; attempt += 1) {
           const startSeq = ledgerMutationSeqRef.current;
           const allowOfflineFallback =
-            attempt === 0 && scheduledRetries === 0 && startSeq === initialSeq;
+            !isForegroundRefresh &&
+            attempt === 0 &&
+            scheduledRetries === 0 &&
+            startSeq === initialSeq;
           let txListFailed = false;
           let goalAbsentRevision: number | undefined;
           let goalReadFailed = false;
@@ -918,12 +929,12 @@ export function LedgerProvider({
           retryTimer = setTimeout(() => {
             retryTimer = null;
             if (!cancelled) {
-              void hydrateFromApi();
+              void hydrateFromApi({ isForegroundRefresh });
             }
           }, 250);
         }
       } catch (err) {
-        if (!cancelled) {
+        if (!cancelled && !isForegroundRefresh) {
           setIsOfflineFallback(true);
           setBudgetSyncError(
             isApiError(err)
@@ -933,6 +944,7 @@ export function LedgerProvider({
         }
         if (
           !cancelled &&
+          !isForegroundRefresh &&
           !completed &&
           scheduledRetries < 5 &&
           (sawMismatchOrInterruption || (isApiError(err) && err.retryable))
@@ -946,17 +958,70 @@ export function LedgerProvider({
           }, 250);
         }
       } finally {
-        if (!cancelled) {
+        hydrationInFlight = false;
+        if (!cancelled && !isForegroundRefresh) {
           setIsHydratingBudget(false);
+        }
+        if (!cancelled && pendingForegroundRefresh) {
+          pendingForegroundRefresh = false;
+          void hydrateFromApi({ isForegroundRefresh: true });
         }
       }
     };
 
     void hydrateFromApi();
 
+    const requestForegroundRefresh = () => {
+      if (cancelled) {
+        return;
+      }
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      scheduledRetries = 0;
+      if (hydrationInFlight) {
+        pendingForegroundRefresh = true;
+      } else {
+        void hydrateFromApi({ isForegroundRefresh: true });
+      }
+    };
+
+    const appStateSubscription =
+      typeof AppState?.addEventListener === 'function'
+        ? AppState.addEventListener('change', (nextState) => {
+            const wasBackgrounded =
+              previousAppState === 'background' || previousAppState === 'inactive';
+            previousAppState = nextState;
+            if (nextState === 'active' && wasBackgrounded) {
+              requestForegroundRefresh();
+            }
+          })
+        : null;
+
+    let wasBlurred = false;
+    const blurSubscription =
+      Platform.OS === 'android' && typeof AppState?.addEventListener === 'function'
+        ? AppState.addEventListener('blur', () => {
+            wasBlurred = true;
+          })
+        : null;
+    const focusSubscription =
+      Platform.OS === 'android' && typeof AppState?.addEventListener === 'function'
+        ? AppState.addEventListener('focus', () => {
+            if (wasBlurred) {
+              wasBlurred = false;
+              requestForegroundRefresh();
+            }
+          })
+        : null;
+
     const deleteTimers = deleteRefreshTimersRef.current;
     return () => {
       cancelled = true;
+      appStateSubscription?.remove?.();
+      blurSubscription?.remove?.();
+      focusSubscription?.remove?.();
       sessionEpochRef.current += 1;
       ledgerMutationSeqRef.current += 1;
       for (const timer of deleteTimers) {
