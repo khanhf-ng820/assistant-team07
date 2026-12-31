@@ -179,7 +179,7 @@ fun evaluateNotificationCapture(
 
 // --- Zero-dependency JSON codec (safe on JVM unit tests without Robolectric) ---
 
-private fun StringBuilder.appendJsonString(value: String): StringBuilder {
+internal fun StringBuilder.appendJsonString(value: String): StringBuilder {
   append('"')
   for (ch in value) {
     when (ch) {

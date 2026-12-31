@@ -68,11 +68,23 @@ private class PipelineInMemoryKeyValueStore : KeyValueStore {
 
 private class FakeNotificationPromptPresenter : NotificationPromptPresenter {
   val posted: MutableList<ConfirmationPromptPayload> = mutableListOf()
+  val saved: MutableList<SavedConfirmationPayload> = mutableListOf()
+  val fallbacks: MutableList<FallbackPromptPayload> = mutableListOf()
   val cancelled: MutableList<Int> = mutableListOf()
   var cancelAllCalls: Int = 0
 
   override fun postConfirmationPrompt(payload: ConfirmationPromptPayload): Boolean {
     posted.add(payload)
+    return true
+  }
+
+  override fun postSavedConfirmation(payload: SavedConfirmationPayload): Boolean {
+    saved.add(payload)
+    return true
+  }
+
+  override fun postFallbackPrompt(payload: FallbackPromptPayload): Boolean {
+    fallbacks.add(payload)
     return true
   }
 

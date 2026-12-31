@@ -16,6 +16,8 @@ export interface AiConfirmationFlowProps {
   onClose?: () => void;
   onNavigateToStats?: () => void;
   backAccessibilityLabel?: string;
+  initialRequiresLargeAmountConfirmation?: boolean;
+  initialErrorMessage?: string | null;
 }
 
 /**
@@ -29,6 +31,8 @@ export function AiConfirmationFlow({
   onClose,
   onNavigateToStats,
   backAccessibilityLabel = 'Đóng xác nhận AI',
+  initialRequiresLargeAmountConfirmation = false,
+  initialErrorMessage = null,
 }: AiConfirmationFlowProps) {
   const styles = useThemedStyles(makeStyles);
   const {
@@ -43,9 +47,9 @@ export function AiConfirmationFlow({
   const [localDraft, setLocalDraft] = useState<AiExpenseDraft>(draft);
   const [isQuickEditOpen, setIsQuickEditOpen] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(initialErrorMessage ?? null);
   const [requiresLargeAmountConfirmation, setRequiresLargeAmountConfirmation] =
-    useState<boolean>(false);
+    useState<boolean>(Boolean(initialRequiresLargeAmountConfirmation));
   const submitGuardRef = useRef<boolean>(false);
   const isMountedRef = useRef<boolean>(true);
 
@@ -60,10 +64,10 @@ export function AiConfirmationFlow({
     setLocalDraft(draft);
     setIsQuickEditOpen(false);
     setIsSubmitting(false);
-    setErrorMessage(null);
-    setRequiresLargeAmountConfirmation(false);
+    setErrorMessage(initialErrorMessage ?? null);
+    setRequiresLargeAmountConfirmation(Boolean(initialRequiresLargeAmountConfirmation));
     submitGuardRef.current = false;
-  }, [draft]);
+  }, [draft, initialErrorMessage, initialRequiresLargeAmountConfirmation]);
 
   const handleClose = () => {
     if (submitGuardRef.current) return;
