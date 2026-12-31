@@ -280,7 +280,7 @@ class NotificationCapturePipelineTest {
     assertEquals("900.000đ · MoMo", pay("900.000đ", 2).privateTitle)
 
     stateStore.setLargeAmountThreshold(300_000L)
-    stateStore.clear()
+    stateStore.clearState()
     assertFalse(stateStore.isUnusuallyLarge(900_000L))
   }
 

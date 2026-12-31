@@ -11,6 +11,8 @@ const MIN_MEAL_DAYS = 3;
 const MIN_REVIEW_DAYS = 5;
 const DAYS_AHEAD = 7;
 const HISTORY_ENTRIES = 40;
+/** Kept apart, so daily reminders never push out the digest of a week, month or year. */
+const HISTORY_DIGESTS = 80;
 const WEEK_MS = 7 * 86_400_000;
 export const MAX_USAGE_REMINDERS_PER_WEEK = 2;
 
@@ -255,6 +257,12 @@ export function planEntries(input: {
 
 /** Delivered reminders stay as history; everything still to come is replaced by the new plan. */
 export function mergeEntries(current: readonly CoachEntry[], planned: readonly CoachEntry[], now: Date): CoachEntry[] {
-  const delivered = current.filter((entry) => new Date(entry.at) <= now && !planned.some(({ id }) => id === entry.id));
-  return [...delivered.sort((a, b) => a.at.localeCompare(b.at)).slice(-HISTORY_ENTRIES), ...planned];
+  const delivered = current
+    .filter((entry) => new Date(entry.at) <= now && !planned.some(({ id }) => id === entry.id))
+    .sort((a, b) => a.at.localeCompare(b.at));
+  return [
+    ...delivered.filter(({ kind }) => kind === 'digest').slice(-HISTORY_DIGESTS),
+    ...delivered.filter(({ kind }) => kind !== 'digest').slice(-HISTORY_ENTRIES),
+    ...planned,
+  ];
 }

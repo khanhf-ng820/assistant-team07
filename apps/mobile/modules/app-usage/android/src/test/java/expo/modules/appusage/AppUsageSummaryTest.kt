@@ -17,7 +17,7 @@ class AppUsageSummaryTest {
     summarizeUsage(events.toList(), midnight + endMs) { KNOWN_APPS[it] ?: if (it == "game") AppGroup.GAME else null }
 
   @Test
-  fun countsTimeAndVisitsPerGroupAndDropsOtherApps() {
+  fun countsTimePerGroupAndDropsOtherApps() {
     val result = summarize(
       open("com.shopee.vn", 10 * hour),
       open("com.shopee.vn", 10 * hour + 5 * minute),
@@ -27,10 +27,7 @@ class AppUsageSummaryTest {
       open("com.lazada.android", 13 * hour),
       leave("com.lazada.android", 13 * hour + 30 * minute),
     )
-    assertEquals(
-      listOf(GroupUsage(AppGroup.SHOPPING, listOf("com.lazada.android", "com.shopee.vn"), 50, 0, 2)),
-      result,
-    )
+    assertEquals(listOf(GroupUsage(AppGroup.SHOPPING, 50, 0)), result)
   }
 
   @Test

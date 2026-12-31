@@ -4,7 +4,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { type CoachTest, type CoachTestResult, useOptionalCoach } from '../../coach/CoachContext';
 import type { CoachKind } from '../../coach/types';
 import { type ComponentColors, useComponentColors, useThemedStyles } from '../../context/ThemeContext';
-import { useOptionalNotifications } from '../../context/NotificationContext';
 import type { WriteResult } from '../../planner/types';
 import { spacing, typography } from '../../theme';
 import { Button } from '../Button';
@@ -36,7 +35,6 @@ export function CoachScreen({ onBack }: { onBack: () => void }) {
   const styles = useThemedStyles(makeStyles);
   const colors = useComponentColors();
   const coach = useOptionalCoach();
-  const preferences = useOptionalNotifications()?.preferences;
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState<CoachTest | null>(null);
   const [results, setResults] = useState<Partial<Record<CoachTest, CoachTestResult>>>({});
@@ -69,7 +67,7 @@ export function CoachScreen({ onBack }: { onBack: () => void }) {
     if (kind !== 'app_usage' || !enabled) return save(coach.setKind(kind, enabled));
     Alert.alert(
       'Cho phép đọc thời gian dùng ứng dụng?',
-      'CARENTA chỉ gửi đến Gemini tổng thời gian, số lần mở và tên các ứng dụng game, mua sắm, đặt đồ ăn, gọi xe, xem video, ví và ngân hàng trong 7 ngày. Các ứng dụng khác không rời khỏi điện thoại, và CARENTA không đọc nội dung bên trong ứng dụng nào.',
+      'CARENTA chỉ gửi đến Gemini tổng thời gian và thời gian ban đêm trong 7 ngày của từng nhóm: game, mua sắm, đặt đồ ăn, gọi xe, xem video, ví và ngân hàng. Tên ứng dụng không rời khỏi điện thoại, và CARENTA không đọc nội dung bên trong ứng dụng nào.',
       [
         { text: 'Không', style: 'cancel' },
         {
@@ -97,7 +95,7 @@ export function CoachScreen({ onBack }: { onBack: () => void }) {
           <View style={styles.row}>
             <View style={styles.flex}>
               <Text style={styles.title}>Nhắc theo chi tiêu của bạn</Text>
-              <Text style={styles.meta}>AI đọc sổ chi và chỉ nhắc khi có điều đáng nói.</Text>
+              <Text style={styles.meta}>AI đọc sổ chi và chỉ nhắc khi có điều đáng nói. Khi bật, dữ liệu chi tiêu được gửi đến Gemini.</Text>
             </View>
             <Switch
               testID="coach-enabled" accessibilityLabel="Bật Người quản lý chi tiêu AI" value={settings.enabled} onValueChange={toggleAll}
@@ -111,7 +109,9 @@ export function CoachScreen({ onBack }: { onBack: () => void }) {
         <View style={styles.card}>
           {KINDS.map(({ kind, title, detail }) => {
             const isUnavailable = kind === 'app_usage' && coach.usageAccess === 'unavailable';
-            const isWarnedElsewhere = kind === 'over_budget' && preferences?.enabled && preferences.overspendingAlertsEnabled;
+            const isOverBudget = kind === 'over_budget';
+            // The existing warning speaks without the manager, so its switch works without it too.
+            const isDisabled = !settings.enabled && !(isOverBudget && coach.isWarnedElsewhere);
             return (
               <View key={kind}>
                 <View style={styles.row}>
@@ -119,12 +119,12 @@ export function CoachScreen({ onBack }: { onBack: () => void }) {
                     <Text style={styles.name}>{title}</Text>
                     <Text style={styles.meta}>
                       {isUnavailable ? 'Chỉ có trên Android, trong bản cài đặt đầy đủ của CARENTA'
-                        : isWarnedElsewhere ? 'Đang được nhắc bằng cảnh báo hạn mức sẵn có, nên không nhắc hai lần' : detail}
+                        : isOverBudget && coach.isWarnedElsewhere ? 'Cảnh báo này không cần AI, nên vẫn nhắc khi tắt công tắc chính. Tắt ở đây nếu không muốn nhận' : detail}
                     </Text>
                   </View>
                   <Switch
-                    testID={`coach-kind-${kind}`} accessibilityLabel={title} value={settings.kinds[kind] && !isUnavailable}
-                    disabled={!settings.enabled || isUnavailable} onValueChange={(enabled) => toggleKind(kind, enabled)}
+                    testID={`coach-kind-${kind}`} accessibilityLabel={title} value={isOverBudget ? coach.isOverBudgetOn : settings.kinds[kind] && !isUnavailable}
+                    disabled={isDisabled || isUnavailable} onValueChange={(enabled) => toggleKind(kind, enabled)}
                     trackColor={{ false: colors.borderStrong, true: colors.primary }} thumbColor="#FFFFFF"
                   />
                 </View>

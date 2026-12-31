@@ -469,10 +469,8 @@ export interface CoachMealWindow {
 
 export interface CoachAppUsage {
   group: SpendingCoachAppGroup;
-  apps: string[];
   minutes: number;
   night_minutes: number;
-  opens: number;
 }
 export type SpendingCoachAppUsage = CoachAppUsage;
 

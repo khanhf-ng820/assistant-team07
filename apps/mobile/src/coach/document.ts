@@ -1,4 +1,4 @@
-import { COACH_KINDS, type CoachDocument, EMPTY_COACH } from './types';
+import { COACH_KINDS, COACH_SWITCHES, type CoachDocument, EMPTY_COACH } from './types';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -16,7 +16,7 @@ export function readCoachDocument(value: unknown): CoachDocument {
   const isValid =
     isRecord(value) && value.version === 1 &&
     isRecord(value.settings) && typeof value.settings.enabled === 'boolean' && isRecord(value.settings.kinds) &&
-    COACH_KINDS.every((kind) => typeof (value.settings as { kinds: Record<string, unknown> }).kinds[kind] === 'boolean') &&
+    COACH_SWITCHES.every((kind) => typeof (value.settings as { kinds: Record<string, unknown> }).kinds[kind] === 'boolean') &&
     Array.isArray(value.mealWindows) && value.mealWindows.length === EMPTY_COACH.mealWindows.length &&
     EMPTY_COACH.mealWindows.every(({ meal }) => (value.mealWindows as unknown[]).some((item) => isRecord(item) && item.meal === meal)) &&
     value.mealWindows.every(

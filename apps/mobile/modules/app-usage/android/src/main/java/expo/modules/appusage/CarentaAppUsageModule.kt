@@ -99,12 +99,8 @@ class CarentaAppUsageModule : Module() {
       return@AsyncFunction summary.map { usage ->
         mapOf(
           "group" to usage.group.id,
-          "apps" to usage.packages.map { name ->
-            infoOf(ctx, name)?.let { ctx.packageManager.getApplicationLabel(it).toString() } ?: name
-          },
           "minutes" to usage.minutes,
           "nightMinutes" to usage.nightMinutes,
-          "opens" to usage.opens,
         )
       }
     }

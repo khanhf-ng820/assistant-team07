@@ -7,7 +7,7 @@
     tools:ignore="ProtectedPermissions" />
 
   <queries>
-    <!-- Android 11+ hides other apps; this makes their name and "game" category readable. -->
+    <!-- Android 11+ hides other apps; this makes their "game" category readable. -->
     <intent>
       <action android:name="android.intent.action.MAIN" />
       <category android:name="android.intent.category.LAUNCHER" />

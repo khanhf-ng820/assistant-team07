@@ -36,10 +36,10 @@ describe('app usage bridge', () => {
     expect(await getAppUsage(7)).toEqual([]);
   });
 
-  it('passes on only the known groups', async () => {
+  it('passes on only the time of known groups', async () => {
     Platform.OS = 'android';
-    const item = { apps: ['1', '2', '3', '4', '5', '6'], minutes: 30, nightMinutes: 5, opens: 2 };
+    const item = { minutes: 30, nightMinutes: 5, apps: ['Liên Quân'], opens: 2 };
     mockNative.mockReturnValue({ getUsage: async () => [{ ...item, group: 'game' }, { ...item, group: 'chat' }] });
-    expect(await getAppUsage(7)).toEqual([{ group: 'game', apps: ['1', '2', '3', '4', '5'], minutes: 30, night_minutes: 5, opens: 2 }]);
+    expect(await getAppUsage(7)).toEqual([{ group: 'game', minutes: 30, night_minutes: 5 }]);
   });
 });

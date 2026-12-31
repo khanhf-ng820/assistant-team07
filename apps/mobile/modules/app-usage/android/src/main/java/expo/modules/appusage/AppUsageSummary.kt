@@ -3,8 +3,8 @@ package expo.modules.appusage
 /**
  * Pure-JVM summary of app usage for the AI spending manager (#222).
  *
- * Only apps that belong to one of [AppGroup] are counted. Everything else is dropped here and
- * never reaches JavaScript or the server.
+ * Only the time spent in each [AppGroup] leaves this module. App names, and apps outside the
+ * groups, never reach JavaScript or the server.
  */
 enum class AppGroup(val id: String) {
   GAME("game"),
@@ -41,10 +41,8 @@ data class ForegroundEvent(val packageName: String, val timeMs: Long, val isResu
 
 data class GroupUsage(
   val group: AppGroup,
-  val packages: List<String>,
   val minutes: Int,
   val nightMinutes: Int,
-  val opens: Int,
 )
 
 private const val HOUR_MS = 3_600_000L
@@ -55,7 +53,6 @@ private const val NIGHT_LENGTH_MS = 7 * HOUR_MS
 
 /** Phones sometimes miss the event that ends a session; one is never counted for longer than this. */
 private const val MAX_SESSION_MS = 4 * HOUR_MS
-private const val MAX_APPS_PER_GROUP = 5
 
 /** The part of a session between 22:00 and 05:00 in Vietnam. */
 fun nightOverlapMs(startMs: Long, endMs: Long): Long {
@@ -77,20 +74,20 @@ fun summarizeUsage(
   endMs: Long,
   groupOf: (String) -> AppGroup?,
 ): List<GroupUsage> {
-  class Totals(var ms: Long = 0L, var nightMs: Long = 0L, var opens: Int = 0)
+  class Totals(var ms: Long = 0L, var nightMs: Long = 0L)
 
-  val byPackage = linkedMapOf<String, Totals>()
+  val byGroup = linkedMapOf<AppGroup, Totals>()
   var openPackage: String? = null
   var openedAt = 0L
-  var lastPackage: String? = null
 
   fun close(atMs: Long) {
     val name = openPackage ?: return
+    openPackage = null
+    val group = groupOf(name) ?: return
     val sessionEnd = minOf(atMs, openedAt + MAX_SESSION_MS)
-    val totals = byPackage.getOrPut(name) { Totals() }
+    val totals = byGroup.getOrPut(group) { Totals() }
     totals.ms += (sessionEnd - openedAt).coerceAtLeast(0L)
     totals.nightMs += nightOverlapMs(openedAt, sessionEnd)
-    openPackage = null
   }
 
   for (event in events.sortedBy { it.timeMs }) {
@@ -98,27 +95,17 @@ fun summarizeUsage(
       close(event.timeMs)
       openPackage = event.packageName
       openedAt = event.timeMs
-      // Moving between two screens of one app is not a new visit.
-      if (event.packageName != lastPackage) {
-        byPackage.getOrPut(event.packageName) { Totals() }.opens += 1
-      }
-      lastPackage = event.packageName
     } else if (event.packageName == openPackage) {
       close(event.timeMs)
     }
   }
   close(endMs)
 
-  return byPackage.entries
-    .mapNotNull { (name, totals) -> groupOf(name)?.let { Triple(it, name, totals) } }
-    .groupBy { it.first }
-    .map { (group, items) ->
-      GroupUsage(
-        group = group,
-        packages = items.sortedByDescending { it.third.ms }.take(MAX_APPS_PER_GROUP).map { it.second },
-        minutes = (items.sumOf { it.third.ms } / 60_000L).toInt(),
-        nightMinutes = (items.sumOf { it.third.nightMs } / 60_000L).toInt(),
-        opens = items.sumOf { it.third.opens },
-      )
-    }
+  return byGroup.map { (group, totals) ->
+    GroupUsage(
+      group = group,
+      minutes = (totals.ms / 60_000L).toInt(),
+      nightMinutes = (totals.nightMs / 60_000L).toInt(),
+    )
+  }
 }

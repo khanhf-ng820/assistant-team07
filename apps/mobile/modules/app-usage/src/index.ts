@@ -4,16 +4,14 @@ import type { SpendingCoachAppGroup, SpendingCoachAppUsage } from '../../../src/
 
 interface NativeAppUsage {
   group: string;
-  apps: string[];
   minutes: number;
   nightMinutes: number;
-  opens: number;
 }
 
 interface CarentaAppUsageNativeModule {
   isAccessGranted(): Promise<boolean>;
   openAccessSettings(): Promise<boolean>;
-  /** Time per group of apps; apps outside the groups never leave the native module. */
+  /** Time per group; app names and apps outside the groups never leave the native module. */
   getUsage(days: number): Promise<NativeAppUsage[]>;
 }
 
@@ -38,8 +36,8 @@ export async function openAppUsageSettings(): Promise<boolean> {
 
 export async function getAppUsage(days: number): Promise<SpendingCoachAppUsage[]> {
   const items = (await nativeModule()?.getUsage(days)) ?? [];
-  return items.flatMap(({ group, apps, minutes, nightMinutes, opens }) => {
+  return items.flatMap(({ group, minutes, nightMinutes }) => {
     const known = GROUPS.find((item) => item === group);
-    return known ? [{ group: known, apps: apps.slice(0, 5), minutes, night_minutes: nightMinutes, opens }] : [];
+    return known ? [{ group: known, minutes, night_minutes: nightMinutes }] : [];
   });
 }

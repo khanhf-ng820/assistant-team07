@@ -134,6 +134,15 @@ describe('the plan', () => {
   });
 });
 
+it('never lets daily reminders push a digest out of the history', () => {
+  const entry = plan(coach(), [])[0];
+  const daily = Array.from({ length: 60 }, (_, index) => ({ ...entry, id: `d${index}`, at: momentAt(TODAY, '08:00').toISOString() }));
+  const digest = { ...entry, id: 'digest-month-2026-06-30', kind: 'digest' as const, at: momentAt('2026-06-30', '20:30').toISOString() };
+  const merged = mergeEntries([digest, ...daily], [], momentAt(TODAY, '10:00'));
+  expect(merged).toHaveLength(41);
+  expect(ids(merged)).toContain(digest.id);
+});
+
 describe('app usage limits', () => {
   const now = momentAt(TODAY, '10:00');
   it('waits a week before the same topic and sends at most two a week', () => {

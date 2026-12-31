@@ -40,10 +40,15 @@ export interface CoachContextValue {
   readonly status: 'loading' | 'ready' | 'error';
   readonly document: CoachDocument;
   readonly usageAccess: UsageAccess;
+  readonly isOverBudgetOn: boolean;
+  /** The budget warning of the notification settings is the one that speaks, with or without the manager. */
+  readonly isWarnedElsewhere: boolean;
   readonly retry: () => void;
   readonly setEnabled: (enabled: boolean) => Promise<WriteResult>;
   readonly setKind: (kind: CoachKind, enabled: boolean) => Promise<WriteResult>;
-  readonly setMealWindow: (meal: MealId, change: Partial<Pick<MealWindow, 'start' | 'end' | 'enabled'>>) => Promise<WriteResult>;
+  readonly setMealWindow: (
+    meal: MealId, change: (window: MealWindow) => Partial<Pick<MealWindow, 'start' | 'end' | 'enabled'>>
+  ) => Promise<WriteResult>;
   /** Forgets the student's own times, so CARENTA learns them again. */
   readonly resetMealWindow: (meal: MealId) => Promise<WriteResult>;
   readonly openUsageSettings: () => Promise<boolean>;
@@ -52,7 +57,7 @@ export interface CoachContextValue {
 
 const CoachContext = createContext<CoachContextValue | null>(null);
 
-const SAMPLE_USAGE: AppUsage[] = [{ group: 'game', apps: ['Trò chơi mẫu'], minutes: 900, night_minutes: 120, opens: 40 }];
+const SAMPLE_USAGE: AppUsage[] = [{ group: 'game', minutes: 900, night_minutes: 120 }];
 
 const windowsOf = (windows: readonly MealWindow[]) => windows.map(({ meal, start, end }) => ({ meal, start, end }));
 
@@ -75,10 +80,14 @@ export function CoachProvider({ children, scope, store = deviceJsonStore, nowPro
   const isMountedRef = useRef(true);
   const usageTriedAtRef = useRef(0);
 
-  // The existing warning already covers going over the budget; only one of the two may speak.
-  const isWarnedElsewhere = Boolean(notifications?.preferences.enabled && notifications.preferences.overspendingAlertsEnabled);
+  // One switch for both budget warnings. The existing one speaks when CARENTA's notifications are on;
+  // the manager speaks only in its place, so the student is never warned twice.
+  const isOverBudgetOn = notifications?.preferences.overspendingAlertsEnabled ?? false;
+  const isWarnedElsewhere = isOverBudgetOn && Boolean(notifications?.preferences.enabled);
+  const toggleOverspendingAlerts = notifications?.toggleOverspendingAlerts;
+  const canChangeOverBudget = notifications?.preferencesLoadStatus !== 'error';
   const latest = {
-    transactions: historyTransactions, today, isWarnedElsewhere,
+    transactions: historyTransactions, today, shouldWarnOverBudget: isOverBudgetOn && !isWarnedElsewhere,
     dailyLimitVnd: isBudgetAvailable && dailyBudgetLimit > 0 ? dailyBudgetLimit : null,
   };
   const latestRef = useRef(latest);
@@ -246,10 +255,10 @@ export function CoachProvider({ children, scope, store = deviceJsonStore, nowPro
     await replan();
     if (!documentRef.current.settings.enabled || !isMountedRef.current) return;
 
-    const { transactions, today: date, dailyLimitVnd, isWarnedElsewhere: isWarned } = latestRef.current;
+    const { transactions, today: date, dailyLimitVnd, shouldWarnOverBudget } = latestRef.current;
     const overId = `over-${date}`;
     const spent = expensesOn(transactions, date).reduce((sum, tx) => sum + tx.amount, 0);
-    if (documentRef.current.settings.kinds.over_budget && !isWarned && dailyLimitVnd && spent > dailyLimitVnd &&
+    if (shouldWarnOverBudget && dailyLimitVnd && spent > dailyLimitVnd &&
       !documentRef.current.entries.some(({ id }) => id === overId)) {
       const entry: CoachEntry = { ...overBudgetText(), id: overId, kind: 'over_budget', at: now().toISOString(), route: '/reports', writtenBy: 'rules' };
       const saved = await mutate((current) => ({ ...current, entries: [...current.entries, entry] }));
@@ -323,19 +332,28 @@ export function CoachProvider({ children, scope, store = deviceJsonStore, nowPro
     [mutate]
   );
   const setKind = useCallback<CoachContextValue['setKind']>(
-    (kind, enabled) =>
-      mutate((current) => ({ ...current, settings: { ...current.settings, kinds: { ...current.settings.kinds, [kind]: enabled } } })),
-    [mutate]
+    async (kind, enabled) => {
+      if (kind === 'over_budget') {
+        if (!toggleOverspendingAlerts || !canChangeOverBudget) return { ok: false, error: SAVE_ERROR };
+        await toggleOverspendingAlerts(enabled);
+        return { ok: true };
+      }
+      return mutate((current) => ({ ...current, settings: { ...current.settings, kinds: { ...current.settings.kinds, [kind]: enabled } } }));
+    },
+    [canChangeOverBudget, mutate, toggleOverspendingAlerts]
   );
   const setMealWindow = useCallback<CoachContextValue['setMealWindow']>(
     async (meal, change) => {
-      const window = documentRef.current.mealWindows.find((item) => item.meal === meal);
-      const next = { ...window, ...change } as MealWindow;
-      if (toMinutes(next.end) - toMinutes(next.start) < 15) return { ok: false, error: 'Giờ kết thúc phải sau giờ bắt đầu ít nhất 15 phút.' };
-      return mutate((current) => ({
-        ...current,
-        mealWindows: current.mealWindows.map((item) => (item.meal === meal ? { ...item, ...change, source: 'user' } : item)),
-      }));
+      let isRefused = false;
+      // Judged inside the queue, on the window that the taps before this one left behind.
+      const result = await mutate((current) => {
+        const mealWindows = current.mealWindows.map((item): MealWindow =>
+          item.meal === meal ? { ...item, ...change(item), source: 'user' } : item
+        );
+        isRefused = mealWindows.some((item) => item.meal === meal && toMinutes(item.end) - toMinutes(item.start) < 15);
+        return isRefused ? current : { ...current, mealWindows };
+      });
+      return isRefused ? { ok: false, error: 'Giờ kết thúc phải sau giờ bắt đầu ít nhất 15 phút.' } : result;
     },
     [mutate]
   );
@@ -375,14 +393,14 @@ export function CoachProvider({ children, scope, store = deviceJsonStore, nowPro
 
   const value = useMemo<CoachContextValue>(
     () => ({
-      status, document, usageAccess, setEnabled, setKind, setMealWindow, resetMealWindow, sendTest,
+      status, document, usageAccess, isOverBudgetOn, isWarnedElsewhere, setEnabled, setKind, setMealWindow, resetMealWindow, sendTest,
       openUsageSettings: openAppUsageSettings,
       retry: () => {
         setStatus('loading');
         setAttempt((count) => count + 1);
       },
     }),
-    [document, resetMealWindow, sendTest, setEnabled, setKind, setMealWindow, status, usageAccess]
+    [document, isOverBudgetOn, isWarnedElsewhere, resetMealWindow, sendTest, setEnabled, setKind, setMealWindow, status, usageAccess]
   );
   return <CoachContext.Provider value={value}>{children}</CoachContext.Provider>;
 }

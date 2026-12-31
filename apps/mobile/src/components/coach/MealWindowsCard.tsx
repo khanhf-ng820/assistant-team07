@@ -31,7 +31,7 @@ export function MealWindowsCard() {
       <PressableScale
         accessibilityRole="button" testID={`meal-${window.meal}-${edge}-${delta > 0 ? 'later' : 'earlier'}`}
         accessibilityLabel={`${MEAL_LABELS[window.meal]}: ${label} ${delta > 0 ? 'muộn' : 'sớm'} hơn 15 phút`}
-        onPress={() => save(coach.setMealWindow(window.meal, { [edge]: toTime(toMinutes(window[edge]) + delta) }))}
+        onPress={() => save(coach.setMealWindow(window.meal, (saved) => ({ [edge]: toTime(toMinutes(saved[edge]) + delta) })))}
         style={styles.step}
       >
         <Text style={styles.stepText}>{delta > 0 ? '+' : '−'}</Text>
@@ -56,7 +56,7 @@ export function MealWindowsCard() {
             </View>
             <Switch
               testID={`meal-${window.meal}-enabled`} accessibilityLabel={`Nhắc ${MEAL_LABELS[window.meal].toLowerCase()}`} value={window.enabled}
-              onValueChange={(enabled) => save(coach.setMealWindow(window.meal, { enabled }))}
+              onValueChange={(enabled) => save(coach.setMealWindow(window.meal, () => ({ enabled })))}
               trackColor={{ false: colors.borderStrong, true: colors.primary }} thumbColor="#FFFFFF"
             />
           </View>

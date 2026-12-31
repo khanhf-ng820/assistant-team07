@@ -17,9 +17,13 @@ export interface MealWindow {
   readonly source: 'default' | 'learned' | 'user';
 }
 
+/** The budget warning existed before the manager and keeps its one switch in the notification settings. */
+export type CoachSwitch = Exclude<CoachKind, 'over_budget'>;
+export const COACH_SWITCHES = COACH_KINDS.filter((kind): kind is CoachSwitch => kind !== 'over_budget');
+
 export interface CoachSettings {
   readonly enabled: boolean;
-  readonly kinds: Readonly<Record<CoachKind, boolean>>;
+  readonly kinds: Readonly<Record<CoachSwitch, boolean>>;
 }
 
 export type CoachRoute = '/capture/manual' | '/reports' | '/transactions';
@@ -62,7 +66,7 @@ export const EMPTY_COACH: CoachDocument = {
   settings: {
     enabled: false,
     // App usage needs a permission of its own, so it never starts with the others.
-    kinds: { large_transaction: true, over_budget: true, meal: true, day_review: true, digest: true, app_usage: false },
+    kinds: { large_transaction: true, meal: true, day_review: true, digest: true, app_usage: false },
   },
   mealWindows: [
     { meal: 'breakfast', start: '06:30', end: '08:30', enabled: false, source: 'default' },

@@ -115,7 +115,7 @@ def test_text_with_other_numbers_is_kept(text: str) -> None:
     assert _clean(text, 90) == text
 
 
-GAME = {"group": "game", "apps": ["Liên Quân"], "minutes": 900, "night_minutes": 0, "opens": 20}
+GAME = {"group": "game", "minutes": 900, "night_minutes": 0}
 
 
 def test_app_usage_needs_evidence_in_both_time_and_money() -> None:
@@ -134,6 +134,18 @@ def test_app_usage_needs_evidence_in_both_time_and_money() -> None:
 
     model.verdict = verdict.model_copy(update={"topic": "shopping_spree"})
     assert _ask(client, kind="app_usage", usage=[GAME]).json()["decision"] == "unavailable"
+
+
+def test_wallet_time_with_few_recorded_expenses_is_a_topic() -> None:
+    wallet = {"group": "wallet", "minutes": 20}
+    model = StubModel()
+    few, _ = _setup(model, [(TODAY, 20_000, "food", "phở")] * 4)
+    _ask(few, kind="app_usage", usage=[wallet])
+    assert list(model.calls[0][1]["possible_topics"]) == ["wallet_unlogged"]
+    assert model.calls[0][1]["app_usage_last_7_days"] == [{"group": "wallet", "minutes": 20, "night_minutes": 0}]
+    assert _ask(few, kind="app_usage", usage=[{**wallet, "minutes": 14}]).json()["decision"] == "skip"
+    enough, _ = _setup(model, [(TODAY, 20_000, "food", "phở")] * 5)
+    assert _ask(enough, kind="app_usage", usage=[wallet]).json()["decision"] == "skip"
 
 
 def test_without_ai_the_phone_is_told_to_use_its_own_rules() -> None:
@@ -155,6 +167,8 @@ def test_daily_quota_falls_back_instead_of_failing() -> None:
     {"kind": "digest"},
     {"kind": "day_review", "extra": 1},
     {"kind": "app_usage", "usage": [{**GAME, "group": "messages"}]},
+    {"kind": "app_usage", "usage": [{**GAME, "apps": ["Liên Quân"]}]},
+    {"kind": "app_usage", "usage": [{**GAME, "opens": 20}]},
     {"kind": "meal_check", "meal": "lunch", "meal_windows": [{**LUNCH, "end": "25:00"}]},
 ])
 def test_invalid_requests_are_rejected(payload: dict) -> None:

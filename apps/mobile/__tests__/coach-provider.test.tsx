@@ -14,6 +14,8 @@ const TODAY = '2026-12-22';
 const mockJudge = jest.fn<Promise<SpendingCoachResponse>, [SpendingCoachRequest]>();
 let mockLedger: Record<string, unknown>;
 let mockWarnings = false;
+let mockOverspending = true;
+const mockToggleOverspending = jest.fn(async (enabled: boolean) => { mockOverspending = enabled; });
 jest.mock('../src/auth/AuthContext', () => ({
   useAuth: () => mockAuth,
 }));
@@ -21,7 +23,10 @@ const mockAuth = { apiClient: { judgeSpending: (request: SpendingCoachRequest) =
 jest.mock('../src/context/LedgerContext', () => ({ useLedger: () => mockLedger }));
 jest.mock('../src/planner/PlannerContext', () => ({ usePlanner: () => ({ today: '2026-12-22' }) }));
 jest.mock('../src/context/NotificationContext', () => ({
-  useOptionalNotifications: () => ({ preferences: { enabled: mockWarnings, overspendingAlertsEnabled: true } }),
+  useOptionalNotifications: () => ({
+    preferences: { enabled: mockWarnings, overspendingAlertsEnabled: mockOverspending }, preferencesLoadStatus: 'loaded',
+    toggleOverspendingAlerts: (enabled: boolean) => mockToggleOverspending(enabled),
+  }),
 }));
 jest.mock('../modules/app-usage/src', () => ({
   isAppUsageAvailable: jest.fn(() => true), isAppUsageGranted: jest.fn(async () => true),
@@ -76,6 +81,7 @@ beforeEach(() => {
   mockScheduled = [];
   mockAllowed = true;
   mockWarnings = false;
+  mockOverspending = true;
   mockLedger = { historyTransactions: [], isHydratingBudget: false, isBudgetAvailable: true, dailyBudgetLimit: 100_000 };
   mockJudge.mockResolvedValue(answer({ decision: 'unavailable', title: null, body: null }));
 });
@@ -153,6 +159,28 @@ it('warns once a day about the budget, and leaves it to the existing warning whe
   expect(presented()).toHaveLength(1);
 });
 
+it('has one switch for the budget warning, which also works while the manager is off', async () => {
+  mockWarnings = true;
+  const first = await open();
+  expect(screen.getByTestId('coach-kind-meal').props.disabled).toBe(true);
+  expect(screen.getByTestId('coach-kind-over_budget').props.disabled).toBe(false);
+  await fireEvent(screen.getByTestId('coach-kind-over_budget'), 'valueChange', false);
+  expect(mockToggleOverspending).toHaveBeenCalledWith(false);
+  await first.unmount();
+
+  // Off means off: the manager does not step in for the warning that was switched off.
+  saved = on();
+  mockLedger = { ...mockLedger, historyTransactions: [{ ...lunch, amount: 150_000 }] };
+  await open();
+  expect(screen.getByTestId('coach-kind-over_budget').props.value).toBe(false);
+  expect(presented()).toHaveLength(0);
+});
+
+it('says on the main switch that spending goes to Gemini', async () => {
+  await open();
+  expect(screen.getByText(/dữ liệu chi tiêu được gửi đến Gemini/)).toBeTruthy();
+});
+
 it('gives an old digest its title when the app is opened after the period ended', async () => {
   saved = on({
     entries: [{ id: 'digest-week-2026-12-20', kind: 'digest', title: 'Thống kê tuần đã sẵn sàng', body: 'b', at: momentAt('2026-12-20', '20:30').toISOString(), route: '/reports', writtenBy: 'rules' }],
@@ -164,7 +192,7 @@ it('gives an old digest its title when the app is opened after the period ended'
 });
 
 it('plans one app-usage reminder for the evening and passes the recent topics to AI', async () => {
-  const usage = [{ group: 'game' as const, apps: ['Liên Quân'], minutes: 900, night_minutes: 0, opens: 9 }];
+  const usage = [{ group: 'game' as const, minutes: 900, night_minutes: 0 }];
   jest.mocked(AppUsageModule.getAppUsage).mockResolvedValue(usage);
   saved = on({ usageSent: { shopping_spree: momentAt('2026-12-20', '19:30').toISOString() } }, true);
   mockJudge.mockResolvedValue(answer({ kind: 'app_usage', title: 'Chơi game hơi nhiều', topic: 'game_spending' }));
@@ -236,6 +264,16 @@ describe('meal windows', () => {
     await fireEvent.press(screen.getByTestId('meal-lunch-reset'));
     await settle();
     expect(doc().mealWindows[1]).toEqual(EMPTY_COACH.mealWindows[1]);
+  });
+
+  it('counts every quick tap and never saves an end before the start', async () => {
+    saved = on({ mealWindows: EMPTY_COACH.mealWindows.map((window) => ({ ...window, start: '11:00', end: '11:45', enabled: true })) });
+    await open();
+    const earlier = screen.getByTestId('meal-lunch-end-earlier');
+    await act(async () => { for (let tap = 0; tap < 4; tap += 1) earlier.props.onClick?.({ nativeEvent: {}, stopPropagation() {}, persist() {} }); });
+    await settle();
+    expect(doc().mealWindows[1]).toMatchObject({ start: '11:00', end: '11:15' });
+    expect(screen.getByText(/ít nhất 15 phút/)).toBeTruthy();
   });
 
   it('refuses an end before the start', async () => {
