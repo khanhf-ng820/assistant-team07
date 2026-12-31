@@ -451,6 +451,51 @@ export interface SpendingReportResponse {
   engine: string;
 }
 
+export type SpendingCoachKind = 'meal_check' | 'day_review' | 'digest' | 'app_usage';
+export type SpendingCoachMeal = 'breakfast' | 'lunch' | 'dinner';
+export type SpendingCoachAppGroup = 'game' | 'shopping' | 'food_delivery' | 'ride_hailing' | 'video' | 'wallet';
+
+export const SPENDING_COACH_USAGE_TOPICS = [
+  'game_spending', 'shopping_spree', 'late_night_shopping', 'video_shopping', 'food_delivery', 'ride_hailing',
+  'streaming', 'wallet_unlogged', 'shopping_restraint',
+] as const;
+export type SpendingCoachUsageTopic = (typeof SPENDING_COACH_USAGE_TOPICS)[number];
+
+export interface CoachMealWindow {
+  meal: SpendingCoachMeal;
+  start: string;
+  end: string;
+}
+
+export interface CoachAppUsage {
+  group: SpendingCoachAppGroup;
+  minutes: number;
+  night_minutes: number;
+}
+export type SpendingCoachAppUsage = CoachAppUsage;
+
+export interface SpendingCoachRequest {
+  kind: SpendingCoachKind;
+  today: string;
+  meal?: SpendingCoachMeal;
+  meal_windows?: CoachMealWindow[];
+  period?: ReportPeriod;
+  daily_limit?: number;
+  usage?: CoachAppUsage[];
+  excluded_topics?: SpendingCoachUsageTopic[];
+  /** Asks for a text even when no reminder is needed; used by the test buttons. */
+  preview?: boolean;
+}
+
+export interface SpendingCoachResponse {
+  kind: SpendingCoachKind;
+  /** `unavailable`: AI did not answer, so the phone uses its own rules. */
+  decision: 'notify' | 'skip' | 'unavailable';
+  title: string | null;
+  body: string | null;
+  topic: SpendingCoachUsageTopic | null;
+}
+
 export type JobName = 'evening_reminder' | 'habit_analysis';
 
 export type ProactiveTriggerKind =
@@ -1119,6 +1164,23 @@ export function parseReadinessResponse(body: unknown): ReadinessResponse {
 const VALID_VOICE_CATEGORIES = new Set<string>(Object.keys(CATEGORIES));
 
 const MAX_VND_AMOUNT = 1_000_000_000_000;
+
+export function parseSpendingCoach(body: unknown): SpendingCoachResponse {
+  const obj = asRecord(body, 'SpendingCoachResponse');
+  const { kind, decision, topic } = obj;
+  if (kind !== 'meal_check' && kind !== 'day_review' && kind !== 'digest' && kind !== 'app_usage') {
+    return unexpected('Expected valid SpendingCoachResponse.kind');
+  }
+  if (decision !== 'notify' && decision !== 'skip' && decision !== 'unavailable') {
+    return unexpected('Expected valid SpendingCoachResponse.decision');
+  }
+  const text = (key: 'title' | 'body') =>
+    obj[key] === null || obj[key] === undefined ? null : asString(obj, key, 'SpendingCoachResponse');
+  return {
+    kind, decision, title: text('title'), body: text('body'),
+    topic: SPENDING_COACH_USAGE_TOPICS.find((item) => item === topic) ?? null,
+  };
+}
 
 export function parseSpendingReport(body: unknown): SpendingReportResponse {
   const obj = asRecord(body, 'SpendingReportResponse');

@@ -36,6 +36,7 @@ Implements the 100% deterministic budget calculation engine (zero LLM math) and 
 - `GET /api/v1/goal/movements`: Deposits and withdrawals of the savings goal, newest first, with the reason of each withdrawal.
 - `POST /api/v1/budget/config`: Set `opening_balance`, `unpaid_commitments`, `savings_reserved`, and `payday` (1–31), the first day of the financial month (ADR-0010).
 - `POST /api/v1/transactions` with `is_fixed: true`: Monthly pay or a monthly bill. It is not part of `spent_today` or of reports, and a bill lowers `unpaid_commitments` in the same step.
+- `POST /api/v1/spending-coach`: Judges whether a reminder of the AI spending manager is worth sending (`meal_check`, `day_review`, `digest`, `app_usage`) and writes its text. Nothing is written to the ledger. `decision: unavailable` means Gemini did not answer and the phone uses its own rules (ADR-0012).
 - `GET /api/v1/reports`: `daily_limit` is the student's own limit for today; `refresh=true` asks Gemini again and uses one daily call.
 - `POST /api/v1/capture/ocr` (also `/v1/captures/receipt`): Extract a draft from a receipt or a Vietnamese bank-transfer screenshot.
 - `GET /api/v1/assistant/snapshot`: Unified read-only Assistant Snapshot (`budget_summary`, revision-cached `insight`, ordered `active_triggers`, `habit_candidate`, `ledger_revision`, `evaluated_at`).

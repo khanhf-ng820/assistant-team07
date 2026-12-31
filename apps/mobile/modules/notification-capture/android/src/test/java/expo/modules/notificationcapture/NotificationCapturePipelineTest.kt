@@ -263,6 +263,40 @@ class NotificationCapturePipelineTest {
   }
 
   @Test
+  fun unusuallyLargePayment_warnsOnlyInPrivateContentAndUntilTheThresholdIsCleared() {
+    val (_, stateStore) = createActiveStore()
+    val presenter = FakeNotificationPromptPresenter()
+    val pipeline = NotificationCapturePipeline(stateStore, presenter) { basePostTime }
+    fun pay(amount: String, minutesLater: Int): ConfirmationPromptPayload {
+      pipeline.handlePostedNotification(
+        RawAndroidNotification(
+          packageName = "com.mservice.momotransfer",
+          title = "MoMo",
+          text = "Bạn đã thanh toán $amount tại Highlands Coffee. Số dư ví: 250.000đ",
+          postTime = basePostTime + minutesLater * 60_000L,
+        )
+      )
+      return presenter.posted.last()
+    }
+
+    stateStore.setLargeAmountThreshold(300_000L)
+    assertEquals("299.000đ · MoMo", pay("299.000đ", 0).privateTitle)
+
+    val large = pay("300.000đ", 1)
+    assertEquals("Khoản chi lớn: 300.000đ · MoMo", large.privateTitle)
+    assertTrue(large.privateText.endsWith(NotificationCaptureConstants.LARGE_AMOUNT_TEXT))
+    assertEquals("CARENTA · Có chi tiêu mới cần xác nhận", large.publicTitle)
+    assertFalse(large.publicText.contains("300.000"))
+
+    stateStore.setLargeAmountThreshold(0L)
+    assertEquals("900.000đ · MoMo", pay("900.000đ", 2).privateTitle)
+
+    stateStore.setLargeAmountThreshold(300_000L)
+    stateStore.clearState()
+    assertFalse(stateStore.isUnusuallyLarge(900_000L))
+  }
+
+  @Test
   fun negativeControls_ignoreNonAllowlistedDisabledSignedOutOtpPromoLoginAndIncome() {
     val nonExpenseSamples = listOf(
       RawAndroidNotification("com.mservice.momotransfer", "MoMo", "Mã OTP xác thực giao dịch 45.000đ là 123456", postTime = basePostTime),

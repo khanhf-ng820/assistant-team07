@@ -116,7 +116,7 @@ async function loadExpoNotificationsModule(): Promise<ExpoNotificationsModule | 
 
 let foregroundHandlerConfigured = false;
 
-function ensureForegroundNotificationHandler(
+export function ensureForegroundNotificationHandler(
   notificationsModule: Partial<ExpoNotificationsModule>
 ): void {
   if (foregroundHandlerConfigured || typeof notificationsModule.setNotificationHandler !== 'function') {

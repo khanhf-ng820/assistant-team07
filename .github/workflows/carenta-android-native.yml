@@ -79,6 +79,6 @@ jobs:
             console.log("AndroidManifest.xml checks passed.");
           ' "$MANIFEST"
 
-      - name: Run Kotlin JVM unit tests for notification-capture module
+      - name: Run Kotlin JVM unit tests for the local modules
         working-directory: apps/mobile/android
-        run: ./gradlew :notification-capture:testDebugUnitTest --stacktrace
+        run: ./gradlew :notification-capture:testDebugUnitTest :app-usage:testDebugUnitTest --stacktrace

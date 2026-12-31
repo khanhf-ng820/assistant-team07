@@ -68,17 +68,31 @@ fun buildCaptureDraftDeepLinkUri(
 /**
  * Builds the confirmation prompt payload enforcing VISIBILITY_PRIVATE redaction:
  * - `publicTitle` / `publicText` omit amount, source, merchant, and category.
- * - `privateTitle` / `privateText` show formatted VND amount, source label, category, and note.
+ * - `privateTitle` / `privateText` show formatted VND amount, source label, category, and note,
+ *   and warn when the amount is unusual for this student (#222).
  */
-fun buildConfirmationPromptPayload(draft: NotificationCaptureDraft): ConfirmationPromptPayload {
+fun buildConfirmationPromptPayload(
+  draft: NotificationCaptureDraft,
+  isUnusuallyLarge: Boolean = false,
+): ConfirmationPromptPayload {
+  val title = "${formatIntegerVnd(draft.amount)} · ${draft.sourceLabel}"
+  val text = "${draft.categoryLabel} · ${draft.note}"
   return ConfirmationPromptPayload(
     draft = draft,
     notificationId = notificationIdForDraft(draft.draftId),
     channelId = NotificationCaptureConstants.CHANNEL_ID_CONFIRM,
     publicTitle = NotificationCaptureConstants.PUBLIC_LOCKSCREEN_TITLE,
     publicText = NotificationCaptureConstants.PUBLIC_LOCKSCREEN_TEXT,
-    privateTitle = "${formatIntegerVnd(draft.amount)} · ${draft.sourceLabel}",
-    privateText = "${draft.categoryLabel} · ${draft.note}",
+    privateTitle = if (isUnusuallyLarge) {
+      "${NotificationCaptureConstants.LARGE_AMOUNT_TITLE_PREFIX}: $title"
+    } else {
+      title
+    },
+    privateText = if (isUnusuallyLarge) {
+      "$text. ${NotificationCaptureConstants.LARGE_AMOUNT_TEXT}"
+    } else {
+      text
+    },
     confirmActionLabel = NotificationCaptureConstants.ACTION_LABEL_CONFIRM,
     dismissActionLabel = NotificationCaptureConstants.ACTION_LABEL_DISMISS,
     deepLinkUri = buildCaptureDraftDeepLinkUri(draft.draftId),
@@ -97,7 +111,10 @@ class NotificationCapturePipeline(
       nowMs = clock(),
     )
     if (result is NotificationEvaluationResult.Captured) {
-      val payload = buildConfirmationPromptPayload(result.draft)
+      val payload = buildConfirmationPromptPayload(
+        draft = result.draft,
+        isUnusuallyLarge = stateStore.isUnusuallyLarge(result.draft.amount),
+      )
       presenter.postConfirmationPrompt(payload)
     }
     return result
