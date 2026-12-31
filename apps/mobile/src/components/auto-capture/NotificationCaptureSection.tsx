@@ -1,3 +1,4 @@
+import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AppState,
@@ -10,8 +11,10 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
+  type NativeNotificationCaptureDraft,
   type PostNotificationsPermissionStatus,
   getNotificationCaptureConfig,
+  getNotificationCaptureTrayDrafts,
   getPostNotificationsStatus,
   isNotificationAccessGranted,
   isNotificationCaptureModuleAvailable,
@@ -33,6 +36,10 @@ import {
 import { radius, shadows, spacing, type } from '../../theme';
 import { Button } from '../Button';
 import { Card } from '../Card';
+import { NotificationCaptureTray } from './NotificationCaptureTray';
+
+const NOTIFICATION_STATUS_ERROR_MESSAGE =
+  'Không thể kiểm tra trạng thái đọc thông báo. Vui lòng thử lại.';
 
 function getPermissionStatusLabel(
   status: boolean | PostNotificationsPermissionStatus
@@ -73,11 +80,14 @@ export function NotificationCaptureSection() {
   const [postNotificationsStatus, setPostNotificationsStatus] =
     useState<PostNotificationsPermissionStatus>('unavailable');
   const [isDisclosureVisible, setIsDisclosureVisible] = useState(false);
+  const [trayDrafts, setTrayDrafts] = useState<NativeNotificationCaptureDraft[]>([]);
+  const [isLoadingTray, setIsLoadingTray] = useState(isModuleAvailable);
   const [isBusy, setIsBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
   const refreshSeqRef = useRef(0);
+  const trayRefreshSeqRef = useRef(0);
   const pendingEnableAfterDisclosureRef = useRef(false);
   const enabledRef = useRef(enabled);
   const enabledPackagesRef = useRef(enabledPackages);
@@ -118,10 +128,40 @@ export function NotificationCaptureSection() {
     [apiBaseUrl]
   );
 
+  const reloadTrayDrafts = useCallback(async () => {
+    if (!isModuleAvailable) {
+      return;
+    }
+    const seq = (trayRefreshSeqRef.current += 1);
+    try {
+      const nextTrayDrafts = await getNotificationCaptureTrayDrafts();
+      if (!mountedRef.current || seq !== trayRefreshSeqRef.current) {
+        return;
+      }
+      setTrayDrafts(nextTrayDrafts);
+    } catch {
+      if (!mountedRef.current || seq !== trayRefreshSeqRef.current) {
+        return;
+      }
+      setErrorMessage(NOTIFICATION_STATUS_ERROR_MESSAGE);
+    } finally {
+      if (mountedRef.current && seq === trayRefreshSeqRef.current) {
+        setIsLoadingTray(false);
+      }
+    }
+  }, [isModuleAvailable]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void reloadTrayDrafts();
+    }, [reloadTrayDrafts])
+  );
+
   const refreshOnForegroundReturn = useCallback(async () => {
     if (!isModuleAvailable) {
       return;
     }
+    void reloadTrayDrafts();
     const seq = (refreshSeqRef.current += 1);
     try {
       const [accessGranted, postStatus] = await Promise.all([
@@ -152,9 +192,9 @@ export function NotificationCaptureSection() {
       if (!mountedRef.current || seq !== refreshSeqRef.current) {
         return;
       }
-      setErrorMessage('Không thể kiểm tra trạng thái đọc thông báo. Vui lòng thử lại.');
+      setErrorMessage(NOTIFICATION_STATUS_ERROR_MESSAGE);
     }
-  }, [isAuthenticatedApiReady, isModuleAvailable, syncToBridge]);
+  }, [isAuthenticatedApiReady, isModuleAvailable, reloadTrayDrafts, syncToBridge]);
 
   useEffect(() => {
     if (!isModuleAvailable) {
@@ -183,7 +223,7 @@ export function NotificationCaptureSection() {
         if (!mountedRef.current || seq !== refreshSeqRef.current) {
           return;
         }
-        setErrorMessage('Không thể kiểm tra trạng thái đọc thông báo. Vui lòng thử lại.');
+        setErrorMessage(NOTIFICATION_STATUS_ERROR_MESSAGE);
       });
   }, [isModuleAvailable]);
 
@@ -317,6 +357,11 @@ export function NotificationCaptureSection() {
       }
     }
   };
+
+  const handleDraftRemoved = useCallback((draftId: string) => {
+    trayRefreshSeqRef.current += 1;
+    setTrayDrafts((prev) => prev.filter((item) => item.draftId !== draftId));
+  }, []);
 
   if (!isAndroid) {
     return (
@@ -470,6 +515,16 @@ export function NotificationCaptureSection() {
             (Auto-start) để hệ điều hành không ngắt dịch vụ đọc thông báo khi chạy nền.
           </Text>
         </View>
+
+        {/* 24-hour on-device Capture Draft tray */}
+        {isModuleAvailable ? (
+          <NotificationCaptureTray
+            drafts={trayDrafts}
+            isLoading={isLoadingTray}
+            isConfirmDisabled={isControlsDisabled}
+            onDraftRemoved={handleDraftRemoved}
+          />
+        ) : null}
 
         {/* Per-app toggles for all 7 v1 sources */}
         <View style={styles.sourcesSection}>

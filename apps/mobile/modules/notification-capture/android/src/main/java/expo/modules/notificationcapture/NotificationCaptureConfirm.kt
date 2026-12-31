@@ -122,6 +122,7 @@ private fun buildFallbackPromptPayload(
   draft: NotificationCaptureDraft,
   notificationId: Int,
   privateTitle: String,
+  requiresLargeAmountConfirmation: Boolean = false,
 ): FallbackPromptPayload {
   val summary = "${formatIntegerVnd(draft.amount)} · ${draft.categoryLabel}"
   val privateText = draft.note.trim().let { note ->
@@ -135,7 +136,7 @@ private fun buildFallbackPromptPayload(
     publicText = NotificationCaptureConstants.PUBLIC_LOCKSCREEN_TEXT,
     privateTitle = privateTitle,
     privateText = privateText,
-    deepLinkUri = buildCaptureDraftDeepLinkUri(draft.draftId),
+    deepLinkUri = buildCaptureDraftDeepLinkUri(draft.draftId, requiresLargeAmountConfirmation),
     timeoutAfterMs = NotificationCaptureTrayConstants.TRAY_RETENTION_MS,
   )
 }
@@ -156,6 +157,7 @@ fun buildLargeAmountFallbackPayload(
   draft = draft,
   notificationId = notificationId,
   privateTitle = NotificationCaptureConstants.FALLBACK_LARGE_AMOUNT_TITLE,
+  requiresLargeAmountConfirmation = true,
 )
 
 class NotificationCaptureConfirmCoordinator(

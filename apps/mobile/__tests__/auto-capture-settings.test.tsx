@@ -36,6 +36,8 @@ jest.mock('../modules/notification-capture/src', () => {
     requestPostNotificationsPermission: jest.fn(async () => 'granted'),
     syncNotificationCaptureConfig: jest.fn(async (input: unknown) => input),
     getNotificationCaptureConfig: jest.fn(async () => null),
+    getNotificationCaptureTrayDrafts: jest.fn(async () => []),
+    dismissNotificationCaptureTrayDraft: jest.fn(async () => true),
     requestNotificationListenerRebind: jest.fn(async () => true),
     clearNotificationCaptureNativeState: jest.fn(async () => true),
   };
@@ -82,6 +84,8 @@ const noopThemeStorage: ThemeStorage = {
 const mockBack = jest.fn();
 
 jest.mock('expo-router', () => ({
+  useFocusEffect: (effect: () => void | (() => void)) =>
+    jest.requireActual<typeof import('react')>('react').useEffect(effect, [effect]),
   useRouter: () => ({
     push: jest.fn(),
     back: mockBack,

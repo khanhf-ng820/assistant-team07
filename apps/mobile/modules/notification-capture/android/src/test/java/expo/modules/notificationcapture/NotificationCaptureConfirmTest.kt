@@ -542,6 +542,7 @@ class NotificationCaptureConfirmTest {
     val fallback = presenter.fallbacks.first()
     assertEquals("Số tiền lớn — chạm để xác nhận lại", fallback.privateTitle)
     assertTrue(fallback.deepLinkUri.startsWith("carenta://capture/confirm?draftId=${draft.draftId}"))
+    assertTrue(fallback.deepLinkUri.contains("reason=large_amount"))
     assertFalse(fallback.publicTitle.contains("5.000.000"))
     assertEquals(1, stateStore.readTray(nowMs = basePostTime).items.size)
   }
@@ -570,6 +571,7 @@ class NotificationCaptureConfirmTest {
       outcome,
     )
     assertEquals("Chạm để lưu", presenter.fallbacks.first().privateTitle)
+    assertFalse(presenter.fallbacks.first().deepLinkUri.contains("reason=large_amount"))
   }
 
   @Test

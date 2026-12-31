@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { AppState, Platform } from 'react-native';
+import { dismissNotificationCaptureTrayDraft } from '../../modules/notification-capture/src';
 import type {
   BudgetSummaryResponse,
   GoalResponse,
@@ -1973,7 +1974,7 @@ export function LedgerProvider({
 
       let idempotencyKey = draftIdempotencyKeysRef.current.get(targetDraft.draftId);
       if (!idempotencyKey) {
-        idempotencyKey = `ai-draft-${targetDraft.draftId}`;
+        idempotencyKey = targetDraft.idempotencyKey?.trim() || `ai-draft-${targetDraft.draftId}`;
         draftIdempotencyKeysRef.current.set(targetDraft.draftId, idempotencyKey);
       }
 
@@ -2019,6 +2020,10 @@ export function LedgerProvider({
               date: targetDraft.date,
               time: txTime,
             });
+          }
+
+          if (targetDraft.source === 'notification') {
+            void dismissNotificationCaptureTrayDraft(targetDraft.draftId).catch(() => {});
           }
 
           setIsAiConfirmationOpen(false);

@@ -56,9 +56,13 @@ fun notificationIdForDraft(draftId: String): Int {
 }
 
 /** Builds the deep-link URI carrying the draft ID for CARENTA to open an editable Capture Draft. */
-fun buildCaptureDraftDeepLinkUri(draftId: String): String {
+fun buildCaptureDraftDeepLinkUri(
+  draftId: String,
+  requiresLargeAmountConfirmation: Boolean = false,
+): String {
   val encoded = URLEncoder.encode(draftId, "UTF-8")
-  return "${NotificationCaptureConstants.DEEP_LINK_SCHEME}://capture/confirm?draftId=$encoded"
+  val base = "${NotificationCaptureConstants.DEEP_LINK_SCHEME}://capture/confirm?draftId=$encoded"
+  return if (requiresLargeAmountConfirmation) "$base&reason=large_amount" else base
 }
 
 /**
