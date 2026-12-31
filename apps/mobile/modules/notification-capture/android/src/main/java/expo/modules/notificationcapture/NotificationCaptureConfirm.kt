@@ -182,13 +182,14 @@ class NotificationCaptureConfirmCoordinator(
       return BackgroundConfirmOutcome.Cancelled(draftId, reason)
     }
 
+    fun cancelIfSuperseded(): BackgroundConfirmOutcome.Cancelled? {
+      if (!isSignedIn()) return cancelPrompt("signed_out")
+      if (!isDraftStillActive()) return cancelPrompt("draft_dismissed")
+      return null
+    }
+
     fun tapToSave(reason: String): BackgroundConfirmOutcome {
-      if (!isSignedIn()) {
-        return cancelPrompt("signed_out")
-      }
-      if (!isDraftStillActive()) {
-        return cancelPrompt("draft_dismissed")
-      }
+      cancelIfSuperseded()?.let { return it }
       presenter.postFallbackPrompt(buildTapToSaveFallbackPayload(draft, resolvedNotificationId))
       return BackgroundConfirmOutcome.TapToSaveFallback(draftId, reason)
     }
@@ -239,12 +240,7 @@ class NotificationCaptureConfirmCoordinator(
           result.statusCode == 401 -> tapToSave("unauthorized_401")
           result.statusCode == 422 &&
             extractApiErrorCode(result.body) == ERROR_CODE_LARGE_AMOUNT -> {
-            if (!isSignedIn()) {
-              return cancelPrompt("signed_out")
-            }
-            if (!isDraftStillActive()) {
-              return cancelPrompt("draft_dismissed")
-            }
+            cancelIfSuperseded()?.let { return it }
             // MU01: never auto-set confirm_large_amount: true from a single notification tap.
             presenter.postFallbackPrompt(
               buildLargeAmountFallbackPayload(draft, resolvedNotificationId)

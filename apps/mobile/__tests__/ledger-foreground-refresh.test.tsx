@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, render, waitFor } from '@testing-library/react-native';
-import { AppState, type AppStateStatus } from 'react-native';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
 import type { BudgetSummaryResponse, TransactionResponse } from '../src/api/contracts';
 import { ApiError } from '../src/api/errors';
 import { AuthProvider } from '../src/auth/AuthContext';
@@ -32,6 +32,15 @@ function makeSummary(extra: Partial<BudgetSummaryResponse> = {}): BudgetSummaryR
     ...extra,
   };
 }
+
+const UPDATED_SUMMARY = makeSummary({
+  cash: 2_955_000,
+  total_expense: 45_000,
+  safe_to_spend: 2_955_000,
+  daily_budget: 295_500,
+  spent_today: 45_000,
+  remaining_today: 250_500,
+});
 
 function makeRuntime(apiClient: CarentaApiClient): CarentaRuntime {
   const snapshot: AuthSnapshot = {
@@ -114,6 +123,9 @@ function makeApiMocks() {
       itemsState = nextItems;
       revision = nextRev;
     },
+    failNextSummary(err: Error) {
+      nextSummaryError = err;
+    },
     failNextForeground(err: Error) {
       nextSummaryError = err;
       nextListError = err;
@@ -132,13 +144,33 @@ const savedBackgroundTx: TransactionResponse = {
   created_at: `${TODAY}T02:30:00.000Z`,
 };
 
+function renderLedgerProbe(mock: ReturnType<typeof makeApiMocks>) {
+  const runtime = makeRuntime(mock.apiClient);
+  let latestLedger!: ReturnType<typeof useLedger>;
+
+  function Probe() {
+    latestLedger = useLedger();
+    return null;
+  }
+
+  render(
+    <AuthProvider runtime={runtime}>
+      <LedgerProvider initialDate={TODAY}>
+        <Probe />
+      </LedgerProvider>
+    </AuthProvider>
+  );
+
+  return { getLedger: () => latestLedger };
+}
+
 describe('LedgerProvider foreground refresh', () => {
-  let appStateListener: ((state: AppStateStatus) => void) | null = null;
+  let listenersByEvent: Map<string, Set<(...args: any[]) => void>>;
   let originalCurrentState: string | null | undefined;
   let addEventListenerSpy: jest.SpyInstance;
 
   beforeEach(() => {
-    appStateListener = null;
+    listenersByEvent = new Map();
     originalCurrentState = AppState.currentState;
     Object.defineProperty(AppState, 'currentState', {
       configurable: true,
@@ -147,9 +179,16 @@ describe('LedgerProvider foreground refresh', () => {
     });
     addEventListenerSpy = jest
       .spyOn(AppState, 'addEventListener')
-      .mockImplementation((_event, listener) => {
-        appStateListener = listener as (state: AppStateStatus) => void;
-        return { remove: jest.fn() };
+      .mockImplementation((event, listener) => {
+        const key = String(event);
+        const set = listenersByEvent.get(key) ?? new Set();
+        set.add(listener as (...args: any[]) => void);
+        listenersByEvent.set(key, set);
+        return {
+          remove: jest.fn(() => {
+            set.delete(listener as (...args: any[]) => void);
+          }),
+        };
       });
   });
 
@@ -168,47 +207,26 @@ describe('LedgerProvider foreground refresh', () => {
       writable: true,
       value: nextState,
     });
-    appStateListener?.(nextState);
+    listenersByEvent.get('change')?.forEach((listener) => listener(nextState));
+  }
+
+  function emitEvent(event: 'blur' | 'focus') {
+    listenersByEvent.get(event)?.forEach((listener) => listener());
   }
 
   it('reloads transactions and budget totals when returning from background to active', async () => {
     const mock = makeApiMocks();
-    const runtime = makeRuntime(mock.apiClient);
-    let latestLedger!: ReturnType<typeof useLedger>;
-
-    function Probe() {
-      latestLedger = useLedger();
-      return null;
-    }
-
-    render(
-      <AuthProvider runtime={runtime}>
-        <LedgerProvider initialDate={TODAY}>
-          <Probe />
-        </LedgerProvider>
-      </AuthProvider>
-    );
+    const { getLedger } = renderLedgerProbe(mock);
 
     await waitFor(() => {
       expect(mock.apiClient.getBudgetSummary).toHaveBeenCalledTimes(1);
       expect(mock.apiClient.listTransactions).toHaveBeenCalledTimes(1);
     });
-    expect(latestLedger.transactions).toHaveLength(0);
-    expect(latestLedger.budgetSummary?.spent_today).toBe(0);
+    expect(getLedger().transactions).toHaveLength(0);
+    expect(getLedger().budgetSummary?.spent_today).toBe(0);
 
     // Background 1-tap `Xác nhận` persists a transaction while the app is backgrounded.
-    mock.setServerState(
-      makeSummary({
-        cash: 2_955_000,
-        total_expense: 45_000,
-        safe_to_spend: 2_955_000,
-        daily_budget: 295_500,
-        spent_today: 45_000,
-        remaining_today: 250_500,
-      }),
-      [savedBackgroundTx],
-      2
-    );
+    mock.setServerState(UPDATED_SUMMARY, [savedBackgroundTx], 2);
 
     // Active -> background must not trigger a reload.
     await act(async () => {
@@ -225,49 +243,24 @@ describe('LedgerProvider foreground refresh', () => {
     await waitFor(() => {
       expect(mock.apiClient.getBudgetSummary).toHaveBeenCalledTimes(2);
       expect(mock.apiClient.listTransactions).toHaveBeenCalledTimes(2);
-      expect(latestLedger.transactions).toHaveLength(1);
+      expect(getLedger().transactions).toHaveLength(1);
     });
-    expect(latestLedger.transactions[0]?.id).toBe('tx-bg-1');
-    expect(latestLedger.transactions[0]?.amount).toBe(45_000);
-    expect(latestLedger.budgetSummary?.spent_today).toBe(45_000);
-    expect(latestLedger.budgetSummary?.cash).toBe(2_955_000);
-    expect(latestLedger.dailyBudgetLimit).toBe(295_500);
+    expect(getLedger().transactions[0]?.id).toBe('tx-bg-1');
+    expect(getLedger().transactions[0]?.amount).toBe(45_000);
+    expect(getLedger().budgetSummary?.spent_today).toBe(45_000);
+    expect(getLedger().budgetSummary?.cash).toBe(2_955_000);
+    expect(getLedger().dailyBudgetLimit).toBe(295_500);
   });
 
   it('reloads when returning from inactive to active', async () => {
     const mock = makeApiMocks();
-    const runtime = makeRuntime(mock.apiClient);
-    let latestLedger!: ReturnType<typeof useLedger>;
-
-    function Probe() {
-      latestLedger = useLedger();
-      return null;
-    }
-
-    render(
-      <AuthProvider runtime={runtime}>
-        <LedgerProvider initialDate={TODAY}>
-          <Probe />
-        </LedgerProvider>
-      </AuthProvider>
-    );
+    const { getLedger } = renderLedgerProbe(mock);
 
     await waitFor(() => {
       expect(mock.apiClient.listTransactions).toHaveBeenCalledTimes(1);
     });
 
-    mock.setServerState(
-      makeSummary({
-        cash: 2_955_000,
-        total_expense: 45_000,
-        safe_to_spend: 2_955_000,
-        daily_budget: 295_500,
-        spent_today: 45_000,
-        remaining_today: 250_500,
-      }),
-      [savedBackgroundTx],
-      2
-    );
+    mock.setServerState(UPDATED_SUMMARY, [savedBackgroundTx], 2);
 
     await act(async () => {
       emitAppState('inactive');
@@ -276,42 +269,17 @@ describe('LedgerProvider foreground refresh', () => {
 
     await waitFor(() => {
       expect(mock.apiClient.listTransactions).toHaveBeenCalledTimes(2);
-      expect(latestLedger.transactions).toHaveLength(1);
+      expect(getLedger().transactions).toHaveLength(1);
     });
   });
 
   it('preserves existing in-memory state when a foreground refresh fails transiently', async () => {
     const mock = makeApiMocks();
-    mock.setServerState(
-      makeSummary({
-        cash: 2_955_000,
-        total_expense: 45_000,
-        safe_to_spend: 2_955_000,
-        daily_budget: 295_500,
-        spent_today: 45_000,
-        remaining_today: 250_500,
-      }),
-      [savedBackgroundTx],
-      1
-    );
-    const runtime = makeRuntime(mock.apiClient);
-    let latestLedger!: ReturnType<typeof useLedger>;
-
-    function Probe() {
-      latestLedger = useLedger();
-      return null;
-    }
-
-    render(
-      <AuthProvider runtime={runtime}>
-        <LedgerProvider initialDate={TODAY}>
-          <Probe />
-        </LedgerProvider>
-      </AuthProvider>
-    );
+    mock.setServerState(UPDATED_SUMMARY, [savedBackgroundTx], 1);
+    const { getLedger } = renderLedgerProbe(mock);
 
     await waitFor(() => {
-      expect(latestLedger.transactions).toHaveLength(1);
+      expect(getLedger().transactions).toHaveLength(1);
     });
 
     mock.failNextForeground(
@@ -332,10 +300,87 @@ describe('LedgerProvider foreground refresh', () => {
       expect(mock.apiClient.getBudgetSummary).toHaveBeenCalledTimes(2);
     });
 
-    expect(latestLedger.transactions).toHaveLength(1);
-    expect(latestLedger.transactions[0]?.id).toBe('tx-bg-1');
-    expect(latestLedger.budgetSyncError).toBeNull();
-    expect(latestLedger.isOfflineFallback).toBe(false);
-    expect(latestLedger.isHydratingBudget).toBe(false);
+    expect(getLedger().transactions).toHaveLength(1);
+    expect(getLedger().transactions[0]?.id).toBe('tx-bg-1');
+    expect(getLedger().budgetSyncError).toBeNull();
+    expect(getLedger().isOfflineFallback).toBe(false);
+    expect(getLedger().isHydratingBudget).toBe(false);
+  });
+
+  it('cancels a pending retryTimer when foreground resume triggers a refresh', async () => {
+    const mock = makeApiMocks();
+    mock.failNextSummary(
+      new ApiError({
+        code: 'NETWORK_UNAVAILABLE',
+        message: 'transient',
+        retryable: true,
+        userMessage: 'Lỗi tạm thời.',
+      })
+    );
+    const { getLedger } = renderLedgerProbe(mock);
+
+    await waitFor(() => {
+      expect(mock.apiClient.getBudgetSummary).toHaveBeenCalledTimes(1);
+      expect(getLedger().isOfflineFallback).toBe(true);
+    });
+
+    // Server recovers before the 250ms retryTimer fires; user returns to foreground.
+    mock.setServerState(UPDATED_SUMMARY, [savedBackgroundTx], 2);
+
+    await act(async () => {
+      emitAppState('background');
+      emitAppState('active');
+    });
+
+    await waitFor(() => {
+      expect(mock.apiClient.getBudgetSummary).toHaveBeenCalledTimes(2);
+      expect(getLedger().transactions).toHaveLength(1);
+      expect(getLedger().budgetSyncError).toBeNull();
+    });
+
+    // Wait past the 250ms retryTimer; it must have been cancelled (no 3rd call).
+    await new Promise((resolve) => setTimeout(resolve, 350));
+
+    expect(mock.apiClient.getBudgetSummary).toHaveBeenCalledTimes(2);
+    expect(getLedger().transactions).toHaveLength(1);
+    expect(getLedger().budgetSyncError).toBeNull();
+  });
+
+  it('reloads on Android notification-shade blur -> focus without AppState change', async () => {
+    const originalOs = Platform.OS;
+    Object.defineProperty(Platform, 'OS', {
+      configurable: true,
+      writable: true,
+      value: 'android',
+    });
+    try {
+      const mock = makeApiMocks();
+      const { getLedger } = renderLedgerProbe(mock);
+
+      await waitFor(() => {
+        expect(mock.apiClient.getBudgetSummary).toHaveBeenCalledTimes(1);
+        expect(mock.apiClient.listTransactions).toHaveBeenCalledTimes(1);
+      });
+
+      mock.setServerState(UPDATED_SUMMARY, [savedBackgroundTx], 2);
+
+      await act(async () => {
+        emitEvent('blur');
+        emitEvent('focus');
+      });
+
+      await waitFor(() => {
+        expect(mock.apiClient.getBudgetSummary).toHaveBeenCalledTimes(2);
+        expect(mock.apiClient.listTransactions).toHaveBeenCalledTimes(2);
+        expect(getLedger().transactions).toHaveLength(1);
+      });
+      expect(getLedger().transactions[0]?.id).toBe('tx-bg-1');
+    } finally {
+      Object.defineProperty(Platform, 'OS', {
+        configurable: true,
+        writable: true,
+        value: originalOs,
+      });
+    }
   });
 });

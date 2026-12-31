@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import type {
   BudgetSummaryResponse,
   GoalResponse,
@@ -970,19 +970,47 @@ export function LedgerProvider({
 
     void hydrateFromApi();
 
+    const requestForegroundRefresh = () => {
+      if (cancelled) {
+        return;
+      }
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      scheduledRetries = 0;
+      if (hydrationInFlight) {
+        pendingForegroundRefresh = true;
+      } else {
+        void hydrateFromApi({ isForegroundRefresh: true });
+      }
+    };
+
     const appStateSubscription =
       typeof AppState?.addEventListener === 'function'
         ? AppState.addEventListener('change', (nextState) => {
             const wasBackgrounded =
               previousAppState === 'background' || previousAppState === 'inactive';
             previousAppState = nextState;
-            if (!cancelled && nextState === 'active' && wasBackgrounded) {
-              scheduledRetries = 0;
-              if (hydrationInFlight) {
-                pendingForegroundRefresh = true;
-              } else {
-                void hydrateFromApi({ isForegroundRefresh: true });
-              }
+            if (nextState === 'active' && wasBackgrounded) {
+              requestForegroundRefresh();
+            }
+          })
+        : null;
+
+    let wasBlurred = false;
+    const blurSubscription =
+      Platform.OS === 'android' && typeof AppState?.addEventListener === 'function'
+        ? AppState.addEventListener('blur', () => {
+            wasBlurred = true;
+          })
+        : null;
+    const focusSubscription =
+      Platform.OS === 'android' && typeof AppState?.addEventListener === 'function'
+        ? AppState.addEventListener('focus', () => {
+            if (wasBlurred) {
+              wasBlurred = false;
+              requestForegroundRefresh();
             }
           })
         : null;
@@ -991,6 +1019,8 @@ export function LedgerProvider({
     return () => {
       cancelled = true;
       appStateSubscription?.remove?.();
+      blurSubscription?.remove?.();
+      focusSubscription?.remove?.();
       sessionEpochRef.current += 1;
       ledgerMutationSeqRef.current += 1;
       for (const timer of deleteTimers) {
