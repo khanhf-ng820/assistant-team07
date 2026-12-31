@@ -59,18 +59,22 @@ class AndroidNotificationPromptPresenter(
     return if (appIcon != 0) appIcon else android.R.drawable.ic_dialog_info
   }
 
-  private fun buildBodyPendingIntent(payload: ConfirmationPromptPayload): PendingIntent {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(payload.deepLinkUri)).apply {
+  private fun buildBodyPendingIntent(
+    draftId: String,
+    notificationId: Int,
+    deepLinkUri: String,
+  ): PendingIntent {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(deepLinkUri)).apply {
       setPackage(appContext.packageName)
-      putExtra(NotificationCaptureConstants.EXTRA_DRAFT_ID, payload.draft.draftId)
-      putExtra(NotificationCaptureConstants.EXTRA_NOTIFICATION_ID, payload.notificationId)
+      putExtra(NotificationCaptureConstants.EXTRA_DRAFT_ID, draftId)
+      putExtra(NotificationCaptureConstants.EXTRA_NOTIFICATION_ID, notificationId)
       addFlags(
         Intent.FLAG_ACTIVITY_NEW_TASK or
           Intent.FLAG_ACTIVITY_CLEAR_TOP or
           Intent.FLAG_ACTIVITY_SINGLE_TOP
       )
     }
-    val requestCode = payload.notificationId xor BODY_REQUEST_CODE_SALT
+    val requestCode = notificationId xor BODY_REQUEST_CODE_SALT
     return PendingIntent.getActivity(
       appContext,
       requestCode,
@@ -88,6 +92,7 @@ class AndroidNotificationPromptPresenter(
       this.action = action
       putExtra(NotificationCaptureConstants.EXTRA_DRAFT_ID, payload.draft.draftId)
       putExtra(NotificationCaptureConstants.EXTRA_NOTIFICATION_ID, payload.notificationId)
+      putExtra(NotificationCaptureConstants.EXTRA_IDEMPOTENCY_KEY, payload.draft.idempotencyKey)
     }
     val requestCode = payload.notificationId xor requestCodeSalt
     return PendingIntent.getBroadcast(
@@ -135,9 +140,103 @@ class AndroidNotificationPromptPresenter(
       .setTimeoutAfter(payload.timeoutAfterMs)
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setPublicVersion(publicNotification)
-      .setContentIntent(buildBodyPendingIntent(payload))
+      .setContentIntent(
+        buildBodyPendingIntent(
+          draftId = payload.draft.draftId,
+          notificationId = payload.notificationId,
+          deepLinkUri = payload.deepLinkUri,
+        )
+      )
       .addAction(0, payload.confirmActionLabel, confirmPendingIntent)
       .addAction(0, payload.dismissActionLabel, dismissPendingIntent)
+      .build()
+
+    return try {
+      NotificationManagerCompat.from(appContext).notify(
+        NotificationCaptureConstants.NOTIFICATION_TAG,
+        payload.notificationId,
+        privateNotification,
+      )
+      true
+    } catch (_: SecurityException) {
+      false
+    }
+  }
+
+  override fun postSavedConfirmation(payload: SavedConfirmationPayload): Boolean {
+    ensureConfirmationChannel()
+    if (!hasPostNotificationsPermission()) {
+      return false
+    }
+
+    val smallIcon = resolveSmallIconResId()
+
+    val publicNotification = NotificationCompat.Builder(appContext, payload.channelId)
+      .setSmallIcon(smallIcon)
+      .setContentTitle(payload.publicTitle)
+      .setContentText(payload.publicText)
+      .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+      .build()
+
+    val privateNotification = NotificationCompat.Builder(appContext, payload.channelId)
+      .setSmallIcon(smallIcon)
+      .setContentTitle(payload.privateTitle)
+      .setContentText(payload.privateText)
+      .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+      .setAutoCancel(true)
+      .setOnlyAlertOnce(true)
+      .setTimeoutAfter(payload.timeoutAfterMs)
+      .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+      .setPublicVersion(publicNotification)
+      .build()
+
+    return try {
+      NotificationManagerCompat.from(appContext).notify(
+        NotificationCaptureConstants.NOTIFICATION_TAG,
+        payload.notificationId,
+        privateNotification,
+      )
+      true
+    } catch (_: SecurityException) {
+      false
+    }
+  }
+
+  override fun postFallbackPrompt(payload: FallbackPromptPayload): Boolean {
+    ensureConfirmationChannel()
+    if (!hasPostNotificationsPermission()) {
+      return false
+    }
+
+    val smallIcon = resolveSmallIconResId()
+
+    val publicNotification = NotificationCompat.Builder(appContext, payload.channelId)
+      .setSmallIcon(smallIcon)
+      .setContentTitle(payload.publicTitle)
+      .setContentText(payload.publicText)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+      .build()
+
+    val privateNotification = NotificationCompat.Builder(appContext, payload.channelId)
+      .setSmallIcon(smallIcon)
+      .setContentTitle(payload.privateTitle)
+      .setContentText(payload.privateText)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(payload.privateText))
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setAutoCancel(true)
+      .setOnlyAlertOnce(true)
+      .setTimeoutAfter(payload.timeoutAfterMs)
+      .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+      .setPublicVersion(publicNotification)
+      .setContentIntent(
+        buildBodyPendingIntent(
+          draftId = payload.draftId,
+          notificationId = payload.notificationId,
+          deepLinkUri = payload.deepLinkUri,
+        )
+      )
       .build()
 
     return try {
