@@ -57,6 +57,7 @@ sealed class BackgroundConfirmOutcome {
   data class TapToSaveFallback(val draftId: String, val reason: String) : BackgroundConfirmOutcome()
   data class LargeAmountConfirmationRequired(val draftId: String) : BackgroundConfirmOutcome()
   data class DraftNotFound(val draftId: String) : BackgroundConfirmOutcome()
+  data class Cancelled(val draftId: String, val reason: String) : BackgroundConfirmOutcome()
 }
 
 private const val MAX_NOTE_LENGTH = 255
@@ -174,14 +175,27 @@ class NotificationCaptureConfirmCoordinator(
       return BackgroundConfirmOutcome.DraftNotFound(draftId)
     }
 
-    fun tapToSave(reason: String): BackgroundConfirmOutcome.TapToSaveFallback {
+    fun isSignedIn(): Boolean = stateStore.readConfig().signedIn
+    fun isDraftStillActive(): Boolean = stateStore.findDraft(draftId) != null
+    fun cancelPrompt(reason: String): BackgroundConfirmOutcome.Cancelled {
+      presenter.cancelConfirmationPrompt(resolvedNotificationId)
+      return BackgroundConfirmOutcome.Cancelled(draftId, reason)
+    }
+
+    fun tapToSave(reason: String): BackgroundConfirmOutcome {
+      if (!isSignedIn()) {
+        return cancelPrompt("signed_out")
+      }
+      if (!isDraftStillActive()) {
+        return cancelPrompt("draft_dismissed")
+      }
       presenter.postFallbackPrompt(buildTapToSaveFallbackPayload(draft, resolvedNotificationId))
       return BackgroundConfirmOutcome.TapToSaveFallback(draftId, reason)
     }
 
     val config = stateStore.readConfig()
     if (!config.signedIn) {
-      return tapToSave("signed_out")
+      return cancelPrompt("signed_out")
     }
 
     val baseUrl = config.apiBaseUrl
@@ -214,6 +228,9 @@ class NotificationCaptureConfirmCoordinator(
         when {
           result.statusCode == 200 || result.statusCode == 201 -> {
             stateStore.removeDraft(draft.draftId)
+            if (!isSignedIn()) {
+              return cancelPrompt("signed_out")
+            }
             presenter.postSavedConfirmation(
               buildSavedConfirmationPayload(draft, resolvedNotificationId)
             )
@@ -222,6 +239,12 @@ class NotificationCaptureConfirmCoordinator(
           result.statusCode == 401 -> tapToSave("unauthorized_401")
           result.statusCode == 422 &&
             extractApiErrorCode(result.body) == ERROR_CODE_LARGE_AMOUNT -> {
+            if (!isSignedIn()) {
+              return cancelPrompt("signed_out")
+            }
+            if (!isDraftStillActive()) {
+              return cancelPrompt("draft_dismissed")
+            }
             // MU01: never auto-set confirm_large_amount: true from a single notification tap.
             presenter.postFallbackPrompt(
               buildLargeAmountFallbackPayload(draft, resolvedNotificationId)
