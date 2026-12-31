@@ -19,8 +19,9 @@ Judgement-call standards enforced during `/code-review` alongside [REVIEW_CHECKL
 
 - **Match domain seams:** Follow the terminology in `GLOSSARY.md` and boundaries in `docs/adr/`. Avoid duplicating non-trivial key builders or encoding helpers across source and tests when exporting one shared helper prevents drift.
 - **Document skipped security checks:** Whenever a configuration mode omits a validation check (such as `iss` validation when `SUPABASE_URL` is unset), document that tradeoff in the service `README.md`.
-- **Refresh tab screens on focus:** Tab screens displaying summaries mutated by pushed stack or modal routes should refresh on focus (`useFocusEffect`) rather than only on initial mount.
+- **Refresh mounted screens on focus:** Tab and `<Stack>` screens displaying state mutated by pushed or modal routes should refresh on focus (`useFocusEffect`) rather than only on initial mount.
 
 ## Testing & Verification
 
 - **Pin clocks and assert negative controls in tests:** Pass explicit clock/date arguments whenever a test seeds dated fixtures (never depend on wall-clock `today()`), and include a negative-control assertion when testing fallback or cross-branch logic to prove the fixture actually exercises the intended branch.
+- **Test multi-screen return flows with `<Stack />`:** Render multi-screen navigation flows with `<Stack />` in `renderRouter` (not `<Slot />`) so tests exercise mounted-screen focus behavior instead of accidental remounts.
